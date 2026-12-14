@@ -320,6 +320,20 @@
   .side .connect {
     color: var(--accent);
     margin-top: 8px;
+    white-space: normal;
+    line-height: 1.35;
+  }
+  /* long account names and hosts stay inside the side column */
+  .side button {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .side button > span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .main {
     flex: 1;

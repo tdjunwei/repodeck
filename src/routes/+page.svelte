@@ -26,6 +26,7 @@
     app.init();
     // look for a new version shortly after start, quietly
     setTimeout(() => app.checkForUpdates(true), 5000);
+    const offCheck = listen("layout-check", () => import("$lib/layoutCheck").then((m) => m.reportLayout()));
     // app menu (macOS): Settings… and Check for Updates…
     const off = listen<string>("menu", (e) => {
       if (e.payload === "settings") app.openSettings("folders");
@@ -36,6 +37,7 @@
     });
     return () => {
       off.then((f) => f());
+      offCheck.then((f) => f());
     };
   });
 
@@ -67,12 +69,12 @@
   }
 </script>
 
-<svelte:window onfocus={onFocus} onkeydown={onKey} />
+<svelte:window onfocus={onFocus} onkeydown={onKey} bind:innerWidth={ui.width} />
 
 <main>
   {#if !app.diffOpen}
     <Sidebar onsettings={() => app.openSettings("folders")} />
-    {#if !ui.rail}<Splitter value={ui.layout.sidebarW} min={200} max={560} onchange={(v) => (ui.layout.sidebarW = v)} />{/if}
+    {#if !ui.railShown}<Splitter value={ui.layout.sidebarW} min={200} max={560} onchange={(v) => (ui.layout.sidebarW = v)} />{/if}
   {/if}
   {#if app.settings && !app.settings.roots.length}
     <div class="empty">

@@ -173,7 +173,7 @@
 
   {#snippet row(f: FileChange, side: "index" | "worktree")}
     <div class="file" class:sel={selectedPath === f.path}>
-      <button class="open" onclick={() => onshow(f)} title={f.path}>
+      <button class="frow" onclick={() => onshow(f)} title={f.path}>
         <span class="st st-{letter(f, side)}">{letter(f, side)}</span>
         <span class="fpath"><span class="fdir">{dir(f.path) ? dir(f.path) + "/" : ""}</span><span class="fname">{name(f.path)}</span></span>
       </button>
@@ -294,17 +294,25 @@
   }
   .caret {
     display: inline-flex;
-    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    flex: 0 0 14px;
     transition: transform 0.12s ease;
   }
   .fold-label {
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
   .caret.open {
     transform: rotate(90deg);
   }
   .stage-all,
   .unstage-all {
+    flex-shrink: 0;
     padding: 4px 12px;
     font-size: 12.5px;
     text-transform: none;
@@ -360,7 +368,10 @@
     border-color: color-mix(in srgb, #9b7bff 60%, transparent);
   }
   .commit {
-    flex: 1;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     border-color: color-mix(in srgb, var(--good) 60%, transparent);
     background: color-mix(in srgb, var(--good) 18%, transparent);
   }
@@ -390,7 +401,7 @@
   .file.sel {
     background: var(--hover);
   }
-  .open {
+  .frow {
     all: unset;
     flex: 1;
     min-width: 0;
@@ -467,6 +478,12 @@
     text-transform: none;
     letter-spacing: 0;
     color: var(--fg);
+    margin: 0;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .check input {
+    margin: 0;
   }
   .check {
     display: flex;
@@ -477,6 +494,11 @@
   .actions {
     display: flex;
     gap: 8px;
+    min-width: 0;
+  }
+  .actions > button {
+    flex-shrink: 1;
+    min-width: 0;
   }
 
   .warn {

@@ -411,6 +411,11 @@ async fn commit_pushed(path: String, sha: String) -> GitResult<bool> {
 }
 
 #[tauri::command]
+fn layout_report(text: String) {
+    eprintln!("{text}");
+}
+
+#[tauri::command]
 async fn stage_files(path: String, files: Vec<String>) -> GitResult<()> {
     blocking(move || commit::stage(&path, &files)).await
 }
@@ -545,6 +550,24 @@ pub fn run() {
             app.manage(AppState { settings: Mutex::new(settings) });
             #[cfg(target_os = "macos")]
             app_menu(app)?;
+            // REPODECK_LAYOUT_CHECK=1: every 15 s the page reports overflowing and
+            // overlapping elements (written to stderr). For checking the UI by hand.
+            if std::env::var_os("REPODECK_LAYOUT_CHECK").is_some() {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_secs(15));
+                    let _ = tauri::Emitter::emit(&handle, "layout-check", ());
+                });
+            }
+            // REPODECK_WINDOW=1100x720: open at that size (layout checks)
+            if let Some((w, h)) = std::env::var("REPODECK_WINDOW").ok().and_then(|v| {
+                let (w, h) = v.split_once('x')?;
+                Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?))
+            }) {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.set_size(tauri::LogicalSize::new(w, h));
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -569,6 +592,7 @@ pub fn run() {
             pr_list,
             list_tags,
             stage_files,
+            layout_report,
             revert_commit,
             discard_changes,
             stash_list,

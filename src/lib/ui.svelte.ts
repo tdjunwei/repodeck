@@ -26,8 +26,30 @@ class UiState {
   /** The repo list folded into a narrow strip of icons. */
   rail = $state<boolean>(!!(read() as { rail?: boolean }).rail);
 
+  /** Window width in CSS pixels (kept by the page). */
+  width = $state(window.innerWidth);
+  /** The user opened the list while the window is too narrow for it. */
+  openWhileNarrow = $state(false);
+  /** Below this the repo list shows as the narrow bar unless opened on purpose. */
+  readonly narrowAt = 1080;
+
+  get narrow() {
+    return this.width < this.narrowAt;
+  }
+  /** Whether the repo list shows as the narrow bar right now. */
+  get railShown() {
+    return this.rail || (this.narrow && !this.openWhileNarrow);
+  }
+
   toggleRail() {
-    this.rail = !this.rail;
+    if (this.railShown) {
+      // open the list; in a narrow window it stays open until closed again
+      this.rail = false;
+      this.openWhileNarrow = this.narrow;
+    } else {
+      this.rail = true;
+      this.openWhileNarrow = false;
+    }
     this.save();
   }
 

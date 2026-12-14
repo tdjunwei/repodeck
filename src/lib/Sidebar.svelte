@@ -218,6 +218,15 @@
     } else if (target?.startsWith("custom:")) app.moveRepoToGroup(d.path, target.slice(7));
   }
 
+  // the narrow bar: a card with the full name, path and state of the hovered repo
+  let peek = $state<{ path: string; top: number } | null>(null);
+  let peekH = $state(0);
+  function showPeek(e: PointerEvent, p: string) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    peek = { path: p, top: r.top + r.height / 2 };
+  }
+  const peekTop = $derived(peek ? Math.max(8, Math.min(peek.top - peekH / 2, window.innerHeight - peekH - 8)) : 0);
+
   /** A drag ends in a click on the row; swallow it so the repo isn't opened. */
   function clickRepo(p: string) {
     if (justDragged) return;
@@ -227,7 +236,7 @@
 
 <svelte:window onpointermove={onMove} onpointerup={onUp} />
 
-{#if ui.rail}
+{#if ui.railShown}
   <aside class="rail">
     <button class="r-btn toggle-side" onclick={() => ui.toggleRail()} title="Show the repo list (⌘\)" aria-label="Show the repo list"
       ><Icon name="sidebar" size={18} /></button
@@ -244,6 +253,21 @@
     <button class="r-btn" onclick={() => app.fetchAll()} title="Fetch all repos"><Icon name="fetch" size={17} /></button>
     <button class="r-btn" onclick={onsettings} title="Settings (⌘,)"><Icon name="gear" size={17} /></button>
     <div class="r-sep"></div>
+    {#if peek}
+      {@const ps = app.statuses[peek.path]}
+      {@const changes = ps ? ps.staged + ps.unstaged + ps.untracked + ps.conflicted : 0}
+      <div class="peek" style="top:{peekTop}px" bind:clientHeight={peekH} role="tooltip">
+        <div class="peek-name">{ps?.name ?? peek.path.split("/").pop()}</div>
+        <div class="peek-path">{peek.path}</div>
+        <div class="peek-meta">
+          {#if ps?.branch.head}<span class="peek-branch"><Icon name="branch" size={12} /> {ps.branch.head}</span>{/if}
+          {#if changes}<span class="peek-dirty">● {changes} change{changes === 1 ? "" : "s"}</span>{/if}
+          {#if ps?.branch.ahead}<span class="peek-ahead">↑{ps.branch.ahead}</span>{/if}
+          {#if ps?.branch.behind}<span class="peek-behind">↓{ps.branch.behind}</span>{/if}
+          {#if ps && !changes && !ps.branch.ahead && !ps.branch.behind}<span class="peek-clean">up to date</span>{/if}
+        </div>
+      </div>
+    {/if}
     <div class="r-repos">
       {#each groups as g (g.key)}
         {#each g.paths as p (p)}
@@ -254,7 +278,9 @@
             class:active={app.selected === p}
             class:pinned={g.kind === "pinned"}
             onclick={() => app.select(p)}
-            title={`${name}${s?.branch.head ? ` · ${s.branch.head}` : ""}${needsAttention(s) ? " · has changes" : ""}`}
+            onpointerenter={(e) => showPeek(e, p)}
+            onpointerleave={() => (peek = null)}
+            aria-label={name}
           >
             {shortName(name)}
             {#if needsAttention(s)}<span class="r-dot"></span>{/if}
@@ -841,5 +867,74 @@
     height: 6px;
     border-radius: 50%;
     background: var(--warn);
+  }
+  .peek {
+    position: fixed;
+    left: 60px;
+    z-index: 80;
+    width: max-content;
+    max-width: min(420px, calc(100vw - 76px));
+    padding: 10px 14px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--panel) 90%, black);
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.03);
+    pointer-events: none;
+    animation: peek-in 0.16s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+    transform-origin: left center;
+  }
+  .peek::before {
+    content: "";
+    position: absolute;
+    left: -6px;
+    top: 50%;
+    width: 10px;
+    height: 10px;
+    margin-top: -5px;
+    transform: rotate(45deg);
+    background: inherit;
+    border-left: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+    border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  }
+  @keyframes peek-in {
+    from {
+      opacity: 0;
+      transform: translateX(-8px) scale(0.96);
+    }
+  }
+  .peek-name {
+    font-weight: 700;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  .peek-path {
+    font-size: 11.5px;
+    color: var(--muted);
+    font-family: var(--mono);
+    overflow-wrap: anywhere;
+    margin-top: 2px;
+  }
+  .peek-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 8px;
+    font-size: 12px;
+  }
+  .peek-branch {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    color: var(--accent);
+  }
+  .peek-dirty {
+    color: var(--warn);
+  }
+  .peek-ahead,
+  .peek-clean {
+    color: var(--good);
+  }
+  .peek-behind {
+    color: var(--accent);
   }
 </style>

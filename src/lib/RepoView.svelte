@@ -30,6 +30,7 @@
   import TagsSection from "./TagsSection.svelte";
   import CommitPanel from "./CommitPanel.svelte";
   import CommitMessage from "./CommitMessage.svelte";
+  import CommitHoverCard from "./CommitHoverCard.svelte";
   import StashWorktreeSections from "./StashWorktreeSections.svelte";
   import WorktreeDialog from "./WorktreeDialog.svelte";
   import ReleaseDetail from "./ReleaseDetail.svelte";
@@ -288,6 +289,35 @@
   // the graph column is as wide as the user dragged it, but never wider than the graph needs
   const graphWidth = $derived(Math.max(1, graph?.width ?? 1) * LANE + 14);
   const graphCol = $derived(Math.max(48, Math.min(ui.layout.graphW, graphWidth + 8)));
+  // the history is never squeezed below this: a narrow window scrolls sideways instead
+  const MSG_MIN = 360;
+  const contentMin = $derived(ui.layout.refsW + graphCol + MSG_MIN + 200);
+  let headEl = $state<HTMLDivElement>();
+
+  // the toolbar drops button labels when they don't fit (measured, so page zoom can't fool it)
+  let toolbarW = $state(0);
+  let actionsW = $state(0);
+  let fullActionsW = $state(0);
+  $effect(() => {
+    if (!toolbarCompact && actionsW) fullActionsW = actionsW;
+  });
+  const toolbarCompact = $derived(!!fullActionsW && toolbarW < fullActionsW + 330);
+
+  // hovering a commit for a moment shows its full message in a floating card
+  let hoverCard = $state<{ row: GraphRow; anchor: { x: number; top: number; bottom: number } } | null>(null);
+  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+  function hoverStart(e: PointerEvent, row: GraphRow) {
+    clearTimeout(hoverTimer);
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const x = e.clientX;
+    hoverTimer = setTimeout(() => {
+      if (!menu && !drag?.active) hoverCard = { row, anchor: { x, top: r.top, bottom: r.bottom } };
+    }, 450);
+  }
+  function hoverEnd() {
+    clearTimeout(hoverTimer);
+    hoverCard = null;
+  }
 
   function rowAt(i: number): GraphRow | "WIP" | undefined {
     if (wipCount) return i === 0 ? "WIP" : graph?.rows[i - 1];
@@ -674,7 +704,7 @@
 
 <section class="repo" class:dragging={drag?.active}>
   <!-- toolbar -->
-  <header class="toolbar">
+  <header class="toolbar" class:compact={toolbarCompact} bind:clientWidth={toolbarW}>
     <div class="title">
       <div class="repo-name">{status?.name ?? path.split("/").pop()}</div>
       <div class="repo-path" title={path}>{path}</div>
@@ -699,12 +729,12 @@
       >
         <span class="avatar">{(identity.name ?? "?").slice(0, 1).toUpperCase()}</span>
         <div class="id-text">
-          <div class="id-name">{identity.name ?? "no user.name"}{#if identity.pushAccount}<span class="muted"> · @{identity.pushAccount}</span>{/if}</div>
+          <div class="id-name">{identity.name ?? "no user.name"}{#if identity.pushAccount}<span class="muted">{" · "}@{identity.pushAccount}</span>{/if}</div>
           <div class="id-src">{identity.source ?? ""}</div>
         </div>
       </button>
     {/if}
-    <div class="actions">
+    <div class="actions" bind:clientWidth={actionsW}>
       <button onclick={() => app.run(path, "Fetch", "fetch")} disabled={!!busy} title="Fetch"><Icon name="fetch" /> <span class="lbl">Fetch</span></button>
       <button onclick={() => app.run(path, "Pull", "pull")} disabled={!!busy || !head} title="Pull">
         <Icon name="pull" /> <span class="lbl">Pull</span>{#if status?.branch.behind}<span class="badge info">{status.branch.behind}</span>{/if}
@@ -745,10 +775,10 @@
           <input class="b-filter" placeholder="Filter branches…" bind:value={branchFilter} />
           <div class="b-fold">
             <button class="mini" title="Expand all sections" onclick={() => ui.setAll(branchKeys, false)}
-              ><Icon name="expand" /> Expand</button
+              ><Icon name="expand" /> <span class="lbl">Expand</span></button
             >
             <button class="mini" title="Collapse all sections" onclick={() => ui.setAll(branchKeys, true)}
-              ><Icon name="collapse" /> Collapse</button
+              ><Icon name="collapse" /> <span class="lbl">Collapse</span></button
             >
           </div>
         </div>
@@ -834,7 +864,8 @@
 
     <!-- graph -->
     <div class="graph-wrap" class:hidden={!!selectedFile}>
-      <div class="graph-head">
+      <div class="graph-head" bind:this={headEl}>
+        <div class="gh-inner" style="min-width:{contentMin}px">
         <span class="c-refs" style="width:{ui.layout.refsW}px">Branch / Tag</span>
         <Splitter value={ui.layout.refsW} min={80} max={520} onchange={(v) => (ui.layout.refsW = v)} />
         <span class="c-graph" style="width:{graphCol}px">Graph</span>
@@ -842,6 +873,7 @@
         <span class="c-msg">Commit message</span>
         <span class="c-author">Author</span>
         <span class="c-date">Date</span>
+      </div>
       </div>
       {#if loadError}
         <div class="note error">{loadError}</div>
@@ -852,12 +884,17 @@
         class="graph"
         bind:this={scroller}
         bind:clientHeight={viewHeight}
-        onscroll={(e) => (scrollTop = (e.currentTarget as HTMLDivElement).scrollTop)}
+        onscroll={(e) => {
+          const el = e.currentTarget as HTMLDivElement;
+          scrollTop = el.scrollTop;
+          hoverEnd();
+          if (headEl) headEl.scrollLeft = el.scrollLeft;
+        }}
         onkeydown={onKey}
         tabindex="0"
         role="listbox"
       >
-        <div style="height:{totalRows * ROW}px; position:relative">
+        <div style="height:{totalRows * ROW}px; position:relative; min-width:{contentMin}px">
           {#each Array.from({ length: Math.max(0, last - first) }, (_, k) => first + k) as i (i)}
             {@const row = rowAt(i)}
             {#if row === "WIP"}
@@ -897,7 +934,10 @@
                 aria-selected={selected === c.sha}
                 tabindex="-1"
                 onclick={() => (selected = c.sha)}
-                oncontextmenu={(e) => commitMenu(e, row)}
+                onpointerenter={(e) => hoverStart(e, row)}
+                onpointerleave={hoverEnd}
+                onpointerdown={hoverEnd}
+                oncontextmenu={(e) => (hoverEnd(), commitMenu(e, row))}
                 onkeydown={() => {}}
               >
                 <span
@@ -1050,6 +1090,10 @@
   {/if}
 </section>
 
+{#if hoverCard}
+  <CommitHoverCard {path} commit={hoverCard.row.commit} anchor={hoverCard.anchor} picture={pictureOf(hoverCard.row.commit.email)} />
+{/if}
+
 {#if newWorktree}
   <WorktreeDialog
     {path}
@@ -1131,10 +1175,15 @@
     flex-shrink: 0;
   }
   /* not enough room: icons only (each button keeps its tooltip) */
-  @container (max-width: 980px) {
-    .actions .lbl {
-      display: none;
-    }
+  .toolbar.compact .actions .lbl {
+    display: none;
+  }
+  .toolbar {
+    min-width: 0;
+    overflow: hidden;
+  }
+  .identity {
+    min-width: 44px;
   }
   .repo-path {
     font-size: 11px;
@@ -1159,6 +1208,13 @@
     border: 1px solid var(--line);
     border-radius: 18px;
     min-width: 0;
+    max-width: 280px;
+    flex: 0 1 auto;
+    overflow: hidden;
+  }
+  .id-text {
+    min-width: 0;
+    overflow: hidden;
   }
   .avatar {
     width: 26px;
@@ -1175,6 +1231,8 @@
     font-size: 12.5px;
     font-weight: 600;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .id-src {
     font-size: 11px;
@@ -1265,7 +1323,23 @@
     gap: 4px;
   }
   .b-fold .mini {
-    flex: 1;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+  }
+  .branches {
+    container-type: inline-size;
+  }
+  /* a narrow branch panel: the fold buttons show only their arrows */
+  @container (max-width: 190px) {
+    .b-fold .lbl {
+      display: none;
+    }
   }
   .b-filter {
     min-width: 0;
@@ -1372,7 +1446,7 @@
     flex: 1;
     display: flex;
     flex-direction: column;
-    min-width: 380px;
+    min-width: 260px;
   }
   .graph-wrap {
     container-type: inline-size;
@@ -1385,7 +1459,8 @@
     }
   }
   .graph-head {
-    display: flex;
+    overflow: hidden;
+    flex: 0 0 auto;
     font-size: 11px;
     color: var(--muted);
     padding: 4px 0;
@@ -1451,9 +1526,12 @@
     height: auto;
     padding-left: 8px;
   }
+  .gh-inner {
+    display: flex;
+  }
   .c-msg {
     flex: 1;
-    min-width: 120px;
+    min-width: 200px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
