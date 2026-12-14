@@ -621,6 +621,7 @@
     if (!isHead) {
       items.push({
         label: ref.remote ? `Checkout ${ref.name} (tracking)` : `Checkout ${ref.name}`,
+        hint: "or double-click",
         run: () => app.run(path, `Checkout ${ref.name}`, "checkout", [ref.name, ref.remote ? "remote" : "local"]),
       });
     }
@@ -851,7 +852,7 @@
         branchMenu(e, ref);
       }
     }}
-    title={labelTitle(g)}
+    aria-label={labelTitle(g)}
   >
     {#if g.isHead && !g.detached}<span class="check">✓</span>{/if}
     <span class="clabel">{g.label}</span>
