@@ -4,6 +4,7 @@
   import { untrack } from "svelte";
   import { app } from "./store.svelte";
   import ProfilesPanel from "./ProfilesPanel.svelte";
+  import AiPanel from "./AiPanel.svelte";
   import { getVersion } from "@tauri-apps/api/app";
 
   let version = $state("");
@@ -15,7 +16,7 @@
     origin,
     onclose,
   }: {
-    tab?: "folders" | "profiles" | "about";
+    tab?: "folders" | "profiles" | "ai" | "about";
     profileId?: string;
     origin?: string;
     onclose: () => void;
@@ -58,6 +59,7 @@
       <div class="tabs">
         <button class:on={tab === "folders"} onclick={() => (tab = "folders")}>Folders</button>
         <button class:on={tab === "profiles"} onclick={() => (tab = "profiles")}>Profiles</button>
+        <button class:on={tab === "ai"} onclick={() => (tab = "ai")}>AI</button>
         <button class:on={tab === "about"} onclick={() => (tab = "about")}>About</button>
       </div>
       <button class="close" onclick={onclose} title="Close (Esc)">✕</button>
@@ -115,6 +117,8 @@
       </div>
     {:else if tab === "profiles"}
       <ProfilesPanel initialId={profileId} {origin} />
+    {:else if tab === "ai"}
+      <AiPanel />
     {:else}
       <div class="about">
         <div class="ver">RepoDeck <strong>{version}</strong></div>

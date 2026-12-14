@@ -32,6 +32,15 @@ pub struct Settings {
     /// Load author pictures from GitHub / Gravatar (sends a hash of the email);
     /// off: coloured initials only.
     pub remote_avatars: bool,
+    /// AI provider: "auto", "claude" (Claude Code CLI), "codex" (Codex CLI),
+    /// "anthropic" or "openai" (API key in the Keychain).
+    pub ai_provider: String,
+    /// Model name; empty = the provider's default.
+    pub ai_model: String,
+    /// Extra file patterns never sent to AI (beyond the built-in secrets list).
+    pub ai_excludes: Vec<String>,
+    /// Profiles (config file paths) where AI is off. AI is on everywhere else.
+    pub ai_off_profiles: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -58,6 +67,10 @@ impl Default for Settings {
             list_scope: "all".into(),
             switch_gh_with_profile: false,
             remote_avatars: true,
+            ai_provider: "auto".into(),
+            ai_model: String::new(),
+            ai_excludes: vec![],
+            ai_off_profiles: vec![],
         }
     }
 }

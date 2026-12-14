@@ -29,10 +29,10 @@ class AppStore {
   updateProgress = $state(0);
   updateMessage = $state<string | null>(null);
   /** Settings dialog: which tab, and which profile to select. */
-  settingsOpen = $state<{ tab: "folders" | "profiles" | "about"; profileId?: string; origin?: string } | null>(null);
+  settingsOpen = $state<{ tab: "folders" | "profiles" | "ai" | "about"; profileId?: string; origin?: string } | null>(null);
 
   /** origin: the config file a repo's identity really comes from, when it is not a profile. */
-  openSettings(tab: "folders" | "profiles" | "about", profileId?: string, origin?: string) {
+  openSettings(tab: "folders" | "profiles" | "ai" | "about", profileId?: string, origin?: string) {
     this.settingsOpen = { tab, profileId, origin };
   }
   /** True while a file diff fills the centre; the repo list folds away. */

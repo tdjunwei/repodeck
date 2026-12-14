@@ -5,24 +5,67 @@
 
 <script lang="ts">
   // Stage, unstage and commit the working tree of one repo.
-  import { untrack, type Snippet } from "svelte";
-  import { api, errorText, type FileChange } from "./api";
+  import { untrack } from "svelte";
+  import { ask } from "@tauri-apps/plugin-dialog";
+  import { api, errorText, type AiReview, type FileChange } from "./api";
   import { app } from "./store.svelte";
+  import { sentNote } from "./aiFormat";
+  import AiFindings from "./AiFindings.svelte";
 
   let {
     path,
     files,
     selectedPath,
     onshow,
-    tools,
   }: {
     path: string;
     files: FileChange[];
     selectedPath: string | null;
     onshow: (f: FileChange) => void;
-    /** Extra buttons next to the message (AI). Gets the setter for the message. */
-    tools?: Snippet<[(summary: string, body: string) => void]>;
   } = $props();
+
+  let aiBusy = $state<"message" | "review" | null>(null);
+  let aiNote = $state<string | null>(null);
+  let review = $state<AiReview | null>(null);
+  $effect(() => {
+    void path;
+    untrack(() => {
+      review = null;
+      aiNote = null;
+    });
+  });
+
+  async function aiMessage() {
+    if ((summary.trim() || body.trim()) && !(await ask("Replace the message you wrote with the AI's?", { title: "RepoDeck" }))) return;
+    const p = path;
+    aiBusy = "message";
+    aiNote = null;
+    try {
+      const d = await api.aiCommitMessage(p);
+      if (p !== path) return; // switched repo meanwhile
+      summary = d.title;
+      body = d.body;
+      aiNote = sentNote(d.sent);
+    } catch (e) {
+      app.toast("error", errorText(e));
+    } finally {
+      aiBusy = null;
+    }
+  }
+
+  async function aiReview() {
+    const p = path;
+    aiBusy = "review";
+    try {
+      const r = await api.aiReviewStaged(p);
+      if (p !== path) return;
+      review = r;
+    } catch (e) {
+      app.toast("error", errorText(e));
+    } finally {
+      aiBusy = null;
+    }
+  }
 
   let summary = $state("");
   let body = $state("");
@@ -95,10 +138,6 @@
     if (thenPush) await app.run(path, "Push", "push");
   }
 
-  export function setMessage(s: string, b: string) {
-    summary = s;
-    body = b;
-  }
 </script>
 
 <div class="cp">
@@ -150,9 +189,16 @@
     <div class="msg-head">
       <span>Commit message</span>
       <span class="spacer"></span>
-      {@render tools?.(setMessage)}
+      <button class="mini" disabled={!staged.length || !!aiBusy} onclick={aiReview} title="Ask AI to review the staged changes"
+        >{aiBusy === "review" ? "Reviewing…" : "AI review"}</button
+      >
+      <button class="mini" disabled={!staged.length || !!aiBusy} onclick={aiMessage} title="Ask AI to write the message from the staged changes"
+        >{aiBusy === "message" ? "Writing…" : "AI write"}</button
+      >
     </div>
     <input bind:value={summary} placeholder="Summary" maxlength="200" />
+    {#if review}<div class="pad"><AiFindings {review} onclose={() => (review = null)} /></div>{/if}
+    {#if aiNote}<div class="note">{aiNote}</div>{/if}
     {#if summary.length > 72}<div class="warn">{summary.length} characters; keep the summary under 72.</div>{/if}
     <textarea bind:value={body} rows="5" placeholder="Description (optional)"></textarea>
     <label class="check"><input type="checkbox" checked={amend} onchange={toggleAmend} /> Amend the last commit</label>
@@ -291,6 +337,16 @@
   .warn {
     font-size: 11.5px;
     color: var(--warn);
+  }
+  .note {
+    margin: 0 12px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .pad {
+    margin: 0 12px;
+    max-height: 260px;
+    overflow-y: auto;
   }
   .mini {
     padding: 1px 8px;

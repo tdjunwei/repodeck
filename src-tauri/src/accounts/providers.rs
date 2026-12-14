@@ -321,6 +321,35 @@ pub(crate) fn send_json(method: &str, url: &str, auth: &str, body: &Value) -> Gi
     read(resp)
 }
 
+/// POST JSON with arbitrary headers (AI APIs).
+pub(crate) fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> GitResult<(u16, Value)> {
+    let mut req = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(180)))
+        .user_agent("RepoDeck")
+        .build()
+        .new_agent()
+        .post(url);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let resp = req.send_json(body).map_err(|e| GitError::Failed(format!("{url}: {e}")))?;
+    read(resp)
+}
+
+/// GET as text with an Accept header (e.g. a PR as a diff).
+pub(crate) fn get_text(url: &str, auth: &str, accept: &str) -> GitResult<(u16, String)> {
+    let mut resp = agent()
+        .get(url)
+        .header("Accept", accept)
+        .header("Authorization", auth)
+        .call()
+        .map_err(|e| GitError::Failed(format!("{url}: {e}")))?;
+    let status = resp.status().as_u16();
+    let text = resp.body_mut().with_config().limit(20 * 1024 * 1024).read_to_string().map_err(|e| GitError::Failed(e.to_string()))?;
+    Ok((status, text))
+}
+
 pub(crate) fn get_json(url: &str, auth: &str) -> GitResult<(u16, Value)> {
     let resp = agent()
         .get(url)

@@ -5,6 +5,9 @@
   import { api, errorText, type PullDetail } from "./api";
   import { app } from "./store.svelte";
   import Avatar from "./Avatar.svelte";
+  import AiFindings from "./AiFindings.svelte";
+  import { reviewComment } from "./aiFormat";
+  import type { AiReview } from "./api";
 
   let {
     path,
@@ -18,6 +21,31 @@
   let busy = $state<string | null>(null);
   let method = $state("merge");
   let reply = $state("");
+  let review = $state<(AiReview & { number: number }) | null>(null);
+
+  async function aiReview() {
+    const n = number;
+    busy = "review";
+    try {
+      const r = await api.aiReviewPull(path, n);
+      if (n !== number) return; // another PR is on screen now
+      review = { ...r, number: n };
+    } catch (e) {
+      app.toast("error", errorText(e));
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function postReview() {
+    if (!review || review.number !== number) return;
+    const text = reviewComment(review.findings);
+    const ok = await ask(`Post these ${review.findings.length} findings as one comment on #${number}? Everyone on the pull request will see it.`, {
+      title: "RepoDeck",
+      kind: "info",
+    });
+    if (ok) await act("comment", () => api.prComment(path, number, text), "Review posted as a comment");
+  }
 
   async function load() {
     error = null;
@@ -34,6 +62,7 @@
   $effect(() => {
     void number;
     pr = null;
+    review = null;
     load();
   });
 
@@ -150,6 +179,12 @@
         <div class="muted small">Draft pull requests can't be merged. Mark it ready on GitHub.</div>
       {/if}
     {/if}
+
+    <div class="actions">
+      <button onclick={aiReview} disabled={!!busy}>{busy === "review" ? "Reviewing…" : "AI review"}</button>
+      {#if review}<button onclick={postReview} disabled={!!busy}>Post as comment</button>{/if}
+    </div>
+    {#if review}<AiFindings {review} onclose={() => (review = null)} />{/if}
 
     {#if pr.checks.length}
       <div class="block">

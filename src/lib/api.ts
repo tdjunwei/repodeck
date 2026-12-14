@@ -13,6 +13,10 @@ export interface Settings {
   listScope: "all" | "profile";
   switchGhWithProfile: boolean;
   remoteAvatars: boolean;
+  aiProvider: string;
+  aiModel: string;
+  aiExcludes: string[];
+  aiOffProfiles: string[];
 }
 
 export interface RemoteRepo {
@@ -199,6 +203,37 @@ export interface Release {
   assets: string[];
 }
 
+export interface AiStatus {
+  claude: string | null;
+  codex: string | null;
+  anthropicKey: boolean;
+  openaiKey: boolean;
+  active: string | null;
+}
+export interface AiSent {
+  provider: string;
+  files: string[];
+  excluded: string[];
+  skipped: string[];
+  truncated: boolean;
+}
+export interface AiDraft {
+  title: string;
+  body: string;
+  sent: AiSent;
+}
+export interface AiFinding {
+  severity: string;
+  file: string;
+  line: number | null;
+  title: string;
+  detail: string;
+}
+export interface AiReview {
+  findings: AiFinding[];
+  sent: AiSent;
+}
+
 export type ProviderId = "github" | "gitlab" | "bitbucket" | "azure";
 
 export interface Connection {
@@ -243,6 +278,14 @@ export const api = {
   connectCli: (provider: ProviderId, profile: string, username: string) =>
     invoke<Connection>("connect_cli", { provider, profile, username }),
   disconnect: (id: string) => invoke<void>("disconnect", { id }),
+  aiStatus: () => invoke<AiStatus>("ai_status"),
+  aiSetKey: (provider: string, key: string | null) => invoke<void>("ai_set_key", { provider, key }),
+  aiTest: () => invoke<string>("ai_test"),
+  aiCommitMessage: (path: string) => invoke<AiDraft>("ai_commit_message", { path }),
+  aiPrText: (path: string, base: string, head: string) => invoke<AiDraft>("ai_pr_text", { path, base, head }),
+  aiReviewStaged: (path: string) => invoke<AiReview>("ai_review_staged", { path }),
+  aiReviewPull: (path: string, number: number) => invoke<AiReview>("ai_review_pull", { path, number }),
+  accountProfile: (path: string) => invoke<string | null>("account_profile", { path }),
   stageFiles: (path: string, files: string[]) => invoke<void>("stage_files", { path, files }),
   unstageFiles: (path: string, files: string[]) => invoke<void>("unstage_files", { path, files }),
   commitChanges: (path: string, message: string, amend: boolean) =>

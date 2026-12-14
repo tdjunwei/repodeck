@@ -1,9 +1,11 @@
 <script lang="ts">
   // Create a GitHub pull request; a branch that was never pushed is pushed first.
   import { openUrl } from "@tauri-apps/plugin-opener";
+  import { ask } from "@tauri-apps/plugin-dialog";
   import { api, errorText, type PullSummary } from "./api";
   import { app } from "./store.svelte";
   import { untrack } from "svelte";
+  import { sentNote } from "./aiFormat";
 
   let {
     path,
@@ -33,6 +35,24 @@
   let draft = $state(false);
   let busy = $state(false);
   let error = $state<string | null>(null);
+  let aiBusy = $state(false);
+  let aiNote = $state<string | null>(null);
+
+  async function aiWrite() {
+    if (body.trim() && !(await ask("Replace the title and description you wrote with the AI's?", { title: "RepoDeck" }))) return;
+    aiBusy = true;
+    error = null;
+    try {
+      const d = await api.aiPrText(path, base, head);
+      title = d.title;
+      body = d.body;
+      aiNote = sentNote(d.sent);
+    } catch (e) {
+      error = errorText(e);
+    } finally {
+      aiBusy = false;
+    }
+  }
 
   async function create() {
     busy = true;
@@ -72,6 +92,10 @@
         <span>into</span>
         <select bind:value={base}>{#each branches as b (b)}<option value={b}>{b}</option>{/each}</select>
       </label>
+    </div>
+    <div class="ai">
+      <button onclick={aiWrite} disabled={aiBusy || busy || head === base}>{aiBusy ? "Writing…" : "AI write title and description"}</button>
+      {#if aiNote}<span class="note">{aiNote}</span>{/if}
     </div>
     <label class="field">
       <span>Title</span>
@@ -167,6 +191,15 @@
     color: var(--accent);
     cursor: pointer;
     font-size: 12px;
+  }
+  .ai {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .note {
+    font-size: 11px;
+    color: var(--muted);
   }
   .error {
     color: var(--bad);

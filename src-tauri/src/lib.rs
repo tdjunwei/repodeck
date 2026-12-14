@@ -1,4 +1,4 @@
-mod config;
+pub mod config;
 pub mod platform;
 pub mod git;
 pub mod graph;
@@ -10,6 +10,7 @@ pub mod accounts;
 pub mod pulls;
 pub mod tags;
 pub mod commit;
+pub mod ai;
 
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
@@ -289,6 +290,58 @@ async fn pr_checkout(path: String, number: u64, head: String, same_repo: bool) -
     blocking(move || pulls::checkout(&path, number, &head, same_repo)).await
 }
 
+// ---------------------------------------------------------------- AI
+
+fn settings_now(state: &State<'_, AppState>) -> Settings {
+    state.settings.lock().unwrap().clone()
+}
+
+#[tauri::command]
+async fn ai_status(state: State<'_, AppState>) -> GitResult<ai::AiStatus> {
+    let s = settings_now(&state);
+    blocking(move || Ok(ai::status(&s))).await
+}
+
+#[tauri::command]
+async fn ai_set_key(provider: String, key: Option<String>) -> GitResult<()> {
+    blocking(move || ai::set_key(&provider, key.as_deref())).await
+}
+
+#[tauri::command]
+async fn ai_test(state: State<'_, AppState>) -> GitResult<String> {
+    let s = settings_now(&state);
+    blocking(move || ai::test(&s)).await
+}
+
+#[tauri::command]
+async fn ai_commit_message(state: State<'_, AppState>, path: String) -> GitResult<ai::Drafted> {
+    let s = settings_now(&state);
+    blocking(move || ai::commit_message(&s, &path)).await
+}
+
+#[tauri::command]
+async fn ai_pr_text(state: State<'_, AppState>, path: String, base: String, head: String) -> GitResult<ai::Drafted> {
+    let s = settings_now(&state);
+    blocking(move || ai::pr_text(&s, &path, &base, &head)).await
+}
+
+#[tauri::command]
+async fn ai_review_staged(state: State<'_, AppState>, path: String) -> GitResult<ai::Review> {
+    let s = settings_now(&state);
+    blocking(move || ai::review_staged(&s, &path)).await
+}
+
+#[tauri::command]
+async fn ai_review_pull(state: State<'_, AppState>, path: String, number: u64) -> GitResult<ai::Review> {
+    let s = settings_now(&state);
+    blocking(move || ai::review_pull(&s, &path, number)).await
+}
+
+#[tauri::command]
+async fn account_profile(path: String) -> GitResult<Option<String>> {
+    blocking(move || Ok(status::account_profile(&path))).await
+}
+
 #[tauri::command]
 async fn stage_files(path: String, files: Vec<String>) -> GitResult<()> {
     blocking(move || commit::stage(&path, &files)).await
@@ -448,6 +501,14 @@ pub fn run() {
             pr_list,
             list_tags,
             stage_files,
+            ai_status,
+            ai_set_key,
+            ai_test,
+            ai_commit_message,
+            ai_pr_text,
+            ai_review_staged,
+            ai_review_pull,
+            account_profile,
             unstage_files,
             commit_changes,
             last_commit_message,
