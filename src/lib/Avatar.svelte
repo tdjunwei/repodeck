@@ -7,8 +7,9 @@
     email,
     size = 22,
     ring,
+    tip = true,
     picture,
-  }: { name: string; email: string; size?: number; ring?: string; picture?: string } = $props();
+  }: { name: string; email: string; size?: number; ring?: string; picture?: string; /** native name tooltip */ tip?: boolean } = $props();
 
   let url = $state<string | null>(null);
   let broken = $state(false);
@@ -35,7 +36,7 @@
 <span
   class="avatar"
   style="--s:{size}px; --h:{hue(email)}; {ring ? `--ring:${ring}` : ''}"
-  title={`${name} <${email}>`}
+  title={tip ? `${name} <${email}>` : undefined}
 >
   {#if url && !broken}
     <img

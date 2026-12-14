@@ -133,6 +133,18 @@ fn base_of(repo: &str, sha: &str) -> String {
     }
 }
 
+/// The untracked-files commit of a stash (its third parent), when `sha` is a
+/// stash saved with --include-untracked.
+fn stash_untracked(repo: &str, sha: &str) -> Option<String> {
+    let full = git::run(repo, &["rev-parse", "--verify", "--quiet", sha]).ok()?.trim().to_string();
+    let stashes = git::run(repo, &["stash", "list", "--format=%H"]).ok()?;
+    if !stashes.lines().any(|l| l.trim() == full) {
+        return None;
+    }
+    let third = format!("{full}^3");
+    git::succeeds(repo, &["rev-parse", "--verify", "--quiet", &third]).then_some(third)
+}
+
 pub fn commit_detail(repo: &str, sha: &str) -> GitResult<CommitDetail> {
     let meta = git::run(repo, &["show", "-s", "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%B", sha])?;
     let f: Vec<&str> = meta.splitn(6, '\u{1f}').collect();
@@ -141,6 +153,12 @@ pub fn commit_detail(repo: &str, sha: &str) -> GitResult<CommitDetail> {
     }
     let base = base_of(repo, sha);
     let names = git::run(repo, &["diff", "--name-status", "-z", "-M", &base, sha])?;
+    let mut files = parse_name_status(&names);
+    // a stash keeps the new files it saved in a commit of their own
+    if let Some(u) = stash_untracked(repo, sha) {
+        let added = git::run(repo, &["diff", "--name-status", "-z", EMPTY_TREE, &u])?;
+        files.extend(parse_name_status(&added).into_iter().filter(|f| !files.iter().any(|x| x.path == f.path)).collect::<Vec<_>>());
+    }
     Ok(CommitDetail {
         sha: f[0].to_string(),
         parents: f[1].split_whitespace().map(str::to_string).collect(),
@@ -148,7 +166,7 @@ pub fn commit_detail(repo: &str, sha: &str) -> GitResult<CommitDetail> {
         email: f[3].to_string(),
         time: f[4].trim().parse().unwrap_or(0),
         message: f[5].trim_end().to_string(),
-        files: parse_name_status(&names),
+        files,
     })
 }
 
@@ -182,6 +200,12 @@ fn cap(mut s: String) -> String {
 
 /// Unified diff of one file in a commit (first-parent diff for merges).
 pub fn commit_file_diff(repo: &str, sha: &str, path: &str, orig: Option<&str>) -> GitResult<String> {
+    if let Some(u) = stash_untracked(repo, sha) {
+        let ls = git::run(repo, &["ls-tree", "--name-only", &u, "--", path]).unwrap_or_default();
+        if !ls.trim().is_empty() {
+            return git::run(repo, &["diff", EMPTY_TREE, &u, "--", path]).map(cap);
+        }
+    }
     let base = base_of(repo, sha);
     let mut args = vec!["diff", "-M", &base, sha, "--"];
     if let Some(o) = orig {
@@ -570,6 +594,31 @@ mod tests {
         g(&["switch", "-q", "target"]);
         cherry_pick(&r, &m).unwrap();
         assert!(std::path::Path::new(&r).join("s.txt").exists());
+    }
+
+    #[test]
+    fn a_stash_shows_its_changes_and_its_new_files() {
+        let (r, g) = git_repo();
+        let p = |f: &str| std::path::Path::new(&r).join(f);
+        std::fs::write(p("kept.txt"), "one\n").unwrap();
+        g(&["add", "kept.txt"]);
+        g(&["commit", "-q", "-m", "add kept"]);
+        std::fs::write(p("kept.txt"), "two\n").unwrap();
+        std::fs::write(p("new.txt"), "fresh\n").unwrap();
+        crate::stash::push(&r, "my work", true).unwrap();
+        let s = &crate::stash::list(&r).unwrap()[0];
+        assert_eq!(s.message, "my work");
+        let d = commit_detail(&r, &s.sha).unwrap();
+        let mut names: Vec<_> = d.files.iter().map(|f| format!("{} {}", f.status, f.path)).collect();
+        names.sort();
+        assert_eq!(names, vec!["A new.txt", "M kept.txt"]);
+        assert!(commit_file_diff(&r, &s.sha, "new.txt", None).unwrap().contains("+fresh"));
+        assert!(commit_file_diff(&r, &s.sha, "kept.txt", None).unwrap().contains("+two"));
+        // and pop brings both back
+        crate::stash::pop(&r, &s.name).unwrap();
+        assert_eq!(std::fs::read_to_string(p("kept.txt")).unwrap(), "two\n");
+        assert_eq!(std::fs::read_to_string(p("new.txt")).unwrap(), "fresh\n");
+        assert!(crate::stash::list(&r).unwrap().is_empty(), "pop removes the stash");
     }
 
     #[test]

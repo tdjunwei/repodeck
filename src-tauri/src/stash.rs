@@ -51,14 +51,35 @@ fn check_ref(r: &str) -> GitResult<()> {
     if ok { Ok(()) } else { Err(GitError::Failed(format!("Not a stash: {r}"))) }
 }
 
+/// Restore the staged state too (--index); only when git says that can't be
+/// done does it try again without. Any other failure (a conflict, unsaved
+/// changes in the way) is reported as it is: a second try would pile onto it.
+fn with_index_or_not(repo: &str, verb: &str, r: &str) -> GitResult<String> {
+    match git::run_verbose(repo, &["stash", verb, "--index", r]) {
+        Err(e) if e.to_string().contains("without --index") => git::run_verbose(repo, &["stash", verb, r]),
+        other => other.map_err(|e| {
+            let t = e.to_string();
+            // git prints CONFLICT on stdout; what it left behind is the reliable sign
+            let unmerged = git::run(repo, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+            if !unmerged.trim().is_empty() {
+                GitError::Failed(format!(
+                    "The stash conflicts with the current files. It was applied with conflict markers and kept; resolve the conflicts, then delete the stash.\n\n{t}"
+                ))
+            } else {
+                e
+            }
+        }),
+    }
+}
+
 pub fn apply(repo: &str, r: &str) -> GitResult<String> {
     check_ref(r)?;
-    git::run_verbose(repo, &["stash", "apply", "--index", r]).or_else(|_| git::run_verbose(repo, &["stash", "apply", r]))
+    with_index_or_not(repo, "apply", r)
 }
 
 pub fn pop(repo: &str, r: &str) -> GitResult<String> {
     check_ref(r)?;
-    git::run_verbose(repo, &["stash", "pop", "--index", r]).or_else(|_| git::run_verbose(repo, &["stash", "pop", r]))
+    with_index_or_not(repo, "pop", r)
 }
 
 pub fn drop_stash(repo: &str, r: &str) -> GitResult<String> {
@@ -182,6 +203,31 @@ mod tests {
         assert_eq!(read(&r, "a.txt").as_deref(), Some("2"));
         assert_eq!(read(&r, "new.txt").as_deref(), Some("n"));
         assert!(list(&r).unwrap().is_empty());
+    }
+
+    #[test]
+    fn pop_with_a_conflict_keeps_the_stash_and_says_so() {
+        let r = repo();
+        std::fs::write(std::path::Path::new(&r).join("a.txt"), "stashed").unwrap();
+        push(&r, "mine", false).unwrap();
+        std::fs::write(std::path::Path::new(&r).join("a.txt"), "committed").unwrap();
+        git(&r, &["commit", "-qam", "two"]);
+        let err = pop(&r, "stash@{0}").unwrap_err().to_string();
+        assert!(err.to_lowercase().contains("conflict"), "{err}");
+        assert_eq!(list(&r).unwrap().len(), 1, "a stash that didn't apply cleanly is kept");
+        let a = read(&r, "a.txt").unwrap();
+        assert!(a.contains("<<<<<<<") && a.matches("<<<<<<<").count() == 1, "applied once, not twice: {a}");
+    }
+
+    #[test]
+    fn pop_onto_unsaved_changes_to_the_same_file_changes_nothing() {
+        let r = repo();
+        std::fs::write(std::path::Path::new(&r).join("a.txt"), "stashed").unwrap();
+        push(&r, "mine", false).unwrap();
+        std::fs::write(std::path::Path::new(&r).join("a.txt"), "typing").unwrap();
+        assert!(pop(&r, "stash@{0}").is_err());
+        assert_eq!(read(&r, "a.txt").as_deref(), Some("typing"), "the unsaved work is untouched");
+        assert_eq!(list(&r).unwrap().len(), 1);
     }
 
     #[test]

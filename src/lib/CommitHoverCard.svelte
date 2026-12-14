@@ -28,8 +28,10 @@
 
   $effect(() => {
     const key = `${path}@${commit.sha}`;
-    detail = details.get(key) ?? null;
-    if (!detail) {
+    // read the cache into a local: reading `detail` back here would re-run this effect
+    const cached = details.get(key) ?? null;
+    detail = cached;
+    if (!cached) {
       api.commitDetail(path, commit.sha).then((d) => {
         details.set(key, d);
         if (key === `${path}@${commit.sha}`) detail = d;

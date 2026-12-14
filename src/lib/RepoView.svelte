@@ -40,7 +40,8 @@
   import FileList from "./FileList.svelte";
   import FileViewControls from "./FileViewControls.svelte";
   import { fileRows } from "./fileTree";
-  import type { Release, Tag } from "./api";
+  import type { Release, Stash, Tag } from "./api";
+  import { stashAction } from "./stashActions";
 
   let { path }: { path: string } = $props();
 
@@ -73,12 +74,19 @@
   let editingMessage = $state(false);
   /** Base of the worktree being created (branch or commit), or null. */
   let newWorktree = $state<string | null>(null);
-  let stashCount = $state(0);
+  let stashes = $state<Stash[]>([]);
+  const stashCount = $derived(stashes.length);
   $effect(() => {
     const p = path;
     void app.version;
-    api.stashList(p).then((s) => p === path && (stashCount = s.length)).catch(() => (stashCount = 0));
+    api.stashList(p).then((s) => p === path && (stashes = s)).catch(() => (stashes = []));
   });
+  // the commit in the detail pane is a stash: show it as one
+  const stashShown = $derived(detail ? (stashes.find((s) => s.sha === detail!.sha) ?? null) : null);
+  function showStash(s: Stash) {
+    if (graph?.rows.some((r) => r.commit.sha === s.sha)) scrollToSha(s.sha);
+    else selected = s.sha;
+  }
 
   function stashNow() {
     input = {
@@ -996,6 +1004,8 @@
             filter={branchFilter}
             onmenu={(e, items) => (menu = { x: e.clientX, y: e.clientY, items })}
             onnewworktree={() => (newWorktree = head ?? defaultBase())}
+            selected={stashShown?.sha ?? null}
+            onselect={showStash}
           />
           <TagsSection
             {path}
@@ -1204,13 +1214,15 @@
                         picture={pictureOf(c.email)}
                         size={FACE}
                         ring={COLORS[row.color % COLORS.length]}
+                        tip={false}
                       />
                     </span>
                   {/if}
                 </span>
-                <span class="c-msg" title={c.subject}>{c.subject}</span>
-                <span class="c-author" title={c.email}>{c.author}</span>
-                <span class="c-date" title={formatDate(c.time)}>{relativeTime(c.time)}</span>
+                <!-- no title tooltips: the hover card shows the full message, author and date -->
+                <span class="c-msg">{c.subject}</span>
+                <span class="c-author">{c.author}</span>
+                <span class="c-date">{relativeTime(c.time)}</span>
               </div>
             {/if}
           {/each}
@@ -1262,6 +1274,24 @@
         />
       {:else if detail}
         <div class="d-head">
+          {#if stashShown}
+            {@const st = stashShown}
+            <div class="stash-head">
+              <span class="stash-tag"><Icon name="stash" size={13} /> Stash</span>
+              <code class="muted small">{st.name}</code>
+              <span class="muted small">{relativeTime(st.time)}</span>
+            </div>
+            <div class="stash-msg">{st.message}</div>
+            <div class="stash-actions">
+              <button class="primary" disabled={!!busy} onclick={async () => (await stashAction(path, st, "pop")) && (selected = wipCount ? "WIP" : null)}
+                >Pop</button
+              >
+              <button disabled={!!busy} onclick={() => stashAction(path, st, "apply")} title="Apply the changes and keep the stash">Apply</button>
+              <span class="spacer"></span>
+              <button class="danger" disabled={!!busy} onclick={async () => (await stashAction(path, st, "drop")) && (selected = null)}>Delete</button>
+            </div>
+            <div class="muted small">Pop puts these changes back in your working directory and deletes the stash; Apply keeps it.</div>
+          {:else}
           <CommitMessage
             {path}
             sha={detail.sha}
@@ -1272,6 +1302,7 @@
               app.version++;
             }}
           />
+          {/if}
           <div class="who">
             <Avatar name={detail.author} email={detail.email} picture={pictureOf(detail.email)} size={36} />
             <div>
@@ -1934,6 +1965,34 @@
     text-transform: uppercase;
     letter-spacing: 0.04em;
     white-space: nowrap;
+  }
+  .stash-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .stash-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 1px 8px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+  .stash-msg {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .stash-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .stash-actions .spacer {
+    flex: 1;
   }
   .sha {
     display: inline-flex;

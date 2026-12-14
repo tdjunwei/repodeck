@@ -6,15 +6,21 @@
   import { ui } from "./ui.svelte";
   import Icon from "./Icon.svelte";
   import type { MenuItem } from "./ContextMenu.svelte";
+  import { stashAction as runStash } from "./stashActions";
 
   let {
     path,
     filter = "",
     onmenu,
     onnewworktree,
+    selected = null,
+    onselect,
   }: {
     path: string;
     filter?: string;
+    /** sha of the stash shown in the detail pane */
+    selected?: string | null;
+    onselect: (s: Stash) => void;
     onmenu: (e: MouseEvent, items: MenuItem[]) => void;
     onnewworktree: () => void;
   } = $props();
@@ -38,25 +44,13 @@
   const stashClosed = $derived(ui.isCollapsed("stashes") && !q);
   const treeClosed = $derived(ui.isCollapsed("worktrees") && !q);
 
-  async function stashAction(s: Stash, kind: "apply" | "pop" | "drop") {
-    if (kind === "drop" && !(await ask(`Delete the stash "${s.message}"? This can't be undone.`, { title: "RepoDeck", kind: "warning" })))
-      return;
-    try {
-      if (kind === "drop") await api.stashDrop(path, s.name);
-      else await api.stashApply(path, s.name, kind === "pop");
-      app.toast("success", kind === "drop" ? "Stash deleted" : kind === "pop" ? "Stash popped" : "Stash applied");
-    } catch (e) {
-      app.toast("error", errorText(e));
-    } finally {
-      await app.refreshOne(path);
-      app.version++;
-    }
-  }
+  const stashAction = (s: Stash, kind: "apply" | "pop" | "drop") => runStash(path, s, kind);
 
   function stashMenu(e: MouseEvent, s: Stash) {
     e.preventDefault();
     onmenu(e, [
       { header: s.message },
+      { label: "Show changes", run: () => onselect(s) },
       { label: "Pop (apply and delete)", run: () => stashAction(s, "pop") },
       { label: "Apply (keep the stash)", run: () => stashAction(s, "apply") },
       { separator: true },
@@ -108,10 +102,11 @@
   <span class="caret" class:open={!treeClosed}><Icon name="chevron" size={13} /></span>
   <Icon name="folder" size={13} />
   <span class="sname">Worktrees</span>
-  <span class="count">{trees.length}</span>
+  <span class="count">{q ? `${shownTrees.length}/${trees.length}` : trees.length}</span>
 </button>
 {#if !treeClosed}
   <div class="sec-body">
+  {#if q && trees.length && !shownTrees.length}<div class="note">None match “{filter.trim()}”.</div>{/if}
   {#each shownTrees as t (t.path)}
     <button
       class="row"
@@ -132,17 +127,23 @@
   <span class="caret" class:open={!stashClosed}><Icon name="chevron" size={13} /></span>
   <Icon name="stash" size={13} />
   <span class="sname">Stashes</span>
-  <span class="count">{stashes.length}</span>
+  <span class="count">{q ? `${shownStashes.length}/${stashes.length}` : stashes.length}</span>
 </button>
 {#if !stashClosed}
   <div class="sec-body">
   {#each shownStashes as s (s.name)}
-    <button class="row" onclick={(e) => stashMenu(e, s)} oncontextmenu={(e) => stashMenu(e, s)} title={`${s.message}\nClick for pop / apply / delete`}>
+    <button
+      class="row"
+      class:sel={selected === s.sha}
+      onclick={() => onselect(s)}
+      oncontextmenu={(e) => stashMenu(e, s)}
+      title={`${s.message}\nClick to see its changes · right-click for pop / apply / delete`}
+    >
       <span class="name">{s.message}</span>
       <span class="sub">{s.name} · {relativeTime(s.time)}</span>
     </button>
   {:else}
-    <div class="note">No stashes.</div>
+    <div class="note">{q && stashes.length ? `None match “${filter.trim()}”.` : "No stashes."}</div>
   {/each}
   </div>
 {/if}
@@ -200,6 +201,9 @@
     padding: 4px 10px 4px 10px;
     border-radius: 6px;
     cursor: pointer;
+  }
+  .row.sel {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
   }
   .row:hover {
     background: var(--hover);
