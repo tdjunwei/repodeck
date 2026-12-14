@@ -1,6 +1,8 @@
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { api, errorText, type Profile, type RepoStatus, type Settings } from "./api";
+import { homeDir } from "@tauri-apps/api/path";
+import { toSlash } from "./platform";
+import { api, errorText, type Connection, type Profile, type RepoStatus, type Settings } from "./api";
 
 export interface Toast {
   id: number;
@@ -18,6 +20,9 @@ class AppStore {
   busy = $state<Record<string, string>>({}); // repo path -> what is running
   toasts = $state<Toast[]>([]);
   profiles = $state<Profile[]>([]);
+  connections = $state<Connection[]>([]);
+  /** The user's home folder, to expand ~ in profile folders. */
+  home = $state("");
   /** A newer version found by the updater, and what the install is doing. */
   update = $state<{ version: string; notes?: string; handle: Update } | null>(null);
   updateState = $state<"idle" | "checking" | "downloading" | "error">("idle");
@@ -38,7 +43,9 @@ class AppStore {
 
   async init() {
     this.settings = await api.getSettings();
+    this.home = toSlash(await homeDir().catch(() => "")).replace(/\/+$/, "");
     await this.loadProfiles();
+    await this.loadConnections();
     await this.rescan();
     const last = this.settings.lastRepo;
     if (last && this.repoPaths.includes(last)) this.selected = last;
@@ -95,6 +102,59 @@ class AppStore {
     }
   }
 
+  async loadConnections() {
+    try {
+      this.connections = await api.listConnections();
+    } catch (e) {
+      this.toast("error", errorText(e));
+    }
+  }
+
+  /** The profile chosen in the switcher (Default when none or it was removed). */
+  get currentProfile(): Profile | undefined {
+    const id = this.settings?.currentProfile;
+    return this.profiles.find((p) => p.id === id) ?? this.profiles.find((p) => p.isDefault);
+  }
+
+  /** A profile folder as a real path (git expands a leading ~/). */
+  expand(folder: string): string {
+    return folder.startsWith("~/") && this.home ? `${this.home}/${folder.slice(2)}` : folder;
+  }
+
+  /** Accounts connected to a profile. */
+  connectionsOf(profileId: string | undefined): Connection[] {
+    return this.connections.filter((c) => c.profile === profileId);
+  }
+
+  /** Repos shown in the list: all, or only the current profile's (by includeIf folders). */
+  get visibleRepos(): string[] {
+    if (this.settings?.listScope !== "profile") return this.repoPaths;
+    const cur = this.currentProfile?.id;
+    return this.repoPaths.filter((r) => (this.profileOf(r) ?? this.profileForPath(r))?.id === cur);
+  }
+
+  async switchProfile(id: string) {
+    if (!this.settings) return;
+    const before = this.settings.currentProfile;
+    this.settings.currentProfile = id;
+    try {
+      await api.saveSettings($state.snapshot(this.settings));
+    } catch (e) {
+      this.settings.currentProfile = before;
+      this.toast("error", errorText(e));
+      return;
+    }
+    if (!this.settings.switchGhWithProfile) return;
+    const gh = this.connectionsOf(id).find((c) => c.host === "github.com");
+    if (!gh) return;
+    try {
+      await api.ghSwitch(gh.username);
+      this.toast("info", `gh now uses ${gh.username}`);
+    } catch (e) {
+      this.toast("error", errorText(e));
+    }
+  }
+
   async loadProfiles() {
     try {
       this.profiles = await api.listProfiles();
@@ -112,14 +172,20 @@ class AppStore {
   /** The profile git would use for a repo at `path` (by includeIf folders), else Default. */
   profileForPath(path: string): Profile | undefined {
     const match = this.profiles.find(
-      (p) => !p.isDefault && p.folders.some((f) => path === f || path.startsWith(f.replace(/\/+$/, "") + "/")),
+      (p) =>
+        !p.isDefault &&
+        p.folders.map((f) => this.expand(f)).some((f) => path === f || path.startsWith(f.replace(/\/+$/, "") + "/")),
     );
     return match ?? this.profiles.find((p) => p.isDefault);
   }
 
+  /** Re-read everything that can change outside the app: profiles and their
+   *  identities (git config edited in Terminal or another client), connected
+   *  accounts, and every repo's status. */
   async refreshAll() {
     this.refreshing = true;
     try {
+      await Promise.all([this.loadProfiles(), this.loadConnections()]);
       const list = await api.repoStatuses(this.repoPaths);
       const next: Record<string, RepoStatus> = {};
       for (const s of list) next[s.path] = s;

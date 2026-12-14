@@ -4,12 +4,7 @@
 //! configured for their terminal (includeIf identities, credential helpers,
 //! hooks, LFS filters, SSH config) behaves exactly the same here.
 
-use std::path::Path;
 use std::process::{Command, Output};
-
-/// Directories a GUI app launched from Finder does not get on its PATH,
-/// but where Homebrew-installed helpers (git-lfs, gpg, ...) live.
-const EXTRA_PATH: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
@@ -27,15 +22,6 @@ impl serde::Serialize for GitError {
 
 pub type GitResult<T> = Result<T, GitError>;
 
-fn git_binary() -> &'static str {
-    for candidate in ["/opt/homebrew/bin/git", "/usr/local/bin/git"] {
-        if Path::new(candidate).exists() {
-            return candidate;
-        }
-    }
-    "/usr/bin/git"
-}
-
 fn command(repo: &str, args: &[&str]) -> Command {
     let mut cmd = base_command();
     cmd.arg("-C").arg(repo).args(args);
@@ -43,13 +29,10 @@ fn command(repo: &str, args: &[&str]) -> Command {
 }
 
 fn base_command() -> Command {
-    let mut cmd = Command::new(git_binary());
-    let path = std::env::var("PATH").unwrap_or_default();
-    let mut parts: Vec<&str> = EXTRA_PATH.to_vec();
-    parts.extend(path.split(':').filter(|p| !p.is_empty()));
-    cmd.env("PATH", parts.join(":"))
-        // never hang waiting for a password prompt the GUI cannot show
-        .env("GIT_TERMINAL_PROMPT", "0")
+    let mut cmd = Command::new(crate::platform::tool("git"));
+    crate::platform::quiet(&mut cmd);
+    // never hang waiting for a password prompt the GUI cannot show
+    cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("LC_ALL", "C");
     cmd
@@ -102,4 +85,123 @@ pub fn run_plain(args: &[&str]) -> GitResult<(i32, String)> {
         return Err(describe_failure(args, &out));
     }
     Ok((code, String::from_utf8_lossy(&out.stdout).into_owned()))
+}
+
+// ---------------------------------------------------------------- credentials for network commands
+
+/// `-c` options that make RepoDeck's helper the *only* one for this command.
+/// Used only when RepoDeck has the account: then git neither asks nor hands
+/// the token to the user's other helpers (no copies in osxkeychain or
+/// ~/.git-credentials). The username pins which account answers.
+/// Nothing here contains a secret: the helper fetches it from the Keychain.
+pub fn credential_args(exe: &str, account_id: &str, username: &str, azure: bool) -> Vec<String> {
+    let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let mut out: Vec<String> = vec![
+        "-c".into(),
+        "credential.helper=".into(),
+        "-c".into(),
+        format!("credential.helper=!{} credential --account {}", q(exe), q(account_id)),
+        "-c".into(),
+        format!("credential.username={username}"),
+    ];
+    if azure {
+        out.push("-c".into());
+        out.push("credential.https://dev.azure.com.useHttpPath=true".into());
+    }
+    out
+}
+
+/// ("github.com", "org/app.git") for an HTTPS remote; None for SSH and local paths.
+pub fn remote_host_path(url: &str) -> Option<(String, String)> {
+    let rest = url.trim().strip_prefix("https://").or_else(|| url.trim().strip_prefix("http://"))?;
+    let (auth, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = auth.rsplit('@').next()?.split(':').next()?.to_lowercase();
+    (!host.is_empty()).then(|| (host, path.to_string()))
+}
+
+/// The options for a network command, or none (git behaves as in Terminal)
+/// when no connected account should answer for this URL.
+fn network_options(repo: Option<&str>, url: &str, account_id: Option<&str>) -> Vec<String> {
+    network_options_inner(repo, url, account_id).unwrap_or_default()
+}
+
+fn network_options_inner(repo: Option<&str>, url: &str, account_id: Option<&str>) -> Option<Vec<String>> {
+    use crate::accounts::{self, helper};
+    let list = accounts::load(&accounts::default_dir());
+    if list.is_empty() {
+        return None;
+    }
+    let (host, path) = remote_host_path(url)?;
+    let chosen = match account_id {
+        // the user picked the account (Clone dialog)
+        Some(id) => list.iter().find(|c| c.id == id && !c.needs_reconnect),
+        // the repo's own profile decides, whatever profile is current in the UI
+        None => {
+            let r = repo?;
+            let profile = crate::status::profile_origin(r)?;
+            let username = run(r, &["config", "--get", &format!("credential.https://{host}.username")])
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            helper::choose_for_profile(&list, &profile, &host, &path, username.as_deref())
+        }
+    };
+    let c = chosen?;
+    let exe = std::env::current_exe().ok()?;
+    Some(credential_args(&crate::platform::slash(&exe), &c.id, &c.username, host == "dev.azure.com"))
+}
+
+/// fetch / pull / push in a repo against `remote`, with RepoDeck's account when it has one.
+pub fn run_network(repo: &str, remote: &str, args: &[&str]) -> GitResult<String> {
+    let url = run(repo, &["remote", "get-url", remote]).unwrap_or_default();
+    let opts = network_options(Some(repo), url.trim(), None);
+    let mut all: Vec<&str> = opts.iter().map(String::as_str).collect();
+    all.extend_from_slice(args);
+    run_verbose(repo, &all)
+}
+
+/// clone (outside any repo); `account_id` is the connection the user chose.
+pub fn run_plain_network(url: &str, account_id: Option<&str>, args: &[&str]) -> GitResult<(i32, String)> {
+    let opts = network_options(None, url, account_id);
+    let mut all: Vec<&str> = opts.iter().map(String::as_str).collect();
+    all.extend_from_slice(args);
+    run_plain(&all)
+}
+
+#[cfg(test)]
+mod credential_tests {
+    use super::*;
+
+    #[test]
+    fn only_repodeck_answers_and_names_the_exact_account() {
+        let args = credential_args("/Apps/Repo Deck.app/Contents/MacOS/repo-deck", "/h/.gitconfig-j|github.com/alice", "alice", false);
+        assert_eq!(
+            args,
+            vec![
+                "-c", "credential.helper=",
+                "-c", "credential.helper=!'/Apps/Repo Deck.app/Contents/MacOS/repo-deck' credential --account '/h/.gitconfig-j|github.com/alice'",
+                "-c", "credential.username=alice",
+            ]
+        );
+    }
+
+    #[test]
+    fn azure_adds_use_http_path_only_for_its_own_command() {
+        let args = credential_args("/x/repo-deck", "id", "me@corp", true);
+        assert_eq!(&args[6..], ["-c", "credential.https://dev.azure.com.useHttpPath=true"]);
+    }
+
+    #[test]
+    fn quotes_single_quotes_in_the_path() {
+        let args = credential_args("/x/it's/repo-deck", "/h/it's|github.com/a", "a", false);
+        assert_eq!(args[3], "credential.helper=!'/x/it'\\''s/repo-deck' credential --account '/h/it'\\''s|github.com/a'");
+    }
+
+    #[test]
+    fn host_and_path_from_remote_urls() {
+        assert_eq!(remote_host_path("https://github.com/org/app.git"), Some(("github.com".into(), "org/app.git".into())));
+        assert_eq!(remote_host_path("https://me@dev.azure.com/org/p/_git/r"), Some(("dev.azure.com".into(), "org/p/_git/r".into())));
+        assert_eq!(remote_host_path("git@github.com:org/app.git"), None, "ssh remotes don't use credential helpers");
+        assert_eq!(remote_host_path("/local/path"), None);
+    }
 }

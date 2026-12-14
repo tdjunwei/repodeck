@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fileManagerName, toSlash } from "./platform";
   import { ask, open } from "@tauri-apps/plugin-dialog";
   import { app } from "./store.svelte";
   import { ui } from "./ui.svelte";
@@ -15,7 +16,6 @@
   let query = $state("");
   let onlyChanged = $state(false);
   /** "" = all profiles, otherwise a profile id */
-  let profileFilter = $state("");
   let dialog = $state<"clone" | "init" | null>(null);
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
   let input = $state<{ title: string; value: string; confirm: string; submit: (v: string) => void } | null>(null);
@@ -42,10 +42,9 @@
 
   const groups = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    const visible = app.repoPaths.filter((p) => {
+    const visible = app.visibleRepos.filter((p) => {
       if (q && !p.toLowerCase().includes(q)) return false;
       if (onlyChanged && !needsAttention(app.statuses[p])) return false;
-      if (profileFilter && app.profileOf(p)?.id !== profileFilter) return false;
       return true;
     });
     return buildGroups({
@@ -81,14 +80,15 @@
   async function browse() {
     const picked = await open({ directory: true, multiple: false, defaultPath: app.settings?.roots[0] });
     if (typeof picked !== "string") return;
+    const folder = toSlash(picked);
     try {
-      const root = await api.findRepoRoot(picked);
+      const root = await api.findRepoRoot(folder);
       if (root) {
         await app.addRepo(root);
         return;
       }
-      if (await ask(`${picked} is not a git repository. Create a new repository there?`, { title: "RepoDeck" })) {
-        const path = await api.initRepo(picked);
+      if (await ask(`${folder} is not a git repository. Create a new repository there?`, { title: "RepoDeck" })) {
+        const path = await api.initRepo(folder);
         await app.addRepo(path);
       }
     } catch (e) {
@@ -171,7 +171,7 @@
       { separator: true },
       { label: "Open in VS Code", run: () => api.openIn("vscode", path) },
       { label: "Open in Terminal", run: () => api.openIn("terminal", path) },
-      { label: "Reveal in Finder", run: () => api.openIn("finder", path) },
+      { label: `Show in ${fileManagerName}`, run: () => api.openIn("finder", path) },
     );
     if (app.settings?.extraRepos.includes(path)) {
       items.push({ separator: true }, { label: "Remove from list", hint: "files stay on disk", run: () => app.forgetRepo(path) });
@@ -229,6 +229,20 @@
 
 <aside class="sidebar" class:dragging={drag?.active} style="width:{ui.layout.sidebarW}px">
   <div class="top">
+    <label class="profile" title="Current profile: Clone uses its accounts and folders">
+      <span class="avatar">{(app.currentProfile?.label ?? "?").slice(0, 1).toUpperCase()}</span>
+      <select
+        value={app.currentProfile?.id ?? ""}
+        onchange={(e) => app.switchProfile((e.currentTarget as HTMLSelectElement).value)}
+      >
+        {#each app.profiles as pr (pr.id)}
+          <option value={pr.id}>{pr.label}{pr.userEmail ? ` · ${pr.userEmail}` : ""}</option>
+        {/each}
+      </select>
+      <span class="who muted small">
+        {app.connectionsOf(app.currentProfile?.id).map((c) => c.username).join(", ") || "no accounts"}
+      </span>
+    </label>
     <div class="row manage">
       <button onclick={() => (dialog = "clone")} title="Clone a repository">⇩ Clone</button>
       <button onclick={() => (dialog = "init")} title="Create a new repository">＋ Init</button>
@@ -236,7 +250,7 @@
     </div>
     <input class="search" placeholder="Filter repos…" bind:value={query} />
     <div class="row">
-      <button onclick={() => app.refreshAll()} disabled={app.refreshing} title="Refresh status (⌘R)">
+      <button onclick={() => app.refreshAll()} disabled={app.refreshing} title="Re-read repo status, profiles and accounts (⌘R). Also happens when you switch back to RepoDeck.">
         {app.refreshing ? "…" : "↻"} Refresh
       </button>
       <button onclick={() => app.fetchAll()} title="git fetch --all in every repo">⇣ Fetch all</button>
@@ -247,12 +261,6 @@
         <input type="checkbox" bind:checked={onlyChanged} />
         Only with changes
       </label>
-      <select bind:value={profileFilter} title="Show repos of one profile">
-        <option value="">All profiles</option>
-        {#each app.profiles as pr (pr.id)}
-          <option value={pr.id}>{pr.label}</option>
-        {/each}
-      </select>
     </div>
     <div class="filters">
       <span class="muted small">Group by</span>
@@ -417,17 +425,6 @@
     display: flex;
     align-items: center;
     gap: 8px;
-  }
-  .filters select {
-    margin-left: auto;
-    max-width: 130px;
-    font: inherit;
-    font-size: 12px;
-    color: inherit;
-    background: var(--bg);
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    padding: 3px 6px;
   }
   .seg {
     margin-left: auto;
@@ -645,5 +642,36 @@
     to {
       transform: rotate(360deg);
     }
+  }
+  .profile {
+    display: grid;
+    grid-template-columns: 26px 1fr;
+    grid-template-rows: auto auto;
+    column-gap: 8px;
+    align-items: center;
+    padding: 8px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  }
+  .profile .avatar {
+    grid-row: span 2;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    background: var(--accent);
+    color: white;
+  }
+  .profile select {
+    font-weight: 600;
+    min-width: 0;
+  }
+  .profile .who {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

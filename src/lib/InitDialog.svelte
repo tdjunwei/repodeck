@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toSlash } from "./platform";
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, errorText } from "./api";
   import { app } from "./store.svelte";
@@ -16,7 +17,7 @@
 
   async function browse() {
     const p = await open({ directory: true, multiple: false, defaultPath: parent || undefined });
-    if (typeof p === "string") parent = p;
+    if (typeof p === "string") parent = toSlash(p);
   }
 
   async function create() {

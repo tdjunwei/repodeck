@@ -9,6 +9,19 @@
 - Automatic updates from GitHub Releases, plus Settings → About → Check for updates.
 - "Open pull request" works for GitLab, Bitbucket, Azure DevOps and Gitea-style hosts.
 - Profiles can set a push username per hosting service, not only GitHub.
+- Settings → Accounts: connect GitHub, GitLab, Bitbucket and Azure DevOps with browser sign-in
+  (device flow), the local `gh` / `glab`, or a token. Used for the Clone dialog and for RepoDeck's own
+  fetch / pull / push / clone. Tokens are stored in the Keychain only.
+
+- Windows support (Credential Manager, Explorer / Windows Terminal, NSIS installer with updates).
+- Accounts belong to profiles: each profile connects its own GitHub / GitLab / Bitbucket / Azure accounts
+  (browser sign-in, gh / glab, or token). A profile switcher sits at the top of the repo list; Clone uses the
+  current profile's accounts and folders, and an account only clones into its own profile's folders.
+- Author pictures in the commit graph and commit details: GitHub's picture (read with the repo's profile
+  account), Gravatar, or coloured initials; pictures can be turned off in Settings.
+- Refresh (and switching back to RepoDeck) re-reads profiles and accounts changed outside the app.
+- Pull / push use the account of the repo's own profile. Optional: switching profile also switches gh in Terminal;
+  the repo list can show only the current profile's repos.
 
 ### Changed
 - Expand / Collapse buttons use labelled chevron icons.

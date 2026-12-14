@@ -39,7 +39,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_PUBLIC_KEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYwMTRGQTFGNDdGNjE1N0MKUldSOEZmWkhIL29VOE9aTTJLOFNRSVdGQnovd0c2ZGlFY3NvQVd5REdLenI2QVlYNnplWjVvdWQK",
       "endpoints": [
         "https://github.com/tdjunwei/repodeck/releases/latest/download/latest.json"
       ]

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { fileManagerName } from "./platform";
   import { ask } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import {
@@ -23,11 +24,14 @@
   import { ui } from "./ui.svelte";
   import Splitter from "./Splitter.svelte";
   import Icon from "./Icon.svelte";
+  import Avatar from "./Avatar.svelte";
 
   let { path }: { path: string } = $props();
 
   const ROW = 34;
-  const LANE = 18;
+  // wide enough for an author picture on each lane
+  const LANE = 26;
+  const FACE = 22;
   const COLORS = ["#4fa3ff", "#f5a524", "#3ccf8e", "#e45ba8", "#9b7bff", "#2ad1d1", "#ff6b5b", "#c4d14a"];
 
   let graph = $state<Graph | null>(null);
@@ -66,6 +70,22 @@
 
   // ------------------------------------------------------------ loading
 
+  // author pictures from GitHub, asked once per repo with its profile's account
+  let pictures = $state<Record<string, string>>({});
+  const pictureCache = new Map<string, Record<string, string>>();
+  async function loadPictures(p: string) {
+    pictures = pictureCache.get(p) ?? {};
+    if (pictureCache.has(p) || app.settings?.remoteAvatars === false) return;
+    try {
+      const got = await api.commitAvatars(p);
+      pictureCache.set(p, got);
+      if (p === path) pictures = got;
+    } catch {
+      pictureCache.set(p, {}); // offline or no access: initials / Gravatar
+    }
+  }
+  const pictureOf = (email: string) => pictures[email.trim().toLowerCase()];
+
   async function load() {
     loading = true;
     loadError = null;
@@ -92,6 +112,7 @@
     untrack(() => {
       if (p !== lastPath) {
         lastPath = p;
+        loadPictures(p);
         selected = null;
         detail = null;
         selectedFile = null;
@@ -538,6 +559,15 @@
       <div class="repo-name">{status?.name ?? path.split("/").pop()}</div>
       <div class="repo-path" title={path}>{path}</div>
     </div>
+    {#if identity?.pushHost && !identity.pushAccount && app.connectionsOf(app.profileOf(path)?.id).filter((c) => c.host === identity!.pushHost).length > 1}
+      <button
+        class="pick-account"
+        onclick={() => app.openSettings("profiles", app.profileOf(path)?.id)}
+        title="Several accounts are connected for this host. Choose one in this repo's profile, or RepoDeck uses your system git credentials."
+      >
+        ⚠ Choose a {identity.pushHost} account
+      </button>
+    {/if}
     {#if identity}
       <button
         class="identity"
@@ -566,7 +596,7 @@
       <span class="divider"></span>
       <button onclick={() => api.openIn("vscode", path)} title="Open in VS Code">VS Code</button>
       <button onclick={() => api.openIn("terminal", path)} title="Open in Terminal">Terminal</button>
-      <button onclick={() => api.openIn("finder", path)} title="Reveal in Finder">Finder</button>
+      <button onclick={() => api.openIn("finder", path)} title={`Show in ${fileManagerName}`}>{fileManagerName}</button>
     </div>
     {#if busy}<div class="busy">{busy}…</div>{/if}
   </header>
@@ -755,15 +785,21 @@
                     {#each row.down as s, k (k)}
                       <path d={seg(s.from, s.to, ROW / 2, ROW)} stroke={COLORS[s.color % COLORS.length]} />
                     {/each}
-                    <circle
-                      cx={x(row.col)}
-                      cy={ROW / 2}
-                      r={c.parents.length > 1 ? 4 : 6.5}
-                      fill={c.parents.length > 1 ? COLORS[row.color % COLORS.length] : "var(--bg)"}
-                      stroke={COLORS[row.color % COLORS.length]}
-                      stroke-width="2.5"
-                    />
+                    {#if c.parents.length > 1}
+                      <circle cx={x(row.col)} cy={ROW / 2} r="4.5" fill={COLORS[row.color % COLORS.length]} />
+                    {/if}
                   </svg>
+                  {#if c.parents.length <= 1}
+                    <span class="face" style="left:{x(row.col) - FACE / 2}px; top:{(ROW - FACE) / 2}px">
+                      <Avatar
+                        name={c.author}
+                        email={c.email}
+                        picture={pictureOf(c.email)}
+                        size={FACE}
+                        ring={COLORS[row.color % COLORS.length]}
+                      />
+                    </span>
+                  {/if}
                 </span>
                 <span class="c-msg" title={c.subject}>{c.subject}</span>
                 <span class="c-author" title={c.email}>{c.author}</span>
@@ -809,8 +845,12 @@
           {#if detail.message.includes("\n")}
             <pre class="body-text">{detail.message.split("\n").slice(1).join("\n").trim()}</pre>
           {/if}
-          <div class="muted small">
-            {detail.author} · {formatDate(detail.time)}
+          <div class="who">
+            <Avatar name={detail.author} email={detail.email} picture={pictureOf(detail.email)} size={36} />
+            <div>
+              <div><strong>{detail.author}</strong> <span class="muted small">{detail.email}</span></div>
+              <div class="muted small">authored {formatDate(detail.time)}</div>
+            </div>
           </div>
           <div class="small">
             <button class="link" onclick={() => navigator.clipboard.writeText(detail!.sha)} title="Copy SHA">
@@ -891,6 +931,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 360px;
+  }
+  .pick-account {
+    color: var(--warn);
+    border-color: color-mix(in srgb, var(--warn) 50%, transparent);
+    font-size: 12px;
   }
   .identity {
     background: transparent;
@@ -1171,6 +1216,18 @@
     flex: 0 0 auto;
     height: 34px;
     overflow: hidden;
+    position: relative;
+  }
+  .face {
+    position: absolute;
+    display: flex;
+    pointer-events: none;
+  }
+  .who {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    margin: 6px 0;
   }
   .graph-head .c-graph {
     height: auto;

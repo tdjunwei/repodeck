@@ -11,11 +11,22 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            args: --target universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - os: windows-latest
+            args: ""
+            rust_targets: ""
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Tag must match the app version
+        shell: bash
         run: |
           app="v$(node -p "require('./package.json').version")"
           conf="v$(node -p "require('./src-tauri/tauri.conf.json').version")"
@@ -33,13 +44,14 @@ jobs:
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: ${{ matrix.rust_targets }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: "./src-tauri -> target"
 
       - run: pnpm install --frozen-lockfile
       - name: Tests
+        shell: bash
         run: |
           pnpm check
           pnpm test
@@ -55,4 +67,6 @@ jobs:
           releaseName: "RepoDeck ${{ github.ref_name }}"
           releaseBody: "See CHANGELOG.md for what changed."
           releaseDraft: false
-          args: --target universal-apple-darwin
+          # Windows updates install through the NSIS setup.exe (per-user, no admin prompt)
+          updaterJsonPreferNsis: true
+          args: ${{ matrix.args }}

@@ -9,6 +9,10 @@ export interface Settings {
   extraRepos: string[];
   groupMode: "folder" | "custom" | "profile";
   customGroups: { id: string; name: string; repos: string[] }[];
+  currentProfile: string | null;
+  listScope: "all" | "profile";
+  switchGhWithProfile: boolean;
+  remoteAvatars: boolean;
 }
 
 export interface RemoteRepo {
@@ -145,8 +149,54 @@ export interface ProfileInput {
   folders: string[];
 }
 
+export type ProviderId = "github" | "gitlab" | "bitbucket" | "azure";
+
+export interface Connection {
+  id: string;
+  provider: ProviderId;
+  host: string;
+  username: string;
+  method: "oauth" | "token" | "cli";
+  orgs: string[];
+  clientId: string | null;
+  needsReconnect: boolean;
+  login: string | null;
+  /** The profile this account belongs to (its config file path). */
+  profile: string;
+}
+
+export interface DeviceStart {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  interval: number;
+  expiresIn: number;
+  clientId: string;
+}
+
+export type PollResult =
+  | { status: "Pending" }
+  | { status: "SlowDown" }
+  | { status: "Done"; connection: Connection }
+  | { status: "Denied"; message: string };
+
 export const api = {
-  cloneRepo: (url: string, parent: string, name: string) => invoke<string>("clone_repo", { url, parent, name }),
+  listConnections: () => invoke<Connection[]>("list_connections"),
+  cliAccounts: (provider: ProviderId) => invoke<string[]>("cli_accounts", { provider }),
+  ghSwitch: (username: string) => invoke<void>("gh_switch", { username }),
+  deviceStart: (provider: ProviderId, host: string, clientId: string | null) =>
+    invoke<DeviceStart>("device_start", { provider, host, clientId }),
+  devicePoll: (provider: ProviderId, host: string, clientId: string, deviceCode: string, custom: boolean, profile: string) =>
+    invoke<PollResult>("device_poll", { provider, host, clientId, deviceCode, custom, profile }),
+  connectToken: (provider: ProviderId, host: string, token: string, login: string | null, orgs: string[], profile: string) =>
+    invoke<Connection>("connect_token", { provider, host, token, login, orgs, profile }),
+  connectCli: (provider: ProviderId, profile: string, username: string) =>
+    invoke<Connection>("connect_cli", { provider, profile, username }),
+  disconnect: (id: string) => invoke<void>("disconnect", { id }),
+  commitAvatars: (path: string) => invoke<Record<string, string>>("commit_avatars", { path }),
+  connectionRepos: (id: string) => invoke<RemoteRepo[]>("connection_repos", { id }),
+  cloneRepo: (url: string, parent: string, name: string, account: string | null) =>
+    invoke<string>("clone_repo", { url, parent, name, account }),
   suggestRepoName: (url: string) => invoke<string | null>("suggest_repo_name", { url }),
   initRepo: (path: string) => invoke<string>("init_repo", { path }),
   findRepoRoot: (path: string) => invoke<string | null>("find_repo_root", { path }),

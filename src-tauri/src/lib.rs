@@ -1,10 +1,12 @@
 mod config;
+pub mod platform;
 pub mod git;
 pub mod graph;
 mod repo;
 pub mod status;
-mod profiles;
-mod manage;
+pub mod profiles;
+pub mod manage;
+pub mod accounts;
 
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
@@ -31,6 +33,11 @@ pub mod smoke {
     pub fn graph(path: &str, limit: usize) -> crate::git::GitResult<crate::graph::Graph> {
         crate::graph::load(path, limit)
     }
+}
+
+/// git credential helper mode (see accounts::helper).
+pub fn credential_helper(args: &[String]) {
+    accounts::helper::run(args, &accounts::providers::OauthRefresher);
 }
 
 struct AppState {
@@ -169,12 +176,12 @@ async fn git_action(path: String, action: String, args: Vec<String>) -> GitResul
 }
 
 fn home_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
+    platform::home_dir()
 }
 
 #[tauri::command]
-async fn clone_repo(url: String, parent: String, name: String) -> GitResult<String> {
-    blocking(move || manage::clone(&url, &parent, &name)).await
+async fn clone_repo(url: String, parent: String, name: String, account: Option<String>) -> GitResult<String> {
+    blocking(move || manage::clone(&url, &parent, &name, account.as_deref())).await
 }
 
 #[tauri::command]
@@ -195,6 +202,61 @@ async fn find_repo_root(path: String) -> GitResult<Option<String>> {
 #[tauri::command]
 async fn github_repos() -> GitResult<manage::GhRepos> {
     blocking(manage::github_repos).await
+}
+
+// ---------------------------------------------------------------- accounts
+
+use accounts::service as acct;
+use accounts::{Connection, Provider};
+
+#[tauri::command]
+fn list_connections() -> Vec<Connection> {
+    acct::list()
+}
+
+#[tauri::command]
+async fn cli_accounts(provider: Provider) -> GitResult<Vec<String>> {
+    blocking(move || Ok(acct::cli_accounts(provider))).await
+}
+
+#[tauri::command]
+async fn gh_switch(username: String) -> GitResult<()> {
+    blocking(move || acct::gh_switch(&username)).await
+}
+
+#[tauri::command]
+async fn device_start(provider: Provider, host: String, client_id: Option<String>) -> GitResult<acct::DeviceStartView> {
+    blocking(move || acct::device_start(provider, &host, client_id.as_deref())).await
+}
+
+#[tauri::command]
+async fn device_poll(provider: Provider, host: String, client_id: String, device_code: String, custom: bool, profile: String) -> GitResult<acct::PollView> {
+    blocking(move || acct::device_poll(provider, &host, &client_id, &device_code, custom, &profile)).await
+}
+
+#[tauri::command]
+async fn connect_token(provider: Provider, host: String, token: String, login: Option<String>, orgs: Vec<String>, profile: String) -> GitResult<Connection> {
+    blocking(move || acct::connect_token(provider, &host, &token, login.as_deref(), orgs, &profile)).await
+}
+
+#[tauri::command]
+async fn connect_cli(provider: Provider, profile: String, username: String) -> GitResult<Connection> {
+    blocking(move || acct::connect_cli(provider, &profile, &username)).await
+}
+
+#[tauri::command]
+async fn disconnect(id: String) -> GitResult<()> {
+    blocking(move || acct::disconnect(&id)).await
+}
+
+#[tauri::command]
+async fn commit_avatars(path: String) -> GitResult<std::collections::HashMap<String, String>> {
+    blocking(move || acct::commit_avatars(&path)).await
+}
+
+#[tauri::command]
+async fn connection_repos(id: String) -> GitResult<Vec<manage::RemoteRepo>> {
+    blocking(move || acct::repos(&id)).await
 }
 
 #[tauri::command]
@@ -271,6 +333,16 @@ pub fn run() {
             pull_request_url,
             repo_identity,
             list_profiles,
+            list_connections,
+            cli_accounts,
+            gh_switch,
+            commit_avatars,
+            device_start,
+            device_poll,
+            connect_token,
+            connect_cli,
+            disconnect,
+            connection_repos,
             clone_repo,
             suggest_repo_name,
             init_repo,

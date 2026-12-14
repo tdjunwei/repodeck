@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toSlash } from "./platform";
   import { open } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
   import { app } from "./store.svelte";
@@ -13,16 +14,24 @@
     profileId,
     origin,
     onclose,
-  }: { tab?: "folders" | "profiles" | "about"; profileId?: string; origin?: string; onclose: () => void } = $props();
+  }: {
+    tab?: "folders" | "profiles" | "about";
+    profileId?: string;
+    origin?: string;
+    onclose: () => void;
+  } = $props();
 
   let tab = $state(untrack(() => initialTab));
   let roots = $state<string[]>([...(app.settings?.roots ?? [])]);
   let depth = $state(app.settings?.scanDepth ?? 3);
   let limit = $state(app.settings?.graphLimit ?? 1500);
+  let listScope = $state(app.settings?.listScope ?? "all");
+  let switchGh = $state(app.settings?.switchGhWithProfile ?? false);
+  let remoteAvatars = $state(app.settings?.remoteAvatars ?? true);
 
   async function addRoot() {
     const picked = await open({ directory: true, multiple: false, defaultPath: roots[0] });
-    if (typeof picked === "string" && !roots.includes(picked)) roots = [...roots, picked];
+    if (typeof picked === "string" && !roots.includes(toSlash(picked))) roots = [...roots, toSlash(picked)];
   }
 
   async function save() {
@@ -30,6 +39,9 @@
     app.settings.roots = roots;
     app.settings.scanDepth = Math.max(1, Math.min(6, depth));
     app.settings.graphLimit = Math.max(100, Math.min(20000, limit));
+    app.settings.listScope = listScope;
+    app.settings.switchGhWithProfile = switchGh;
+    app.settings.remoteAvatars = remoteAvatars;
     app.settings.pinned = app.settings.pinned.filter((p) => roots.some((r) => p.startsWith(r)));
     await app.saveSettings();
     onclose();
@@ -66,6 +78,30 @@
       <label class="field">
         <span class="label">Scan depth (folder levels below each root)</span>
         <input type="number" min="1" max="6" bind:value={depth} />
+      </label>
+
+      <label class="field">
+        <span class="label">Repo list shows</span>
+        <select bind:value={listScope}>
+          <option value="all">All repos</option>
+          <option value="profile">Only the current profile's repos</option>
+        </select>
+      </label>
+
+      <label class="check">
+        <input type="checkbox" bind:checked={switchGh} />
+        <span
+          >When I switch profile, also switch the <code>gh</code> used in Terminal to that profile's GitHub account
+          <em>(the account must be signed in to gh: <code>gh auth login</code>)</em></span
+        >
+      </label>
+
+      <label class="check">
+        <input type="checkbox" bind:checked={remoteAvatars} />
+        <span
+          >Show authors' pictures from GitHub and Gravatar
+          <em>(asks those sites for each author's picture by a hash of the email; off: coloured initials)</em></span
+        >
       </label>
 
       <label class="field">
@@ -187,5 +223,16 @@
   }
   .ver {
     font-size: 15px;
+  }
+  .check {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .check em {
+    font-style: normal;
+    color: var(--muted);
   }
 </style>

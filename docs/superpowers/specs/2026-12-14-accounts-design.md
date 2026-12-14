@@ -133,3 +133,29 @@ will use.
 HTTP client choice, Keychain crate, exact UI layout, polling intervals within each provider's
 limits, test structure (pure parsers and the credential protocol unit-tested; network calls behind
 a trait with a fake).
+
+---
+
+## Revision 2 (2026-12-15): accounts belong to profiles
+
+The owner found the global-accounts model wrong: switching profile must mean switching accounts.
+
+- **Each connection belongs to one profile** (`Connection.profile` = the profile id: its config file
+  path, the global config for Default). Connections are made from the profile's page in
+  Settings → Profiles; the separate Accounts tab goes away.
+- **Current profile switcher** at the top of the repo list. It scopes the Clone dialog (sources are the
+  current profile's connections; destination starts in its folder). The existing rule stays: an
+  account clones only into its own profile's folders (Default: anywhere not claimed by another profile).
+- **Settings**: "Repo list shows: all repos / only the current profile's" and "Also switch the terminal's
+  gh when switching profile" (`gh auth switch --hostname github.com --user <name>`; only when gh is
+  signed in to that account).
+- **Pull / push use the repo's own profile**, not the switcher: the profile git's includeIf gives the
+  repo → that profile's single connection for the remote host. None or several → RepoDeck adds nothing
+  and git uses the user's normal credentials.
+- **Connecting writes the profile's push username** (`credential.https://<host>.username`) into that
+  profile's file, so Terminal git in those folders asks for the same account. Not for Default, which
+  stays read-only.
+- Same account connected in two profiles shares one Keychain entry (`host/username`); disconnecting
+  removes the secret only when no other profile still uses it.
+- "Use gh / glab" lists every account the CLI is signed in to and the user picks one; delegation names
+  that account.
