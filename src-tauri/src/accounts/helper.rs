@@ -183,6 +183,19 @@ pub fn run(op: &str, refresher: &dyn Refresher) {
     }
     let dir = accounts::default_dir();
     let req = parse_request(&input);
+    let debug = std::env::var_os("REPODECK_HELPER_DEBUG").is_some();
+    if debug {
+        let list = accounts::load(&dir);
+        eprintln!("[helper] dir={} connections={} host={} user={:?}", dir.display(), list.len(), req.host, req.username);
+        if let Some(c) = choose(&list, &req) {
+            eprintln!("[helper] chose {} method={:?} secret_found={}", c.id, c.method, Keychain.get(&accounts::secret_key(c)).is_some());
+            if let Err(e) = security_framework::passwords::get_generic_password(accounts::SERVICE, &accounts::secret_key(c)) {
+                eprintln!("[helper] keychain error code {}: {}", e.code(), e);
+            }
+        } else {
+            eprintln!("[helper] no connection chosen");
+        }
+    }
     let reply = with_lock(&dir, || {
         let list = accounts::load(&dir);
         let reply = answer(&list, &Keychain, refresher, &req, now());

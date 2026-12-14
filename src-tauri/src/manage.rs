@@ -42,7 +42,10 @@ pub fn clone(url: &str, parent: &str, name: &str) -> GitResult<String> {
     }
     std::fs::create_dir_all(parent)?;
     let d = dest.to_string_lossy();
-    ok_or_fail(&["clone", "--", url.trim(), &d])?;
+    let (code, _) = git::run_plain_network(&["clone", "--", url.trim(), &d])?;
+    if code != 0 {
+        return Err(GitError::Failed("git clone failed".into()));
+    }
     Ok(d.into_owned())
 }
 

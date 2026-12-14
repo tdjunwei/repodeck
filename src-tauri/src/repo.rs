@@ -213,19 +213,19 @@ pub fn worktree_file_diff(repo: &str, path: &str, untracked: bool) -> GitResult<
 // ---------------------------------------------------------------- operations
 
 pub fn fetch(repo: &str) -> GitResult<String> {
-    git::run_verbose(repo, &["fetch", "--all", "--prune"])
+    git::run_network(repo, &["fetch", "--all", "--prune"])
 }
 
 pub fn pull(repo: &str) -> GitResult<String> {
-    git::run_verbose(repo, &["pull", "--no-edit"])
+    git::run_network(repo, &["pull", "--no-edit"])
 }
 
 pub fn push(repo: &str) -> GitResult<String> {
     let has_upstream = git::succeeds(repo, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
     if has_upstream {
-        git::run_verbose(repo, &["push"])
+        git::run_network(repo, &["push"])
     } else {
-        git::run_verbose(repo, &["push", "-u", "origin", "HEAD"])
+        git::run_network(repo, &["push", "-u", "origin", "HEAD"])
     }
 }
 
@@ -308,7 +308,7 @@ pub fn push_to(repo: &str, branch: &str, remote_ref: &str) -> GitResult<String> 
         .split_once('/')
         .ok_or_else(|| GitError::Failed(format!("'{remote_ref}' is not a remote branch")))?;
     let spec = format!("refs/heads/{branch}:refs/heads/{target}");
-    git::run_verbose(repo, &["push", remote, &spec])
+    git::run_network(repo, &["push", remote, &spec])
 }
 
 /// Reset the checked-out `branch` to `to`. mode: soft | mixed | hard.

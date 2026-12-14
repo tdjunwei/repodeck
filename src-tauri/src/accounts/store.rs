@@ -69,6 +69,10 @@ pub fn secret_key(c: &Connection) -> String {
 
 /// Where RepoDeck keeps its files; the credential helper finds it without Tauri.
 pub fn default_dir() -> PathBuf {
+    // tests point this elsewhere; the Keychain is found through HOME, so HOME stays real
+    if let Some(d) = std::env::var_os("REPODECK_CONFIG_DIR") {
+        return PathBuf::from(d);
+    }
     let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
     PathBuf::from(home).join("Library/Application Support").join(SERVICE)
 }
