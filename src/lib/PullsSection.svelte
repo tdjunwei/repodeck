@@ -1,8 +1,14 @@
+<script lang="ts" module>
+  // last answer per repo: shown at once while a fresh one loads quietly
+  const cache = new Map<string, { list: import("./api").PullSummary[]; error: string | null }>();
+</script>
+
 <script lang="ts">
   // Open pull requests of the repo, in the branch panel.
   import { api, errorText, type PullSummary } from "./api";
   import Avatar from "./Avatar.svelte";
   import { ui } from "./ui.svelte";
+  import { app } from "./store.svelte";
 
   let {
     path,
@@ -22,26 +28,38 @@
 
   let list = $state<PullSummary[]>([]);
   let error = $state<string | null>(null);
-  let loading = $state(false);
+  let loaded = $state(false);
 
   async function load(p: string) {
-    loading = true;
-    error = null;
+    let next: { list: PullSummary[]; error: string | null };
     try {
-      const got = await api.prList(p);
-      if (p === path) list = got;
+      next = { list: await api.prList(p), error: null };
     } catch (e) {
-      if (p === path) {
-        list = [];
-        error = errorText(e);
-      }
-    } finally {
-      loading = false;
+      next = { list: [], error: errorText(e) };
     }
+    cache.set(p, next);
+    if (p !== path) return;
+    // only touch the screen when something changed
+    if (JSON.stringify(next.list) !== JSON.stringify(list)) list = next.list;
+    if (next.error !== error) error = next.error;
+    loaded = true;
   }
 
+  // a repo switch shows its last answer at once; the reload is quiet
+  let shownFor = "";
+  $effect(() => {
+    const p = path;
+    if (p !== shownFor) {
+      shownFor = p;
+      const c = cache.get(p);
+      list = c?.list ?? [];
+      error = c?.error ?? null;
+      loaded = !!c;
+    }
+  });
   $effect(() => {
     void reload;
+    void app.version;
     load(path);
   });
 
@@ -56,15 +74,16 @@
   <button class="section" onclick={() => ui.toggle("pulls")}>
     <span class="caret">{closed ? "▸" : "▾"}</span>
     <span class="sname">Pull requests</span>
-    <span class="count">{loading ? "…" : list.length}</span>
+    <span class="count">{loaded ? list.length : ""}</span>
   </button>
   <button class="mini new" title="Create a pull request" onclick={oncreate}>＋</button>
 </div>
 {#if !closed}
   {#if error}
     <div class="note">{error}</div>
-  {:else if !loading && !shown.length}
-    <div class="note">No open pull requests.</div>
+  {:else if !shown.length}
+    <!-- same height while loading and when empty, so nothing below jumps -->
+    <div class="note">{loaded ? (filter ? "No matching pull requests." : "No open pull requests.") : "Loading pull requests…"}</div>
   {/if}
   {#each shown as pr (pr.number)}
     <button class="pr" class:sel={selected === pr.number} onclick={() => onselect(pr)} title={`${pr.title}\n${pr.head} → ${pr.base}`}>
@@ -107,6 +126,10 @@
   }
   .sname {
     flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .count {
     font-size: 11px;

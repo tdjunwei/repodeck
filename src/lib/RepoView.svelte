@@ -29,6 +29,7 @@
   import CreatePullDialog from "./CreatePullDialog.svelte";
   import TagsSection from "./TagsSection.svelte";
   import CommitPanel from "./CommitPanel.svelte";
+  import RewordDialog from "./RewordDialog.svelte";
   import ReleaseDetail from "./ReleaseDetail.svelte";
   import type { Release, Tag } from "./api";
 
@@ -59,6 +60,25 @@
   let pullShown = $state<number | null>(null);
   let pullReload = $state(0);
   let newPull = $state<{ base: string; head: string; title: string } | null>(null);
+  let rewording = $state<{ sha: string; isHead: boolean } | null>(null);
+
+  async function revertCommit(sha: string, subject: string) {
+    const pushed = await api.commitPushed(path, sha).catch(() => false);
+    const ok = await ask(
+      `Revert "${subject}"? This adds a new commit that undoes it${pushed ? "; the original stays in the history (it's already pushed)" : ""}.`,
+      { title: "RepoDeck", kind: "warning" },
+    );
+    if (!ok) return;
+    try {
+      await api.revertCommit(path, sha);
+      app.toast("success", `Reverted ${sha.slice(0, 7)}`);
+    } catch (e) {
+      app.toast("error", `Revert stopped\n${errorText(e)}`);
+    } finally {
+      await app.refreshOne(path);
+      app.version++;
+    }
+  }
   let releaseShown = $state<Release | null>(null);
   $effect(() => {
     // picking a commit (or another repo) goes back to commit details
@@ -469,6 +489,11 @@
     const sha = row.commit.sha;
     const items: MenuItem[] = [
       { label: "Create branch here…", run: () => newBranch(sha) },
+      {
+        label: "Edit commit message…",
+        run: () => (rewording = { sha, isHead: sha === status?.branch.oid }),
+      },
+      { label: "Revert this commit…", run: () => revertCommit(sha, row.commit.subject) },
       { label: "Checkout this commit (detached)", run: () => app.run(path, `Checkout ${sha.slice(0, 7)}`, "checkoutCommit", [sha]) },
     ];
     if (head) {
@@ -566,9 +591,9 @@
   >
     {#if g.isHead && !g.detached}<span class="check">✓</span>{/if}
     <span class="clabel">{g.label}</span>
-    {#if g.tag}<Icon name="tag" size={12} />{/if}
-    {#if g.local}<Icon name="laptop" size={12} />{/if}
-    {#if g.remotes.length}<Icon name="cloud" size={12} />{/if}
+    {#if g.tag}<Icon name="tag" size={13} />{/if}
+    {#if g.local}<Icon name="laptop" size={13} />{/if}
+    {#if g.remotes.length}<Icon name="cloud" size={13} />{/if}
   </span>
 {/snippet}
 
@@ -629,18 +654,18 @@
       </button>
     {/if}
     <div class="actions">
-      <button onclick={() => app.run(path, "Fetch", "fetch")} disabled={!!busy}>⇣ Fetch</button>
+      <button onclick={() => app.run(path, "Fetch", "fetch")} disabled={!!busy}><Icon name="fetch" /> Fetch</button>
       <button onclick={() => app.run(path, "Pull", "pull")} disabled={!!busy || !head}>
-        ↓ Pull{#if status?.branch.behind}<span class="badge info">{status.branch.behind}</span>{/if}
+        <Icon name="pull" /> Pull{#if status?.branch.behind}<span class="badge info">{status.branch.behind}</span>{/if}
       </button>
       <button onclick={() => app.run(path, "Push", "push")} disabled={!!busy || !head}>
-        ↑ Push{#if status?.branch.ahead}<span class="badge good">{status.branch.ahead}</span>{/if}
+        <Icon name="push" /> Push{#if status?.branch.ahead}<span class="badge good">{status.branch.ahead}</span>{/if}
       </button>
-      <button onclick={() => newBranch(head ?? "HEAD")} disabled={!!busy}>⑂ Branch</button>
+      <button onclick={() => newBranch(head ?? "HEAD")} disabled={!!busy}><Icon name="branch" /> Branch</button>
       <span class="divider"></span>
-      <button onclick={() => api.openIn("vscode", path)} title="Open in VS Code">VS Code</button>
-      <button onclick={() => api.openIn("terminal", path)} title="Open in Terminal">Terminal</button>
-      <button onclick={() => api.openIn("finder", path)} title={`Show in ${fileManagerName}`}>{fileManagerName}</button>
+      <button onclick={() => api.openIn("vscode", path)} title="Open in VS Code"><Icon name="code" /> VS Code</button>
+      <button onclick={() => api.openIn("terminal", path)} title="Open in Terminal"><Icon name="terminal" /> Terminal</button>
+      <button onclick={() => api.openIn("finder", path)} title={`Show in ${fileManagerName}`}><Icon name="open" /> {fileManagerName}</button>
     </div>
     {#if busy}<div class="busy">{busy}…</div>{/if}
   </header>
@@ -663,10 +688,10 @@
           <input class="b-filter" placeholder="Filter branches…" bind:value={branchFilter} />
           <div class="b-fold">
             <button class="mini" title="Expand all sections" onclick={() => ui.setAll(branchKeys, false)}
-              ><Icon name="expand" size={12} /> Expand</button
+              ><Icon name="expand" /> Expand</button
             >
             <button class="mini" title="Collapse all sections" onclick={() => ui.setAll(branchKeys, true)}
-              ><Icon name="collapse" size={12} /> Collapse</button
+              ><Icon name="collapse" /> Collapse</button
             >
           </div>
         </div>
@@ -948,6 +973,21 @@
     <div class="ghost" style="left:{drag.x + 12}px; top:{drag.y + 8}px">{drag.ref.name}</div>
   {/if}
 </section>
+
+{#if rewording}
+  <RewordDialog
+    {path}
+    sha={rewording.sha}
+    isHead={rewording.isHead}
+    onclose={() => (rewording = null)}
+    ondone={async () => {
+      rewording = null;
+      app.toast("success", "Commit message changed");
+      await app.refreshOne(path);
+      app.version++;
+    }}
+  />
+{/if}
 
 {#if newPull}
   <CreatePullDialog

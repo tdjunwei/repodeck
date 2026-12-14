@@ -244,17 +244,17 @@
       </span>
     </label>
     <div class="row manage">
-      <button onclick={() => (dialog = "clone")} title="Clone a repository">⇩ Clone</button>
-      <button onclick={() => (dialog = "init")} title="Create a new repository">＋ Init</button>
-      <button onclick={browse} title="Open a repository on this Mac">▤ Open</button>
+      <button onclick={() => (dialog = "clone")} title="Clone a repository"><Icon name="clone" /> Clone</button>
+      <button onclick={() => (dialog = "init")} title="Create a new repository"><Icon name="plus" /> Init</button>
+      <button onclick={browse} title="Open a repository on this computer"><Icon name="open" /> Open</button>
     </div>
     <input class="search" placeholder="Filter repos…" bind:value={query} />
     <div class="row">
       <button onclick={() => app.refreshAll()} disabled={app.refreshing} title="Re-read repo status, profiles and accounts (⌘R). Also happens when you switch back to RepoDeck.">
-        {app.refreshing ? "…" : "↻"} Refresh
+        <span class:spin={app.refreshing}><Icon name="refresh" /></span> Refresh
       </button>
-      <button onclick={() => app.fetchAll()} title="git fetch --all in every repo">⇣ Fetch all</button>
-      <button class="icon" onclick={onsettings} title="Settings">⚙</button>
+      <button onclick={() => app.fetchAll()} title="git fetch --all in every repo"><Icon name="fetch" /> Fetch all</button>
+      <button class="gear" onclick={onsettings} title="Settings (⌘,)" aria-label="Settings"><Icon name="gear" size={18} /></button>
     </div>
     <div class="filters">
       <label class="toggle">
@@ -274,10 +274,10 @@
       <span class="muted small">{totals.dirty} dirty · {totals.behind} behind · {totals.ahead} ahead</span>
       <span class="spacer"></span>
       <button class="mini" onclick={() => ui.setAll(allKeys, false)} title="Expand all groups"
-        ><Icon name="expand" size={12} /> Expand</button
+        ><Icon name="expand" /> Expand</button
       >
       <button class="mini" onclick={() => ui.setAll(allKeys, true)} title="Collapse all groups"
-        ><Icon name="collapse" size={12} /> Collapse</button
+        ><Icon name="collapse" /> Collapse</button
       >
     </div>
   </div>
@@ -414,9 +414,6 @@
   }
   .row button {
     flex: 1;
-  }
-  .row .icon {
-    flex: 0 0 32px;
   }
   .manage button {
     font-weight: 600;
@@ -673,5 +670,20 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .gear {
+    display: inline-grid;
+    place-items: center;
+    min-width: 34px;
+    padding: 4px 8px;
+  }
+  .spin {
+    display: inline-flex;
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
 </style>

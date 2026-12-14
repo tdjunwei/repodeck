@@ -49,6 +49,90 @@ pub fn last_message(repo: &str) -> GitResult<String> {
     Ok(git::run(repo, &["log", "-1", "--format=%B"])?.trim_end().to_string())
 }
 
+/// Add a commit that undoes `sha` (against its first parent for a merge).
+pub fn revert(repo: &str, sha: &str) -> GitResult<String> {
+    let parents = git::run(repo, &["rev-list", "--parents", "-n", "1", sha])?;
+    let is_merge = parents.split_whitespace().count() > 2;
+    let mut args = vec!["revert", "--no-edit"];
+    if is_merge {
+        args.extend(["-m", "1"]);
+    }
+    args.push(sha);
+    git::run_verbose(repo, &args)
+}
+
+/// The commit is on a remote-tracking branch (rewording it needs a force push).
+pub fn is_pushed(repo: &str, sha: &str) -> bool {
+    git::run(repo, &["branch", "-r", "--contains", sha]).map(|o| !o.trim().is_empty()).unwrap_or(false)
+}
+
+fn field(repo: &str, sha: &str, fmt: &str) -> GitResult<String> {
+    Ok(git::run(repo, &["log", "-1", &format!("--format={fmt}"), sha])?.trim_end_matches('\n').to_string())
+}
+
+/// `git commit-tree` with the original commit's author (name, email, date).
+fn recommit(repo: &str, original: &str, tree: &str, parents: &[String], message: &str) -> GitResult<String> {
+    let mut args: Vec<&str> = vec!["commit-tree", tree];
+    for p in parents {
+        args.extend(["-p", p.as_str()]);
+    }
+    args.extend(["-m", message]);
+    let mut cmd = git::command(repo, &args);
+    cmd.env("GIT_AUTHOR_NAME", field(repo, original, "%an")?)
+        .env("GIT_AUTHOR_EMAIL", field(repo, original, "%ae")?)
+        .env("GIT_AUTHOR_DATE", field(repo, original, "%aI")?);
+    let out = cmd.output()?;
+    if !out.status.success() {
+        return Err(GitError::Failed(String::from_utf8_lossy(&out.stderr).trim().to_string()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Change a commit's message. The last commit is amended (staged changes stay
+/// staged); an older one is rewritten together with the commits after it, with
+/// the same files and authors, without touching the working tree.
+pub fn reword(repo: &str, sha: &str, message: &str) -> GitResult<String> {
+    if message.trim().is_empty() {
+        return Err(GitError::Failed("Write a commit message first.".into()));
+    }
+    let target = git::run(repo, &["rev-parse", "--verify", &format!("{sha}^{{commit}}")])?.trim().to_string();
+    let head = git::run(repo, &["rev-parse", "HEAD"])?.trim().to_string();
+    if target == head {
+        // --only with no paths: change the message, leave the index out of it
+        return git::run_verbose(repo, &["commit", "--amend", "--only", "-m", message]);
+    }
+    let branch = git::run(repo, &["symbolic-ref", "-q", "HEAD"])
+        .map_err(|_| GitError::Failed("Check out a branch first (HEAD is detached).".into()))?
+        .trim()
+        .to_string();
+    if !git::succeeds(repo, &["merge-base", "--is-ancestor", &target, "HEAD"]) {
+        return Err(GitError::Failed("That commit isn't on the checked-out branch.".into()));
+    }
+    // HEAD back to the target, oldest last
+    let chain: Vec<String> = git::run(repo, &["rev-list", "--parents", &format!("{target}..HEAD")])?
+        .lines()
+        .map(str::to_string)
+        .collect();
+    if chain.iter().any(|l| l.split_whitespace().count() > 2) {
+        return Err(GitError::Failed(
+            "There is a merge commit after this one, so its message can't be changed here without flattening history.".into(),
+        ));
+    }
+    let target_parents: Vec<String> =
+        git::run(repo, &["rev-list", "--parents", "-n", "1", &target])?.split_whitespace().skip(1).map(str::to_string).collect();
+    let tree = git::run(repo, &["rev-parse", &format!("{target}^{{tree}}")])?.trim().to_string();
+    let mut new_tip = recommit(repo, &target, &tree, &target_parents, message)?;
+    for line in chain.iter().rev() {
+        let c = line.split_whitespace().next().unwrap_or_default();
+        let tree = git::run(repo, &["rev-parse", &format!("{c}^{{tree}}")])?.trim().to_string();
+        let msg = git::run(repo, &["log", "-1", "--format=%B", c])?;
+        new_tip = recommit(repo, c, &tree, &[new_tip], msg.trim_end())?;
+    }
+    // move the branch only if nobody moved it meanwhile
+    git::run(repo, &["update-ref", "-m", "RepoDeck: reword", &branch, &new_tip, &head])?;
+    Ok(new_tip)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +195,82 @@ mod tests {
         assert_eq!(repo_status(&r).files[0].index, 'D');
         unstage(&r, &["a.txt".into()]).unwrap();
         assert_eq!(repo_status(&r).files[0].index, '.');
+    }
+
+    fn git(r: &str, a: &[&str]) -> String {
+        let o = Command::new("git").arg("-C").arg(r).args(a).output().unwrap();
+        assert!(o.status.success(), "git {a:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+    fn commit_file(r: &str, f: &str, s: &str, msg: &str) -> String {
+        write(r, f, s);
+        stage(r, &[f.into()]).unwrap();
+        commit(r, msg, false).unwrap();
+        git(r, &["rev-parse", "HEAD"])
+    }
+
+    #[test]
+    fn revert_adds_a_commit_that_undoes_one() {
+        let r = repo();
+        commit_file(&r, "a.txt", "1", "one");
+        let two = commit_file(&r, "a.txt", "2", "two");
+        revert(&r, &two).unwrap();
+        assert_eq!(std::fs::read_to_string(std::path::Path::new(&r).join("a.txt")).unwrap(), "1");
+        assert!(last_message(&r).unwrap().starts_with("Revert \"two\""));
+    }
+
+    #[test]
+    fn rewording_the_last_commit_leaves_staged_work_alone() {
+        let r = repo();
+        let one = commit_file(&r, "a.txt", "1", "one");
+        write(&r, "b.txt", "b");
+        stage(&r, &["b.txt".into()]).unwrap();
+        reword(&r, &one, "one, reworded").unwrap();
+        assert_eq!(last_message(&r).unwrap(), "one, reworded");
+        assert_eq!(staged(&r), vec!["b.txt"], "staged files stay staged, not committed");
+    }
+
+    #[test]
+    fn rewording_an_older_commit_keeps_contents_authors_and_later_commits() {
+        let r = repo();
+        commit_file(&r, "a.txt", "1", "one");
+        let two = commit_file(&r, "a.txt", "2", "two");
+        // a later commit by someone else, and uncommitted work in the tree
+        write(&r, "b.txt", "b");
+        stage(&r, &["b.txt".into()]).unwrap();
+        git(&r, &["-c", "user.name=Other", "-c", "user.email=o@x", "commit", "-qm", "three"]);
+        let tree_before = git(&r, &["rev-parse", "HEAD^{tree}"]);
+        write(&r, "a.txt", "dirty");
+
+        reword(&r, &two, "two, reworded\n\nwith a body").unwrap();
+        let log = git(&r, &["log", "--format=%s|%an", "-3"]);
+        assert_eq!(log, "three|Other\ntwo, reworded|T\none|T");
+        assert_eq!(git(&r, &["rev-parse", "HEAD^{tree}"]), tree_before, "same files");
+        assert_eq!(std::fs::read_to_string(std::path::Path::new(&r).join("a.txt")).unwrap(), "dirty", "working tree untouched");
+        assert_eq!(git(&r, &["log", "-1", "--format=%B", "HEAD~1"]), "two, reworded\n\nwith a body");
+    }
+
+    #[test]
+    fn rewording_refuses_merges_on_the_way_and_commits_not_on_this_branch() {
+        let r = repo();
+        let one = commit_file(&r, "a.txt", "1", "one");
+        git(&r, &["switch", "-qc", "side"]);
+        let side = commit_file(&r, "s.txt", "s", "side");
+        git(&r, &["switch", "-q", "main"]);
+        commit_file(&r, "a.txt", "2", "two");
+        assert!(reword(&r, &side, "x").is_err(), "not on this branch");
+        git(&r, &["-c", "commit.gpgsign=false", "merge", "-q", "--no-edit", "side"]);
+        let err = reword(&r, &one, "x").unwrap_err().to_string();
+        assert!(err.contains("merge"), "{err}");
+    }
+
+    #[test]
+    fn pushed_commits_are_reported() {
+        let r = repo();
+        let one = commit_file(&r, "a.txt", "1", "one");
+        assert!(!is_pushed(&r, &one));
+        git(&r, &["update-ref", "refs/remotes/origin/main", &one]);
+        assert!(is_pushed(&r, &one));
     }
 
     #[test]

@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  const tagCache = new Map<string, import("./api").Tag[]>();
+  const releaseCache = new Map<string, import("./api").Release[]>();
+</script>
+
 <script lang="ts">
   // Tags of the repo, with their GitHub release when there is one.
   import { api, relativeTime, type Release, type Tag } from "./api";
@@ -23,12 +28,34 @@
   let tags = $state<Tag[]>([]);
   let releases = $state<Release[]>([]);
 
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  let shownFor = "";
+  $effect(() => {
+    const p = path;
+    if (p !== shownFor) {
+      shownFor = p;
+      tags = tagCache.get(p) ?? [];
+      releases = releaseCache.get(p) ?? [];
+    }
+  });
   $effect(() => {
     const p = path;
     void reload;
-    api.listTags(p).then((t) => p === path && (tags = t)).catch(() => (tags = []));
+    api
+      .listTags(p)
+      .catch(() => [] as Tag[])
+      .then((t) => {
+        tagCache.set(p, t);
+        if (p === path && !same(t, tags)) tags = t;
+      });
     // releases need a GitHub origin and an account; without them tags still show
-    api.listReleases(p).then((r) => p === path && (releases = r)).catch(() => (releases = []));
+    api
+      .listReleases(p)
+      .catch(() => [] as Release[])
+      .then((r) => {
+        releaseCache.set(p, r);
+        if (p === path && !same(r, releases)) releases = r;
+      });
   });
 
   const releaseOf = $derived(new Map(releases.map((r) => [r.tag, r])));
@@ -100,6 +127,10 @@
   }
   .sname {
     flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .count {
     font-size: 11px;

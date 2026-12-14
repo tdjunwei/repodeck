@@ -22,7 +22,7 @@ impl serde::Serialize for GitError {
 
 pub type GitResult<T> = Result<T, GitError>;
 
-fn command(repo: &str, args: &[&str]) -> Command {
+pub fn command(repo: &str, args: &[&str]) -> Command {
     let mut cmd = base_command();
     cmd.arg("-C").arg(repo).args(args);
     cmd

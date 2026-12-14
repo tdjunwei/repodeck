@@ -343,6 +343,21 @@ async fn account_profile(path: String) -> GitResult<Option<String>> {
 }
 
 #[tauri::command]
+async fn revert_commit(path: String, sha: String) -> GitResult<String> {
+    blocking(move || commit::revert(&path, &sha)).await
+}
+
+#[tauri::command]
+async fn reword_commit(path: String, sha: String, message: String) -> GitResult<String> {
+    blocking(move || commit::reword(&path, &sha, &message)).await
+}
+
+#[tauri::command]
+async fn commit_pushed(path: String, sha: String) -> GitResult<bool> {
+    blocking(move || Ok(commit::is_pushed(&path, &sha))).await
+}
+
+#[tauri::command]
 async fn stage_files(path: String, files: Vec<String>) -> GitResult<()> {
     blocking(move || commit::stage(&path, &files)).await
 }
@@ -501,6 +516,9 @@ pub fn run() {
             pr_list,
             list_tags,
             stage_files,
+            revert_commit,
+            reword_commit,
+            commit_pushed,
             ai_status,
             ai_set_key,
             ai_test,
