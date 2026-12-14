@@ -66,7 +66,7 @@
 <main>
   {#if !app.diffOpen}
     <Sidebar onsettings={() => app.openSettings("folders")} />
-    <Splitter value={ui.layout.sidebarW} min={200} max={560} onchange={(v) => (ui.layout.sidebarW = v)} />
+    {#if !ui.rail}<Splitter value={ui.layout.sidebarW} min={200} max={560} onchange={(v) => (ui.layout.sidebarW = v)} />{/if}
   {/if}
   {#if app.settings && !app.settings.roots.length}
     <div class="empty">

@@ -68,3 +68,11 @@ export function buildGroups(input: GroupInput): RepoGroup[] {
   }
   return out;
 }
+
+/** Two letters for a repo in the narrow sidebar: word initials, else the first two letters. */
+export function shortName(name: string): string {
+  const words = name.split(/[-_.\s]+/).filter(Boolean);
+  if (words.length > 1) return (words[0][0] + words[1][0]).toUpperCase();
+  const w = words[0] ?? "?";
+  return (w[0].toUpperCase() + (w[1] ?? "")).slice(0, 2);
+}

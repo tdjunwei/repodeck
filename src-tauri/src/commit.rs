@@ -32,6 +32,31 @@ pub fn unstage(repo: &str, paths: &[String]) -> GitResult<()> {
     git::run(repo, &args).map(|_| ())
 }
 
+/// Throw away uncommitted changes: `tracked` files (staged or not) go back
+/// to the last commit (or away, if they're new to the index); `untracked`
+/// files are deleted. Can't be undone.
+pub fn discard(repo: &str, tracked: &[String], untracked: &[String]) -> GitResult<()> {
+    if !tracked.is_empty() {
+        let has_head = git::succeeds(repo, &["rev-parse", "--verify", "--quiet", "HEAD"]);
+        // files staged as new have nothing in HEAD to go back to: unstage, then delete
+        let (in_head, new): (Vec<String>, Vec<String>) = tracked.iter().cloned().partition(|p| {
+            has_head && git::succeeds(repo, &["cat-file", "-e", &format!("HEAD:{p}")])
+        });
+        if !in_head.is_empty() {
+            git::run(repo, &with_paths(&["restore", "--source=HEAD", "--staged", "--worktree"], &in_head))?;
+        }
+        if !new.is_empty() {
+            git::run(repo, &with_paths(&["rm", "--cached", "-r", "-q", "--ignore-unmatch"], &new))?;
+            git::run(repo, &with_paths(&["clean", "-f", "-q"], &new))?;
+        }
+    }
+    if !untracked.is_empty() {
+        // git clean only ever touches untracked files, and only inside the repo
+        git::run(repo, &with_paths(&["clean", "-f", "-q"], untracked))?;
+    }
+    Ok(())
+}
+
 /// Commit what is staged (or reword / extend the last commit with `amend`).
 /// git's own identity, hooks and signing apply.
 pub fn commit(repo: &str, message: &str, amend: bool) -> GitResult<String> {
@@ -307,6 +332,23 @@ mod tests {
         assert_eq!(reword_info(&r, &three).after, 0);
         git(&r, &["switch", "-q", "--detach", "HEAD"]);
         assert!(reword_info(&r, &one).blocked.is_some(), "detached");
+    }
+
+    #[test]
+    fn discard_throws_away_changes_new_files_and_staged_ones() {
+        let r = repo();
+        commit_file(&r, "a.txt", "1", "one");
+        write(&r, "a.txt", "changed");
+        write(&r, "new.txt", "n");
+        write(&r, "staged-new.txt", "s");
+        stage(&r, &["staged-new.txt".into()]).unwrap();
+        write(&r, "keep.txt", "k");
+        discard(&r, &["a.txt".into(), "staged-new.txt".into()], &["new.txt".into()]).unwrap();
+        let p = |f: &str| std::path::Path::new(&r).join(f);
+        assert_eq!(std::fs::read_to_string(p("a.txt")).unwrap(), "1");
+        assert!(!p("new.txt").exists() && !p("staged-new.txt").exists());
+        assert!(p("keep.txt").exists(), "only the named files");
+        assert!(staged(&r).is_empty());
     }
 
     #[test]

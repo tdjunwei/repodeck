@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildGroups, type GroupInput } from "./grouping";
+import { buildGroups, shortName, type GroupInput } from "./grouping";
 
 const base = (over: Partial<GroupInput>): GroupInput => ({
   mode: "folder",
@@ -55,5 +55,15 @@ describe("buildGroups", () => {
     );
     expect(g[0].paths).toEqual(["/w/a/one"]);
     expect(g).toHaveLength(1);
+  });
+});
+
+describe("short names for the narrow sidebar", () => {
+  it("uses word initials or the first two letters", () => {
+    expect(shortName("cctv-monitor")).toBe("CM");
+    expect(shortName("repo_deck")).toBe("RD");
+    expect(shortName("claudia")).toBe("Cl");
+    expect(shortName("A290")).toBe("A2");
+    expect(shortName("x")).toBe("X");
   });
 });

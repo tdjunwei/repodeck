@@ -343,6 +343,11 @@ async fn account_profile(path: String) -> GitResult<Option<String>> {
 }
 
 #[tauri::command]
+async fn discard_changes(path: String, tracked: Vec<String>, untracked: Vec<String>) -> GitResult<()> {
+    blocking(move || commit::discard(&path, &tracked, &untracked)).await
+}
+
+#[tauri::command]
 async fn revert_commit(path: String, sha: String) -> GitResult<String> {
     blocking(move || commit::revert(&path, &sha)).await
 }
@@ -528,6 +533,7 @@ pub fn run() {
             list_tags,
             stage_files,
             revert_commit,
+            discard_changes,
             reword_commit,
             commit_pushed,
             reword_info,

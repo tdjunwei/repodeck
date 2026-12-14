@@ -23,11 +23,18 @@ function read(): { layout?: Partial<Layout>; collapsed?: Record<string, boolean>
 class UiState {
   layout = $state<Layout>({ ...DEFAULTS, ...read().layout });
   collapsed = $state<Record<string, boolean>>(read().collapsed ?? {});
+  /** The repo list folded into a narrow strip of icons. */
+  rail = $state<boolean>(!!(read() as { rail?: boolean }).rail);
+
+  toggleRail() {
+    this.rail = !this.rail;
+    this.save();
+  }
 
   save() {
     localStorage.setItem(
       KEY,
-      JSON.stringify({ layout: $state.snapshot(this.layout), collapsed: $state.snapshot(this.collapsed) }),
+      JSON.stringify({ layout: $state.snapshot(this.layout), collapsed: $state.snapshot(this.collapsed), rail: this.rail }),
     );
   }
 

@@ -4,7 +4,7 @@
   import { app } from "./store.svelte";
   import { ui } from "./ui.svelte";
   import { api, errorText, type RepoStatus } from "./api";
-  import { buildGroups, type GroupMode, type RepoGroup } from "./grouping";
+  import { shortName, buildGroups, type GroupMode, type RepoGroup } from "./grouping";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import InputDialog from "./InputDialog.svelte";
   import CloneDialog from "./CloneDialog.svelte";
@@ -227,8 +227,46 @@
 
 <svelte:window onpointermove={onMove} onpointerup={onUp} />
 
+{#if ui.rail}
+  <aside class="rail">
+    <button class="r-btn" onclick={() => ui.toggleRail()} title="Show the repo list"><span class="flip"><Icon name="chevron" size={16} /></span></button>
+    <button class="r-avatar" onclick={() => ui.toggleRail()} title={`Profile: ${app.currentProfile?.label ?? "?"} (click to change)`}
+      >{(app.currentProfile?.label ?? "?").slice(0, 1).toUpperCase()}</button
+    >
+    <button class="r-btn" onclick={() => (dialog = "clone")} title="Clone a repository"><Icon name="clone" size={17} /></button>
+    <button class="r-btn" onclick={() => (dialog = "init")} title="Create a new repository"><Icon name="plus" size={17} /></button>
+    <button class="r-btn" onclick={browse} title="Open a repository"><Icon name="open" size={17} /></button>
+    <button class="r-btn" onclick={() => app.refreshAll()} title="Refresh (⌘R)"
+      ><span class:spin={app.refreshing}><Icon name="refresh" size={17} /></span></button
+    >
+    <button class="r-btn" onclick={() => app.fetchAll()} title="Fetch all repos"><Icon name="fetch" size={17} /></button>
+    <button class="r-btn" onclick={onsettings} title="Settings (⌘,)"><Icon name="gear" size={17} /></button>
+    <div class="r-sep"></div>
+    <div class="r-repos">
+      {#each groups as g (g.key)}
+        {#each g.paths as p (p)}
+          {@const s = app.statuses[p]}
+          {@const name = s?.name ?? p.split("/").pop() ?? p}
+          <button
+            class="r-repo"
+            class:active={app.selected === p}
+            class:pinned={g.kind === "pinned"}
+            onclick={() => app.select(p)}
+            title={`${name}${s?.branch.head ? ` · ${s.branch.head}` : ""}${needsAttention(s) ? " · has changes" : ""}`}
+          >
+            {shortName(name)}
+            {#if needsAttention(s)}<span class="r-dot"></span>{/if}
+          </button>
+        {/each}
+      {/each}
+    </div>
+  </aside>
+{:else}
 <aside class="sidebar" class:dragging={drag?.active} style="width:{ui.layout.sidebarW}px">
   <div class="top">
+    <button class="fold" onclick={() => ui.toggleRail()} title="Fold the repo list into a narrow bar"
+      ><span class="flip"><Icon name="chevron" size={14} /></span></button
+    >
     <label class="profile" title="Current profile: Clone uses its accounts and folders">
       <span class="avatar">{(app.currentProfile?.label ?? "?").slice(0, 1).toUpperCase()}</span>
       <select
@@ -364,6 +402,7 @@
     {/if}
   </div>
 </aside>
+{/if}
 
 {#if drag?.active}
   <div class="ghost" style="left:{drag.x + 12}px; top:{drag.y + 8}px">{drag.path.split("/").pop()}</div>
@@ -693,5 +732,99 @@
     to {
       transform: rotate(360deg);
     }
+  }
+  .top {
+    position: relative;
+  }
+  .fold {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    z-index: 2;
+    padding: 2px 5px;
+    line-height: 0;
+    opacity: 0.7;
+  }
+  .fold:hover {
+    opacity: 1;
+  }
+  .flip {
+    display: inline-flex;
+    transform: rotate(180deg);
+  }
+  .rail .r-btn .flip {
+    transform: none;
+  }
+  .rail {
+    width: 52px;
+    flex: 0 0 52px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 0;
+    border-right: 1px solid var(--line);
+    background: var(--panel);
+    min-height: 0;
+  }
+  .r-btn {
+    width: 36px;
+    height: 32px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+  }
+  .r-avatar {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border-radius: 50%;
+    background: var(--accent);
+    color: white;
+    font-weight: 700;
+    border: none;
+    margin-bottom: 4px;
+  }
+  .r-sep {
+    width: 28px;
+    border-top: 1px solid var(--line);
+    margin: 2px 0;
+  }
+  .r-repos {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+    padding-bottom: 8px;
+  }
+  .r-repo {
+    position: relative;
+    width: 36px;
+    height: 30px;
+    padding: 0;
+    flex: 0 0 auto;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+  .r-repo.pinned {
+    border-color: color-mix(in srgb, var(--warn) 50%, transparent);
+  }
+  .r-repo.active {
+    background: color-mix(in srgb, var(--accent) 35%, transparent);
+    border-color: var(--accent);
+  }
+  .r-dot {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--warn);
   }
 </style>

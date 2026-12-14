@@ -286,6 +286,8 @@ export const api = {
   aiReviewStaged: (path: string) => invoke<AiReview>("ai_review_staged", { path }),
   aiReviewPull: (path: string, number: number) => invoke<AiReview>("ai_review_pull", { path, number }),
   accountProfile: (path: string) => invoke<string | null>("account_profile", { path }),
+  discardChanges: (path: string, tracked: string[], untracked: string[]) =>
+    invoke<void>("discard_changes", { path, tracked, untracked }),
   revertCommit: (path: string, sha: string) => invoke<string>("revert_commit", { path, sha }),
   rewordCommit: (path: string, sha: string, message: string) => invoke<string>("reword_commit", { path, sha, message }),
   rewordInfo: (path: string, sha: string) =>

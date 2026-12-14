@@ -917,6 +917,12 @@
     <!-- detail -->
     <Splitter value={ui.layout.detailW} min={280} max={960} invert onchange={(v) => (ui.layout.detailW = v)} />
     <aside class="detail" style="width:{ui.layout.detailW}px">
+      {#if selected !== "WIP" && wipCount > 0}
+        <div class="wip-bar">
+          <span>{wipCount} file change{wipCount === 1 ? "" : "s"} in working directory</span>
+          <button onclick={() => (selected = "WIP")}>View changes</button>
+        </div>
+      {/if}
       {#if releaseShown}
         {@const rel = releaseShown}
         {@const t = tagOf(rel.tag)}
@@ -936,6 +942,7 @@
         <CommitPanel
           {path}
           files={wipFiles}
+          branch={head}
           selectedPath={selectedFile?.path ?? null}
           onshow={(f) => showFile({ path: f.path, orig: f.orig, untracked: f.untracked })}
         />
@@ -1621,5 +1628,19 @@
   }
   button.danger {
     color: var(--bad);
+  }
+  .wip-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 7px 10px;
+    font-size: 12.5px;
+    background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+    border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  .wip-bar button {
+    padding: 2px 10px;
+    font-size: 12px;
   }
 </style>

@@ -11,18 +11,39 @@
   import { app } from "./store.svelte";
   import { sentNote } from "./aiFormat";
   import AiFindings from "./AiFindings.svelte";
+  import Icon from "./Icon.svelte";
 
   let {
     path,
     files,
     selectedPath,
     onshow,
+    branch = null,
   }: {
     path: string;
     files: FileChange[];
     selectedPath: string | null;
     onshow: (f: FileChange) => void;
+    branch?: string | null;
   } = $props();
+
+  let showUnstaged = $state(true);
+  let showStaged = $state(true);
+
+  async function discard(list: FileChange[]) {
+    if (!list.length) return;
+    const what = list.length === 1 ? list[0].path : `all ${list.length} changed files`;
+    const ok = await ask(`Discard the changes to ${what}? New files are deleted. This can't be undone.`, {
+      title: "RepoDeck",
+      kind: "warning",
+      okLabel: "Discard",
+    });
+    if (!ok) return;
+    const tracked = list.filter((f) => !f.untracked).map((f) => f.path);
+    const untracked = list.filter((f) => f.untracked).map((f) => f.path);
+    await run("Discard", () => api.discardChanges(path, tracked, untracked));
+    app.version++;
+  }
 
   let aiBusy = $state<"message" | "review" | null>(null);
   let aiNote = $state<string | null>(null);
@@ -141,73 +162,89 @@
 </script>
 
 <div class="cp">
-  <div class="list-head">
-    <span>Unstaged · {unstaged.length}</span>
-    <button class="mini" disabled={!unstaged.length || !!busy} onclick={() => stage(unstaged.filter((f) => !f.conflicted).map((f) => f.path))}
-      >Stage all</button
+  <div class="top">
+    <button class="trash" title="Discard all changes" disabled={!files.length || !!busy} onclick={() => discard(files)}
+      ><Icon name="trash" size={15} /></button
+    >
+    <span class="summary-line"
+      >{files.length} file change{files.length === 1 ? "" : "s"}{#if branch}{" on "}<span class="branch">{branch}</span>{/if}</span
     >
   </div>
-  <div class="files">
-    {#each unstaged as f (f.path)}
-      <div class="file" class:sel={selectedPath === f.path}>
-        <button class="open" onclick={() => onshow(f)} title={f.path}>
-          <span class="st st-{letter(f, 'worktree')}">{letter(f, "worktree")}</span>
-          <span class="fname">{name(f.path)}</span>
-          <span class="fdir">{dir(f.path)}</span>
-        </button>
+
+  {#snippet row(f: FileChange, side: "index" | "worktree")}
+    <div class="file" class:sel={selectedPath === f.path}>
+      <button class="open" onclick={() => onshow(f)} title={f.path}>
+        <span class="st st-{letter(f, side)}">{letter(f, side)}</span>
+        <span class="fpath"><span class="fdir">{dir(f.path) ? dir(f.path) + "/" : ""}</span><span class="fname">{name(f.path)}</span></span>
+      </button>
+      {#if side === "worktree"}
+        <button class="act" title="Discard changes to this file" disabled={!!busy} onclick={() => discard([f])}><Icon name="trash" size={13} /></button>
         {#if f.conflicted}
           <span class="hint" title="Resolve the conflict in an editor, then stage it">conflict</span>
         {:else}
-          <button class="act" title="Stage" disabled={!!busy} onclick={() => stage([f.path])}>＋</button>
+          <button class="act stage" title="Stage" disabled={!!busy} onclick={() => stage([f.path])}>Stage</button>
         {/if}
-      </div>
-    {:else}
-      <div class="empty">Nothing to stage.</div>
-    {/each}
-  </div>
+      {:else}
+        <button class="act" title="Unstage" disabled={!!busy} onclick={() => unstage([f.path])}>Unstage</button>
+      {/if}
+    </div>
+  {/snippet}
 
   <div class="list-head">
-    <span>Staged · {staged.length}</span>
-    <button class="mini" disabled={!staged.length || !!busy} onclick={() => unstage(staged.map((f) => f.path))}>Unstage all</button>
+    <button class="fold" onclick={() => (showUnstaged = !showUnstaged)}
+      ><span class="caret" class:open={showUnstaged}><Icon name="chevron" size={13} /></span> Unstaged files ({unstaged.length})</button
+    >
+    <button class="stage-all" disabled={!unstaged.length || !!busy} onclick={() => stage(unstaged.filter((f) => !f.conflicted).map((f) => f.path))}
+      >Stage all changes</button
+    >
   </div>
-  <div class="files">
-    {#each staged as f (f.path)}
-      <div class="file" class:sel={selectedPath === f.path}>
-        <button class="open" onclick={() => onshow(f)} title={f.path}>
-          <span class="st st-{letter(f, 'index')}">{letter(f, "index")}</span>
-          <span class="fname">{name(f.path)}</span>
-          <span class="fdir">{dir(f.path)}</span>
-        </button>
-        <button class="act" title="Unstage" disabled={!!busy} onclick={() => unstage([f.path])}>−</button>
-      </div>
-    {:else}
-      <div class="empty">Stage files to commit them.</div>
-    {/each}
+  {#if showUnstaged}
+    <div class="files">
+      {#each unstaged as f (f.path)}{@render row(f, "worktree")}{:else}<div class="empty">No unstaged changes.</div>{/each}
+    </div>
+  {/if}
+
+  <div class="list-head">
+    <button class="fold" onclick={() => (showStaged = !showStaged)}
+      ><span class="caret" class:open={showStaged}><Icon name="chevron" size={13} /></span> Staged files ({staged.length})</button
+    >
+    <button class="unstage-all" disabled={!staged.length || !!busy} onclick={() => unstage(staged.map((f) => f.path))}>Unstage all</button>
   </div>
+  {#if showStaged}
+    <div class="files">
+      {#each staged as f (f.path)}{@render row(f, "index")}{:else}<div class="empty">Stage files to commit them.</div>{/each}
+    </div>
+  {/if}
 
   <div class="msg">
     <div class="msg-head">
-      <span>Commit message</span>
+      <label class="check"><input type="checkbox" checked={amend} onchange={toggleAmend} /> Amend previous commit</label>
       <span class="spacer"></span>
       <button class="mini" disabled={!staged.length || !!aiBusy} onclick={aiReview} title="Ask AI to review the staged changes"
         >{aiBusy === "review" ? "Reviewing…" : "AI review"}</button
       >
-      <button class="mini" disabled={!staged.length || !!aiBusy} onclick={aiMessage} title="Ask AI to write the message from the staged changes"
-        >{aiBusy === "message" ? "Writing…" : "AI write"}</button
-      >
     </div>
-    <input bind:value={summary} placeholder="Summary" maxlength="200" />
-    {#if review}<div class="pad"><AiFindings {review} onclose={() => (review = null)} /></div>{/if}
+    <div class="box">
+      <div class="sumline">
+        <input bind:value={summary} placeholder="Commit summary" maxlength="200" />
+        <span class="left" class:over={summary.length > 72}>{72 - summary.length}</span>
+        <button class="ai" disabled={!staged.length || !!aiBusy} onclick={aiMessage} title="Write the message with AI from the staged changes"
+          >{aiBusy === "message" ? "…" : "AI"}</button
+        >
+      </div>
+      <textarea bind:value={body} rows="4" placeholder="Description"></textarea>
+    </div>
     {#if aiNote}<div class="note">{aiNote}</div>{/if}
-    {#if summary.length > 72}<div class="warn">{summary.length} characters; keep the summary under 72.</div>{/if}
-    <textarea bind:value={body} rows="5" placeholder="Description (optional)"></textarea>
-    <label class="check"><input type="checkbox" checked={amend} onchange={toggleAmend} /> Amend the last commit</label>
+    {#if review}<div class="pad"><AiFindings {review} onclose={() => (review = null)} /></div>{/if}
     {#if conflicted}<div class="warn">Resolve the conflicts before committing.</div>{/if}
     <div class="actions">
-      <button class="primary" disabled={!canCommit} onclick={() => commit(false)}
-        >{busy === "Commit" || busy === "Amend" ? "Committing…" : amend ? "Amend" : `Commit ${staged.length || ""}`}</button
-      >
-      <button disabled={!canCommit} onclick={() => commit(true)} title="Commit, then push the branch">Commit & Push</button>
+      <button class="commit" disabled={!canCommit} onclick={() => commit(false)}>
+        {#if busy === "Commit" || busy === "Amend"}Committing…
+        {:else if amend}Amend previous commit
+        {:else if !staged.length}Stage changes to commit
+        {:else}Commit changes{branch ? ` to ${branch}` : ""}{/if}
+      </button>
+      <button disabled={!canCommit} onclick={() => commit(true)} title="Commit, then push the branch">& Push</button>
     </div>
   </div>
 </div>
@@ -218,6 +255,109 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .summary-line {
+    flex: 1;
+    text-align: center;
+    font-size: 13px;
+  }
+  .branch {
+    padding: 1px 7px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  .trash {
+    padding: 3px 7px;
+    line-height: 0;
+    color: var(--bad);
+    border-color: color-mix(in srgb, var(--bad) 55%, transparent);
+  }
+  .fold {
+    all: unset;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    flex: 1;
+    font-size: 12.5px;
+    color: var(--fg);
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  .caret {
+    display: inline-flex;
+    transition: transform 0.12s ease;
+  }
+  .caret.open {
+    transform: rotate(90deg);
+  }
+  .stage-all,
+  .unstage-all {
+    padding: 2px 9px;
+    font-size: 11.5px;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  .stage-all {
+    border-color: color-mix(in srgb, var(--good) 60%, transparent);
+    color: var(--good);
+  }
+  .fpath {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12.5px;
+  }
+  .box {
+    margin: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+  }
+  .box input,
+  .box textarea {
+    border: none;
+    background: transparent;
+    margin: 0;
+  }
+  .sumline {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-right: 6px;
+  }
+  .sumline input {
+    flex: 1;
+    min-width: 0;
+    font-weight: 600;
+  }
+  .left {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .left.over {
+    color: var(--warn);
+  }
+  .ai {
+    padding: 1px 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+    border-color: color-mix(in srgb, #9b7bff 60%, transparent);
+  }
+  .commit {
+    flex: 1;
+    border-color: color-mix(in srgb, var(--good) 60%, transparent);
+    background: color-mix(in srgb, var(--good) 18%, transparent);
   }
   .list-head,
   .msg-head {
@@ -230,10 +370,7 @@
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }
-  .list-head span,
-  .msg-head > span:first-child {
-    flex: 1;
-  }
+
   .files {
     flex: 1 1 0;
     min-height: 60px;
@@ -321,6 +458,11 @@
     font-size: 12.5px;
     resize: vertical;
   }
+  .msg-head .check {
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--fg);
+  }
   .check {
     display: flex;
     gap: 6px;
@@ -331,9 +473,7 @@
     display: flex;
     gap: 8px;
   }
-  .actions .primary {
-    flex: 1;
-  }
+
   .warn {
     font-size: 11.5px;
     color: var(--warn);
