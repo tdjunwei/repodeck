@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.2 — 2026-12-15
+
+### Added
+- Double-click a branch label in the history graph to check it out.
+
+### Fixed
+- Windows: 0.4.1 didn't build; this release brings the 0.4.1 changes to Windows too.
+- Branch labels in the graph no longer show a tooltip on top of the hover card.
+
 ## 0.4.1 — 2026-12-15
 
 ### Added
