@@ -213,10 +213,23 @@ pub fn load(repo: &str, limit: usize) -> GitResult<Graph> {
     let truncated = commits.len() > limit;
     commits.truncate(limit);
     for c in &mut commits {
-        c.refs = c.refs.iter().map(|r| shorten_ref(r)).collect();
+        c.refs = c
+            .refs
+            .iter()
+            .filter(|r| !is_remote_head(r))
+            .map(|r| shorten_ref(r))
+            .collect();
     }
     let (rows, width) = layout(commits);
     Ok(Graph { rows, width, truncated })
+}
+
+/// `refs/remotes/origin/HEAD` only says which branch is the remote's default;
+/// it is not a branch, so GitKraken hides it and so do we.
+fn is_remote_head(r: &str) -> bool {
+    r.strip_prefix("refs/remotes/")
+        .is_some_and(|rest| rest.ends_with("/HEAD"))
+        || (r.starts_with("refs/remotes/") && r.contains("/HEAD -> "))
 }
 
 /// "HEAD -> refs/heads/main" -> "HEAD -> main", "refs/remotes/origin/x" -> "origin/x",
@@ -296,6 +309,14 @@ mod tests {
         // x lane passes through the y row
         assert!(rows[1].up.contains(&Segment { from: 0, to: 0, color: rows[0].color }));
         assert_eq!(rows[2].col, 0);
+    }
+
+    #[test]
+    fn remote_head_pointer_is_not_a_branch() {
+        assert!(is_remote_head("refs/remotes/origin/HEAD"));
+        assert!(!is_remote_head("refs/remotes/origin/develop"));
+        assert!(!is_remote_head("HEAD -> refs/heads/main"));
+        assert!(!is_remote_head("refs/heads/HEAD-fix"));
     }
 
     #[test]

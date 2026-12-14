@@ -708,6 +708,7 @@
               >
                 <span
                   class="c-refs"
+                  class:unfolded={expandedRow === c.sha}
                   style="width:{ui.layout.refsW}px"
                   role="presentation"
                   onpointerenter={() => labels.length > 1 && !drag?.active && (expandedRow = c.sha)}
@@ -1139,6 +1140,10 @@
     padding: 0 8px;
     min-width: 0;
   }
+  /* while the stack is open it replaces the cell's own labels */
+  .c-refs.unfolded > :global(*) {
+    visibility: hidden;
+  }
   .graph-head .c-refs {
     justify-content: flex-start;
     padding-left: 12px;
@@ -1231,15 +1236,17 @@
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 4px;
-    padding: 5px 8px 8px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 0 0 8px 0;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    gap: 5px;
+    /* same padding as the refs cell, so the first label stays exactly where it was */
+    padding: 5px 8px;
+    pointer-events: auto;
   }
   .stack-item {
     display: flex;
+    border-radius: 6px;
+    box-shadow:
+      0 0 0 2px var(--bg),
+      0 6px 16px rgba(0, 0, 0, 0.5);
   }
   /* unfolded labels show their full names */
   .stack-item :global(.clabel) {

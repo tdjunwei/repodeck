@@ -23,6 +23,8 @@ export function groupRefs(refs: string[], localNames: Set<string>, remoteNames: 
   };
 
   for (const r of refs) {
+    // "origin/HEAD" is the remote's default-branch pointer, not a branch
+    if (/^[^/]+\/HEAD$/.test(r) && !localNames.has(r)) continue;
     if (r.startsWith("tag: ")) {
       const name = r.slice(5);
       groups.set("tag:" + name, { label: name, local: null, remotes: [], isHead: false, tag: true, detached: false });

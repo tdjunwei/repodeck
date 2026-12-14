@@ -24,6 +24,12 @@ describe("groupRefs", () => {
     expect(g[0]).toMatchObject({ label: "feature/x", local: "feature/x" });
   });
 
+  it("hides the remote default-branch pointer origin/HEAD", () => {
+    const g = groupRefs(["HEAD -> develop", "origin/HEAD", "origin/develop"], local, remote);
+    expect(g).toHaveLength(1);
+    expect(g[0].remotes).toEqual(["origin/develop"]);
+  });
+
   it("marks a detached HEAD", () => {
     const g = groupRefs(["HEAD", "origin/main"], local, remote);
     expect(g[0]).toMatchObject({ label: "HEAD", detached: true });
