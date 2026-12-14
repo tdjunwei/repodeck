@@ -179,9 +179,13 @@ class AppStore {
     return match ?? this.profiles.find((p) => p.isDefault);
   }
 
+  /** Re-read everything that can change outside the app: profiles and their
+   *  identities (git config edited in Terminal or another client), connected
+   *  accounts, and every repo's status. */
   async refreshAll() {
     this.refreshing = true;
     try {
+      await Promise.all([this.loadProfiles(), this.loadConnections()]);
       const list = await api.repoStatuses(this.repoPaths);
       const next: Record<string, RepoStatus> = {};
       for (const s of list) next[s.path] = s;

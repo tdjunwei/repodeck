@@ -250,7 +250,7 @@
     </div>
     <input class="search" placeholder="Filter repos…" bind:value={query} />
     <div class="row">
-      <button onclick={() => app.refreshAll()} disabled={app.refreshing} title="Refresh status (⌘R)">
+      <button onclick={() => app.refreshAll()} disabled={app.refreshing} title="Re-read repo status, profiles and accounts (⌘R). Also happens when you switch back to RepoDeck.">
         {app.refreshing ? "…" : "↻"} Refresh
       </button>
       <button onclick={() => app.fetchAll()} title="git fetch --all in every repo">⇣ Fetch all</button>

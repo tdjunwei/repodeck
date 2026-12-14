@@ -30,7 +30,7 @@
   function onFocus() {
     // Coming back to the app: refresh statuses, at most every 5 s.
     const now = Date.now();
-    if (now - lastFocusRefresh < 5000 || !app.repoPaths.length) return;
+    if (now - lastFocusRefresh < 5000 || !app.settings) return;
     lastFocusRefresh = now;
     app.refreshAll().then(() => app.version++);
   }
