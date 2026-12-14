@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseButton from "./CloseButton.svelte";
   import { toSlash } from "./platform";
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, errorText } from "./api";
@@ -46,7 +47,7 @@
   <div class="dialog">
     <div class="top">
       <h2>New repository</h2>
-      <button class="close" onclick={onclose} disabled={busy}>✕</button>
+      <CloseButton onclick={onclose} disabled={busy} />
     </div>
     <label class="field">
       <span>Parent folder</span>
@@ -105,11 +106,6 @@
   h2 {
     margin: 0;
     font-size: 16px;
-  }
-  .close {
-    margin-left: auto;
-    border: none;
-    background: transparent;
   }
   .field {
     display: flex;

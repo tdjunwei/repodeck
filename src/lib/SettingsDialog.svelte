@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseButton from "./CloseButton.svelte";
   import { toSlash } from "./platform";
   import { open } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
@@ -88,7 +89,7 @@
         <button class:on={tab === "ai"} onclick={() => (tab = "ai")}>AI</button>
         <button class:on={tab === "about"} onclick={() => (tab = "about")}>About</button>
       </div>
-      <button class="close" onclick={cancel} title="Close (Esc)">✕</button>
+      <CloseButton onclick={cancel} label="Close settings" />
     </div>
 
     {#if tab === "folders"}
@@ -228,11 +229,6 @@
   }
   .tabs button.on {
     background: var(--selected);
-  }
-  .close {
-    margin-left: auto;
-    border: none;
-    background: transparent;
   }
   .field {
     display: flex;

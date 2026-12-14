@@ -11,6 +11,7 @@ pub mod pulls;
 pub mod tags;
 pub mod jira;
 pub mod watch;
+pub mod agents;
 pub mod commit;
 pub mod ai;
 pub mod stash;
@@ -270,6 +271,23 @@ async fn jira_my_issues(path: String) -> GitResult<jira::MyIssues> {
 #[tauri::command]
 async fn jira_issue(path: String, key: String) -> GitResult<jira::Issue> {
     blocking(move || jira::issue(&path, &key)).await
+}
+
+/// Agent sessions in the repo's worktrees.
+#[tauri::command]
+async fn agent_sessions(roots: Vec<String>) -> GitResult<Vec<agents::Session>> {
+    blocking(move || Ok(agents::sessions(&roots))).await
+}
+
+/// Which agent CLIs are installed.
+#[tauri::command]
+async fn agent_tools() -> GitResult<Vec<String>> {
+    blocking(|| Ok(["claude", "codex"].iter().filter(|n| ai::find_cli(n).is_some()).map(|n| n.to_string()).collect())).await
+}
+
+#[tauri::command]
+async fn agent_start(dir: String, tool: agents::Tool, resume: Option<String>) -> GitResult<()> {
+    blocking(move || agents::start(&dir, tool, resume.as_deref())).await
 }
 
 /// Watch the open repo; changes arrive as "repo-changed" events.
@@ -655,6 +673,9 @@ pub fn run() {
             pr_site,
             commit_url,
             watch_repo,
+            agent_sessions,
+            agent_tools,
+            agent_start,
             save_patch,
             jira_my_issues,
             jira_issue,

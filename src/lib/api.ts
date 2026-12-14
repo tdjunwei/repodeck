@@ -179,6 +179,16 @@ export interface Site {
   noun: string;
 }
 
+export interface AgentSession {
+  tool: "claude" | "codex";
+  id: string;
+  cwd: string;
+  title: string;
+  state: "working" | "approval" | "waiting" | "ended";
+  updated: number;
+  running: boolean;
+}
+
 export interface JiraIssue {
   key: string;
   summary: string;
@@ -368,6 +378,9 @@ export const api = {
   listReleases: (path: string) => invoke<Release[]>("list_releases", { path }),
   jiraMyIssues: (path: string) => invoke<{ connected: boolean; issues: JiraIssue[] }>("jira_my_issues", { path }),
   jiraIssue: (path: string, key: string) => invoke<JiraIssue>("jira_issue", { path, key }),
+  agentSessions: (roots: string[]) => invoke<AgentSession[]>("agent_sessions", { roots }),
+  agentTools: () => invoke<string[]>("agent_tools"),
+  agentStart: (dir: string, tool: "claude" | "codex", resume: string | null = null) => invoke<void>("agent_start", { dir, tool, resume }),
   watchRepo: (path: string) => invoke<void>("watch_repo", { path }),
   commitUrl: (path: string, sha: string) => invoke<string>("commit_url", { path, sha }),
   savePatch: (path: string, sha: string, dest: string) => invoke<void>("save_patch", { path, sha, dest }),

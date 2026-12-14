@@ -127,9 +127,53 @@ pub fn open_in(app: &str, path: &str) -> std::io::Result<bool> {
     Ok(quiet(&mut cmd).status()?.success())
 }
 
+/// The script a terminal runs: go to `dir`, run `line`, then stay open in a shell.
+pub fn terminal_script(dir: &str, line: &str) -> String {
+    let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    format!("#!/bin/zsh -l\ncd {} || exit 1\nclear\n{line}\nexec \"${{SHELL:-/bin/zsh}}\" -l\n", q(dir))
+}
+
+/// Open the user's terminal in `dir` and run `line` there (an agent CLI).
+pub fn run_in_terminal(dir: &str, line: &str) -> std::io::Result<()> {
+    if cfg!(target_os = "macos") {
+        // a .command file opens in Terminal without asking for automation rights
+        use std::os::unix::fs::PermissionsExt;
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let f = std::env::temp_dir().join(format!("repodeck-agent-{n}.command"));
+        std::fs::write(&f, terminal_script(dir, line))?;
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o700))?;
+        let ok = Command::new("/usr/bin/open").args(["-a", "Terminal"]).arg(&f).status()?.success();
+        return if ok { Ok(()) } else { Err(std::io::Error::other("Terminal didn't open")) };
+    }
+    if cfg!(windows) {
+        let native = dir.replace('/', "\\");
+        let mut wt = Command::new("cmd");
+        wt.args(["/C", "start", "", "/D", &native, "wt.exe", "-d", &native, "cmd", "/k", line]);
+        if quiet(&mut wt).status().map(|s| s.success()).unwrap_or(false) {
+            return Ok(());
+        }
+        let mut c = Command::new("cmd");
+        c.args(["/C", "start", "", "/D", &native, "cmd", "/k", line]);
+        quiet(&mut c).status()?;
+        return Ok(());
+    }
+    let script = format!("cd '{}' && {line}; exec \"${{SHELL:-sh}}\"", dir.replace('\'', "'\\''"));
+    quiet(Command::new("x-terminal-emulator").args(["-e", "sh", "-c", &script])).status()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_script_goes_to_the_folder_runs_and_stays() {
+        let s = terminal_script("/w/it's here", "'/bin/claude' --resume abc");
+        assert!(s.starts_with("#!/bin/zsh -l\n"));
+        assert!(s.contains("cd '/w/it'\\''s here' || exit 1"), "{s}");
+        assert!(s.contains("\n'/bin/claude' --resume abc\n"));
+        assert!(s.trim_end().ends_with("-l"), "a shell stays open afterwards");
+    }
 
     #[test]
     fn slash_keeps_unix_paths_and_is_idempotent() {

@@ -36,6 +36,7 @@
   import WorktreeDialog from "./WorktreeDialog.svelte";
   import ReleaseDetail from "./ReleaseDetail.svelte";
   import JiraSection from "./JiraSection.svelte";
+  import AgentsSection from "./AgentsSection.svelte";
   import JiraDetail from "./JiraDetail.svelte";
   import FileList from "./FileList.svelte";
   import FileViewControls from "./FileViewControls.svelte";
@@ -1012,6 +1013,7 @@
             }}
             oncreate={() => openNewPull(defaultBase(), head ?? defaultBase())}
           />
+          <AgentsSection {path} filter={branchFilter} onmenu={(e, items) => (menu = { x: e.clientX, y: e.clientY, items })} />
           <StashWorktreeSections
             {path}
             filter={branchFilter}
