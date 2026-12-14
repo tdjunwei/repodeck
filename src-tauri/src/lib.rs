@@ -3,6 +3,7 @@ pub mod git;
 pub mod graph;
 mod repo;
 pub mod status;
+mod profiles;
 
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
@@ -18,6 +19,10 @@ pub mod smoke {
     }
     pub fn statuses(paths: &[String]) -> Vec<crate::status::RepoStatus> {
         paths.iter().map(|p| crate::status::repo_status(p)).collect()
+    }
+    pub fn profiles() -> crate::git::GitResult<Vec<crate::profiles::Profile>> {
+        let home = crate::home_dir();
+        crate::profiles::list(&crate::profiles::global_config_path(&home), &home)
     }
     pub fn graph(path: &str, limit: usize) -> crate::git::GitResult<crate::graph::Graph> {
         crate::graph::load(path, limit)
@@ -159,6 +164,19 @@ async fn git_action(path: String, action: String, args: Vec<String>) -> GitResul
     .await
 }
 
+fn home_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
+}
+
+#[tauri::command]
+async fn list_profiles() -> GitResult<Vec<profiles::Profile>> {
+    blocking(|| {
+        let home = home_dir();
+        profiles::list(&profiles::global_config_path(&home), &home)
+    })
+    .await
+}
+
 #[tauri::command]
 async fn repo_identity(path: String) -> GitResult<repo::Identity> {
     blocking(move || Ok(repo::identity(&path))).await
@@ -203,6 +221,7 @@ pub fn run() {
             git_action,
             pull_request_url,
             repo_identity,
+            list_profiles,
             open_in,
             repo_name,
         ])

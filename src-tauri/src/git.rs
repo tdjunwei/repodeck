@@ -37,8 +37,13 @@ fn git_binary() -> &'static str {
 }
 
 fn command(repo: &str, args: &[&str]) -> Command {
-    let mut cmd = Command::new(git_binary());
+    let mut cmd = base_command();
     cmd.arg("-C").arg(repo).args(args);
+    cmd
+}
+
+fn base_command() -> Command {
+    let mut cmd = Command::new(git_binary());
     let path = std::env::var("PATH").unwrap_or_default();
     let mut parts: Vec<&str> = EXTRA_PATH.to_vec();
     parts.extend(path.split(':').filter(|p| !p.is_empty()));
@@ -86,4 +91,15 @@ pub fn succeeds(repo: &str, args: &[&str]) -> bool {
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
+}
+
+/// Run git outside any repo (for `git config --file …`). Returns the exit code
+/// and stdout, so callers can treat "key not found" (code 1) as a normal answer.
+pub fn run_plain(args: &[&str]) -> GitResult<(i32, String)> {
+    let out = base_command().args(args).output()?;
+    let code = out.status.code().unwrap_or(-1);
+    if code > 1 {
+        return Err(describe_failure(args, &out));
+    }
+    Ok((code, String::from_utf8_lossy(&out.stdout).into_owned()))
 }
