@@ -1,9 +1,16 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
+  import { untrack } from "svelte";
   import { app } from "./store.svelte";
+  import ProfilesPanel from "./ProfilesPanel.svelte";
 
-  let { onclose }: { onclose: () => void } = $props();
+  let {
+    tab: initialTab = "folders",
+    profileId,
+    onclose,
+  }: { tab?: "folders" | "profiles"; profileId?: string; onclose: () => void } = $props();
 
+  let tab = $state(untrack(() => initialTab));
   let roots = $state<string[]>([...(app.settings?.roots ?? [])]);
   let depth = $state(app.settings?.scanDepth ?? 3);
   let limit = $state(app.settings?.graphLimit ?? 1500);
@@ -25,35 +32,48 @@
   }
 </script>
 
+<svelte:window onkeydown={(e) => e.key === "Escape" && onclose()} />
+
 <div class="overlay" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && onclose()}>
-  <div class="dialog">
-    <h2>Settings</h2>
-
-    <div class="field">
-      <div class="label">Folders to scan for repos</div>
-      {#each roots as r, i (r)}
-        <div class="root">
-          <span>{r}</span>
-          <button onclick={() => (roots = roots.filter((_, k) => k !== i))}>Remove</button>
-        </div>
-      {/each}
-      <button onclick={addRoot}>+ Add folder…</button>
+  <div class="dialog" class:wide={tab === "profiles"}>
+    <div class="top">
+      <h2>Settings</h2>
+      <div class="tabs">
+        <button class:on={tab === "folders"} onclick={() => (tab = "folders")}>Folders</button>
+        <button class:on={tab === "profiles"} onclick={() => (tab = "profiles")}>Profiles</button>
+      </div>
+      <button class="close" onclick={onclose} title="Close (Esc)">✕</button>
     </div>
 
-    <label class="field">
-      <span class="label">Scan depth (folder levels below each root)</span>
-      <input type="number" min="1" max="6" bind:value={depth} />
-    </label>
+    {#if tab === "folders"}
+      <div class="field">
+        <div class="label">Folders to scan for repos</div>
+        {#each roots as r, i (r)}
+          <div class="root">
+            <span>{r}</span>
+            <button onclick={() => (roots = roots.filter((_, k) => k !== i))}>Remove</button>
+          </div>
+        {/each}
+        <button onclick={addRoot}>+ Add folder…</button>
+      </div>
 
-    <label class="field">
-      <span class="label">Commits loaded in the graph</span>
-      <input type="number" min="100" max="20000" step="100" bind:value={limit} />
-    </label>
+      <label class="field">
+        <span class="label">Scan depth (folder levels below each root)</span>
+        <input type="number" min="1" max="6" bind:value={depth} />
+      </label>
 
-    <div class="actions">
-      <button onclick={onclose}>Cancel</button>
-      <button class="primary" onclick={save} disabled={!roots.length}>Save & rescan</button>
-    </div>
+      <label class="field">
+        <span class="label">Commits loaded in the graph</span>
+        <input type="number" min="100" max="20000" step="100" bind:value={limit} />
+      </label>
+
+      <div class="actions">
+        <button onclick={onclose}>Cancel</button>
+        <button class="primary" onclick={save} disabled={!roots.length}>Save & rescan</button>
+      </div>
+    {:else}
+      <ProfilesPanel initialId={profileId} />
+    {/if}
   </div>
 </div>
 
@@ -68,6 +88,7 @@
   }
   .dialog {
     width: 560px;
+    max-width: calc(100vw - 40px);
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 12px;
@@ -76,9 +97,37 @@
     flex-direction: column;
     gap: 16px;
   }
+  .dialog.wide {
+    width: 820px;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
   h2 {
     margin: 0;
     font-size: 16px;
+  }
+  .tabs {
+    display: flex;
+    gap: 4px;
+    background: var(--bg);
+    padding: 3px;
+    border-radius: 8px;
+  }
+  .tabs button {
+    border: none;
+    background: transparent;
+    padding: 4px 14px;
+  }
+  .tabs button.on {
+    background: var(--selected);
+  }
+  .close {
+    margin-left: auto;
+    border: none;
+    background: transparent;
   }
   .field {
     display: flex;

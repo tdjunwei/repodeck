@@ -1,0 +1,376 @@
+<script lang="ts">
+  import { ask, open } from "@tauri-apps/plugin-dialog";
+  import { untrack } from "svelte";
+  import { api, errorText, type Profile } from "./api";
+  import { app } from "./store.svelte";
+
+  let { initialId }: { initialId?: string } = $props();
+
+  interface Draft {
+    id: string | null;
+    label: string;
+    userName: string;
+    userEmail: string;
+    githubUser: string;
+    folders: string[];
+  }
+
+  let selectedId = $state<string | null>(untrack(() => initialId ?? app.profiles[0]?.id ?? null));
+  let draft = $state<Draft | null>(null);
+  let saving = $state(false);
+  let error = $state<string | null>(null);
+
+  const selected = $derived(app.profiles.find((p) => p.id === selectedId) ?? null);
+  const isNew = $derived(draft?.id === null);
+  const isDefault = $derived(!!selected?.isDefault && !isNew);
+
+  function slug(label: string) {
+    return label
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+  }
+
+  function load(p: Profile) {
+    draft = {
+      id: p.id,
+      label: p.label,
+      userName: p.userName ?? "",
+      userEmail: p.userEmail ?? "",
+      githubUser: p.githubUser ?? "",
+      folders: [...p.folders],
+    };
+    error = null;
+  }
+
+  function select(p: Profile) {
+    selectedId = p.id;
+    load(p);
+  }
+
+  // open on the requested profile (or the first one)
+  untrack(() => {
+    const first = app.profiles.find((p) => p.id === initialId) ?? app.profiles[0];
+    if (first) load(first);
+  });
+
+  function startNew() {
+    selectedId = null;
+    draft = { id: null, label: "", userName: "", userEmail: "", githubUser: "", folders: [] };
+    error = null;
+  }
+
+  async function addFolder() {
+    if (!draft) return;
+    const picked = await open({ directory: true, multiple: false, defaultPath: app.settings?.roots[0] });
+    if (typeof picked === "string" && !draft.folders.includes(picked)) draft.folders = [...draft.folders, picked];
+  }
+
+  async function save() {
+    if (!draft) return;
+    saving = true;
+    error = null;
+    try {
+      const saved = await api.saveProfile($state.snapshot(draft));
+      await app.loadProfiles();
+      await app.refreshAll();
+      app.version++;
+      selectedId = saved.id;
+      load(saved);
+      app.toast("success", `Saved profile ${saved.label}. New commits in its folders use ${saved.userEmail ?? "this identity"}.`);
+    } catch (e) {
+      error = errorText(e);
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function remove() {
+    if (!selected || selected.isDefault) return;
+    const ok = await ask(
+      `Remove profile "${selected.label}"? Its folders will use the Default identity again. The file ${selected.displayPath} is kept.`,
+      { title: "RepoDeck", kind: "warning" },
+    );
+    if (!ok) return;
+    try {
+      await api.deleteProfile(selected.id);
+      await app.loadProfiles();
+      await app.refreshAll();
+      app.version++;
+      const first = app.profiles[0];
+      if (first) select(first);
+    } catch (e) {
+      error = errorText(e);
+    }
+  }
+
+  function repoCount(p: Profile) {
+    return app.repoPaths.filter((r) => app.profileOf(r)?.id === p.id).length;
+  }
+</script>
+
+<div class="panel">
+  <div class="list">
+    {#each app.profiles as p (p.id)}
+      <button class="item" class:sel={!isNew && selectedId === p.id} onclick={() => select(p)}>
+        <span class="avatar">{(p.userName ?? p.label).slice(0, 1).toUpperCase()}</span>
+        <span class="meta">
+          <span class="name">{p.label}{#if !p.writable}<span class="ro">read-only</span>{/if}</span>
+          <span class="sub">{p.userEmail ?? "no email"}</span>
+        </span>
+        <span class="count" title="repos using this profile">{repoCount(p)}</span>
+      </button>
+    {/each}
+    <button class="new" class:sel={isNew} onclick={startNew}>+ New profile</button>
+  </div>
+
+  <div class="editor">
+    {#if draft}
+      <div class="head">
+        {#if isNew}
+          <h3>New profile</h3>
+          <div class="muted">Saved as <code>~/.gitconfig-{slug(draft.label) || "<name>"}</code></div>
+        {:else if isDefault}
+          <h3>Default</h3>
+          <div class="muted">Used wherever no other profile applies · <code>{selected?.displayPath}</code></div>
+        {:else}
+          <h3>{selected?.label}</h3>
+          <div class="muted"><code>{selected?.displayPath}</code></div>
+        {/if}
+      </div>
+
+      {#if selected && !selected.writable && !isNew}
+        <div class="warn">
+          RepoDeck can't write <code>{selected.displayPath}</code> (it belongs to another user). Run this in Terminal, then try again:
+          <pre>sudo chown $(whoami) "{selected.id}"</pre>
+        </div>
+      {/if}
+
+      {#if isNew}
+        <label class="field">
+          <span>Profile name</span>
+          <input bind:value={draft.label} placeholder="e.g. Work, Client A" />
+        </label>
+      {/if}
+      <label class="field">
+        <span>Commit name <em>user.name</em></span>
+        <input bind:value={draft.userName} placeholder="Your Name" />
+      </label>
+      <label class="field">
+        <span>Commit email <em>user.email</em></span>
+        <input bind:value={draft.userEmail} placeholder="you@example.com" />
+      </label>
+      <label class="field">
+        <span>GitHub account for HTTPS push <em>optional</em></span>
+        <input bind:value={draft.githubUser} placeholder="github-username" />
+      </label>
+
+      {#if !isDefault}
+        <div class="field">
+          <span>Folders — every repo inside uses this profile</span>
+          {#each draft.folders as f, i (f)}
+            <div class="folder">
+              <code>{f}</code>
+              <button onclick={() => (draft!.folders = draft!.folders.filter((_, k) => k !== i))} title="Remove">×</button>
+            </div>
+          {/each}
+          <button class="add" onclick={addFolder}>+ Add folder…</button>
+        </div>
+      {/if}
+
+      {#if selected?.otherConditions.length && !isNew}
+        <div class="field">
+          <span>Other conditions (edit these in ~/.gitconfig)</span>
+          {#each selected.otherConditions as c (c)}<code class="cond">{c}</code>{/each}
+        </div>
+      {/if}
+
+      <p class="note">
+        RepoDeck never stores passwords or tokens. The first HTTPS push with a new GitHub account asks for the
+        username and a personal access token in Terminal; run <code>git push</code> there once and the macOS
+        Keychain remembers it.
+      </p>
+
+      {#if error}<div class="error">{error}</div>{/if}
+
+      <div class="actions">
+        {#if !isNew && !isDefault}
+          <button class="danger" onclick={remove}>Remove profile</button>
+        {/if}
+        <span class="spacer"></span>
+        <button class="primary" onclick={save} disabled={saving || (isNew && !slug(draft.label))}>
+          {saving ? "Saving…" : isNew ? "Create profile" : "Save"}
+        </button>
+      </div>
+    {:else}
+      <div class="muted">Select a profile.</div>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .panel {
+    display: flex;
+    gap: 16px;
+    min-height: 420px;
+  }
+  .list {
+    width: 230px;
+    flex: 0 0 230px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    border-right: 1px solid var(--line);
+    padding-right: 12px;
+    overflow-y: auto;
+    max-height: 60vh;
+  }
+  .item,
+  .new {
+    all: unset;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px;
+    border-radius: 8px;
+    cursor: default;
+  }
+  .item:hover,
+  .new:hover {
+    background: var(--hover);
+  }
+  .item.sel,
+  .new.sel {
+    background: var(--selected);
+  }
+  .new {
+    color: var(--accent);
+    margin-top: 6px;
+  }
+  .avatar {
+    width: 28px;
+    height: 28px;
+    flex: 0 0 28px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    color: white;
+    background: var(--accent);
+  }
+  .meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+  }
+  .name {
+    font-weight: 600;
+  }
+  .sub {
+    font-size: 11.5px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ro {
+    margin-left: 6px;
+    font-size: 10px;
+    color: var(--warn);
+    font-weight: 400;
+  }
+  .count {
+    font-size: 11px;
+    background: var(--hover);
+    border-radius: 8px;
+    padding: 0 7px;
+    color: var(--muted);
+  }
+  .editor {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+    max-height: 60vh;
+    padding-right: 4px;
+  }
+  h3 {
+    margin: 0 0 2px;
+    font-size: 15px;
+  }
+  .muted {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .field > span {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  em {
+    font-style: normal;
+    opacity: 0.7;
+    margin-left: 4px;
+  }
+  .folder {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+  .folder code,
+  .cond {
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .add {
+    align-self: flex-start;
+  }
+  .note {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .warn {
+    font-size: 12px;
+    padding: 10px;
+    border-radius: 8px;
+    background: var(--warn-bg);
+  }
+  .warn pre {
+    margin: 6px 0 0;
+    font-family: var(--mono);
+    user-select: text;
+  }
+  .error {
+    color: var(--bad);
+    white-space: pre-wrap;
+    font-size: 12px;
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
+  }
+  .spacer {
+    flex: 1;
+  }
+  .danger {
+    color: var(--bad);
+  }
+  code {
+    font-family: var(--mono);
+  }
+</style>

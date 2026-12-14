@@ -7,6 +7,8 @@
 
   let query = $state("");
   let onlyChanged = $state(false);
+  /** "" = all profiles, otherwise a profile id */
+  let profileFilter = $state("");
 
   function groupOf(path: string): string {
     const root = app.settings?.roots.find((r) => path.startsWith(r + "/"));
@@ -32,6 +34,7 @@
     const visible = app.repoPaths.filter((p) => {
       if (q && !p.toLowerCase().includes(q)) return false;
       if (onlyChanged && !needsAttention(app.statuses[p])) return false;
+      if (profileFilter && app.profileOf(p)?.id !== profileFilter) return false;
       return true;
     });
     const map = new Map<string, string[]>();
@@ -72,10 +75,18 @@
       <button onclick={() => app.fetchAll()} title="git fetch --all in every repo">⇣ Fetch all</button>
       <button class="icon" onclick={onsettings} title="Settings">⚙</button>
     </div>
-    <label class="toggle">
-      <input type="checkbox" bind:checked={onlyChanged} />
-      Only repos with changes
-    </label>
+    <div class="filters">
+      <label class="toggle">
+        <input type="checkbox" bind:checked={onlyChanged} />
+        Only with changes
+      </label>
+      <select bind:value={profileFilter} title="Show repos of one profile">
+        <option value="">All profiles</option>
+        {#each app.profiles as pr (pr.id)}
+          <option value={pr.id}>{pr.label}</option>
+        {/each}
+      </select>
+    </div>
     <div class="summary">
       <span class="muted">{totals.dirty} dirty · {totals.behind} behind · {totals.ahead} ahead</span>
       <span class="spacer"></span>
@@ -101,6 +112,7 @@
         {#each paths as p (p)}
           {@const s = app.statuses[p]}
           {@const changes = s ? s.staged + s.unstaged + s.untracked : 0}
+          {@const prof = app.profileOf(p)}
           <div
             class="repo"
             class:active={app.selected === p}
@@ -112,6 +124,9 @@
           >
             <div class="name">
               {s?.name ?? p.split("/").pop()}
+              {#if prof && !prof.isDefault}
+                <span class="prof" title={`Commits as ${prof.userName ?? ""} <${prof.userEmail ?? ""}> (${prof.displayPath})`}>{prof.label}</span>
+              {/if}
               {#if app.busy[p]}<span class="spin" title={app.busy[p]}>◌</span>{/if}
             </div>
             <div class="meta">
@@ -183,6 +198,32 @@
   .mini {
     padding: 2px 8px;
     font-size: 11px;
+  }
+  .filters {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .filters select {
+    margin-left: auto;
+    max-width: 130px;
+    font: inherit;
+    font-size: 12px;
+    color: inherit;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 3px 6px;
+  }
+  .prof {
+    margin-left: 6px;
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 1px 6px;
+    border-radius: 8px;
+    color: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    vertical-align: 1px;
   }
   .toggle {
     font-size: 12px;

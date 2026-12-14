@@ -539,16 +539,17 @@
       <div class="repo-path" title={path}>{path}</div>
     </div>
     {#if identity}
-      <div
+      <button
         class="identity"
-        title={`Commits as ${identity.name} <${identity.email}>\nfrom ${identity.source ?? "?"}${identity.githubUser ? `\nPushes to GitHub as ${identity.githubUser}` : ""}\n\nSet per folder by includeIf in ~/.gitconfig`}
+        onclick={() => app.openSettings("profiles", app.profileOf(path)?.id)}
+        title={`Click to edit this profile\nCommits as ${identity.name} <${identity.email}>\nfrom ${identity.source ?? "?"}${identity.githubUser ? `\nPushes to GitHub as ${identity.githubUser}` : ""}\n\nSet per folder by includeIf in ~/.gitconfig`}
       >
         <span class="avatar">{(identity.name ?? "?").slice(0, 1).toUpperCase()}</span>
         <div class="id-text">
           <div class="id-name">{identity.name ?? "no user.name"}{#if identity.githubUser}<span class="muted"> · @{identity.githubUser}</span>{/if}</div>
           <div class="id-src">{identity.source ?? ""}</div>
         </div>
-      </div>
+      </button>
     {/if}
     <div class="actions">
       <button onclick={() => app.run(path, "Fetch", "fetch")} disabled={!!busy}>⇣ Fetch</button>
@@ -883,6 +884,8 @@
     max-width: 360px;
   }
   .identity {
+    background: transparent;
+    text-align: left;
     display: flex;
     align-items: center;
     gap: 8px;

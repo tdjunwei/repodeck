@@ -16,6 +16,12 @@ class AppStore {
   busy = $state<Record<string, string>>({}); // repo path -> what is running
   toasts = $state<Toast[]>([]);
   profiles = $state<Profile[]>([]);
+  /** Settings dialog: which tab, and which profile to select. */
+  settingsOpen = $state<{ tab: "folders" | "profiles"; profileId?: string } | null>(null);
+
+  openSettings(tab: "folders" | "profiles", profileId?: string) {
+    this.settingsOpen = { tab, profileId };
+  }
   /** True while a file diff fills the centre; the repo list folds away. */
   diffOpen = $state(false);
   /** Bumped after any write action so open views reload. */

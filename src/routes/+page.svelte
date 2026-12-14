@@ -8,7 +8,6 @@
   import Splitter from "$lib/Splitter.svelte";
   import { ui } from "$lib/ui.svelte";
 
-  let showSettings = $state(false);
   let lastFocusRefresh = 0;
 
   onMount(() => {
@@ -35,7 +34,7 @@
 
 <main>
   {#if !app.diffOpen}
-    <Sidebar onsettings={() => (showSettings = true)} />
+    <Sidebar onsettings={() => app.openSettings("folders")} />
     <Splitter value={ui.layout.sidebarW} min={200} max={560} onchange={(v) => (ui.layout.sidebarW = v)} />
   {/if}
   {#if app.selected}
@@ -50,8 +49,12 @@
   {/if}
 </main>
 
-{#if showSettings}
-  <SettingsDialog onclose={() => (showSettings = false)} />
+{#if app.settingsOpen}
+  <SettingsDialog
+    tab={app.settingsOpen.tab}
+    profileId={app.settingsOpen.profileId}
+    onclose={() => (app.settingsOpen = null)}
+  />
 {/if}
 
 <div class="toasts">
