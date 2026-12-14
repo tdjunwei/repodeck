@@ -16,7 +16,6 @@
   let query = $state("");
   let onlyChanged = $state(false);
   /** "" = all profiles, otherwise a profile id */
-  let profileFilter = $state("");
   let dialog = $state<"clone" | "init" | null>(null);
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
   let input = $state<{ title: string; value: string; confirm: string; submit: (v: string) => void } | null>(null);
@@ -43,10 +42,9 @@
 
   const groups = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    const visible = app.repoPaths.filter((p) => {
+    const visible = app.visibleRepos.filter((p) => {
       if (q && !p.toLowerCase().includes(q)) return false;
       if (onlyChanged && !needsAttention(app.statuses[p])) return false;
-      if (profileFilter && app.profileOf(p)?.id !== profileFilter) return false;
       return true;
     });
     return buildGroups({
@@ -231,6 +229,20 @@
 
 <aside class="sidebar" class:dragging={drag?.active} style="width:{ui.layout.sidebarW}px">
   <div class="top">
+    <label class="profile" title="Current profile: Clone uses its accounts and folders">
+      <span class="avatar">{(app.currentProfile?.label ?? "?").slice(0, 1).toUpperCase()}</span>
+      <select
+        value={app.currentProfile?.id ?? ""}
+        onchange={(e) => app.switchProfile((e.currentTarget as HTMLSelectElement).value)}
+      >
+        {#each app.profiles as pr (pr.id)}
+          <option value={pr.id}>{pr.label}{pr.userEmail ? ` · ${pr.userEmail}` : ""}</option>
+        {/each}
+      </select>
+      <span class="who muted small">
+        {app.connectionsOf(app.currentProfile?.id).map((c) => c.username).join(", ") || "no accounts"}
+      </span>
+    </label>
     <div class="row manage">
       <button onclick={() => (dialog = "clone")} title="Clone a repository">⇩ Clone</button>
       <button onclick={() => (dialog = "init")} title="Create a new repository">＋ Init</button>
@@ -249,12 +261,6 @@
         <input type="checkbox" bind:checked={onlyChanged} />
         Only with changes
       </label>
-      <select bind:value={profileFilter} title="Show repos of one profile">
-        <option value="">All profiles</option>
-        {#each app.profiles as pr (pr.id)}
-          <option value={pr.id}>{pr.label}</option>
-        {/each}
-      </select>
     </div>
     <div class="filters">
       <span class="muted small">Group by</span>
@@ -419,17 +425,6 @@
     display: flex;
     align-items: center;
     gap: 8px;
-  }
-  .filters select {
-    margin-left: auto;
-    max-width: 130px;
-    font: inherit;
-    font-size: 12px;
-    color: inherit;
-    background: var(--bg);
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    padding: 3px 6px;
   }
   .seg {
     margin-left: auto;
@@ -647,5 +642,36 @@
     to {
       transform: rotate(360deg);
     }
+  }
+  .profile {
+    display: grid;
+    grid-template-columns: 26px 1fr;
+    grid-template-rows: auto auto;
+    column-gap: 8px;
+    align-items: center;
+    padding: 8px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  }
+  .profile .avatar {
+    grid-row: span 2;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    background: var(--accent);
+    color: white;
+  }
+  .profile select {
+    font-weight: 600;
+    min-width: 0;
+  }
+  .profile .who {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

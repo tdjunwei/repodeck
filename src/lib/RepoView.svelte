@@ -539,7 +539,7 @@
       <div class="repo-name">{status?.name ?? path.split("/").pop()}</div>
       <div class="repo-path" title={path}>{path}</div>
     </div>
-    {#if identity?.pushHost && !identity.pushAccount && app.connectionsFor(identity.pushHost).length > 1}
+    {#if identity?.pushHost && !identity.pushAccount && app.connectionsOf(app.profileOf(path)?.id).filter((c) => c.host === identity!.pushHost).length > 1}
       <button
         class="pick-account"
         onclick={() => app.openSettings("profiles", app.profileOf(path)?.id)}

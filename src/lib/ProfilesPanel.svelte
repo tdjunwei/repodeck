@@ -6,6 +6,7 @@
 
   const COMMON_HOSTS = ["github.com", "gitlab.com", "bitbucket.org", "dev.azure.com"];
   import { app } from "./store.svelte";
+  import AccountsPanel from "./AccountsPanel.svelte";
 
   let { initialId, origin }: { initialId?: string; origin?: string } = $props();
 
@@ -109,6 +110,16 @@
     }
   }
 
+  // connecting writes the push account into the profile file: pick that up
+  async function accountsChanged() {
+    await app.loadProfiles();
+    const p = app.profiles.find((x) => x.id === selectedId);
+    if (p && draft) draft.accounts = p.accounts.map((a) => ({ ...a }));
+  }
+
+  const connected = (host: string, username: string) =>
+    app.connections.some((c) => c.profile === draft?.id && c.host === host.trim() && c.username === username.trim());
+
   function repoCount(p: Profile) {
     return app.repoPaths.filter((r) => app.profileOf(r)?.id === p.id).length;
   }
@@ -172,22 +183,29 @@
         <span>Commit email <em>user.email</em></span>
         <input bind:value={draft.userEmail} placeholder="you@example.com" disabled={isDefault} />
       </label>
-      <div class="field">
-        <span>Push accounts <em>optional · the username git uses for HTTPS on each service</em></span>
+      {#if selected && !isNew}
+        <div class="field">
+          <span>Accounts</span>
+          {#key selected.id}<AccountsPanel profile={selected} onchange={accountsChanged} />{/key}
+        </div>
+      {/if}
+
+      <details class="field" open={draft.accounts.some((a) => a.username.trim() && !connected(a.host, a.username))}>
+        <summary>Push accounts <em>advanced · the HTTPS username Terminal git sends on each service</em></summary>
         {#each draft.accounts as a, i (i)}
           <div class="acct">
             <input list="hosts" bind:value={a.host} placeholder="github.com" disabled={isDefault} />
             <input bind:value={a.username} placeholder="username" list={`users-${i}`} disabled={isDefault} />
             <datalist id={`users-${i}`}>
-              {#each app.connectionsFor(a.host.trim()) as c (c.id)}<option value={c.username}></option>{/each}
+              {#each app.connections.filter((c) => c.profile === draft!.id && c.host === a.host.trim()) as c (c.id)}<option value={c.username}></option>{/each}
             </datalist>
             {#if !isDefault}
               <button onclick={() => (draft!.accounts = draft!.accounts.filter((_, k) => k !== i))} title="Remove">×</button>
             {/if}
           </div>
-          {#if a.host.trim() && a.username.trim() && !app.connectionsFor(a.host.trim()).some((c) => c.username === a.username.trim())}
+          {#if a.host.trim() && a.username.trim() && !connected(a.host, a.username)}
             <div class="hint">
-              {a.username} isn't connected in Settings → Accounts; RepoDeck will use your system git credentials for {a.host}.
+              {a.username} isn't connected to this profile; RepoDeck will use your system git credentials for {a.host}.
             </div>
           {/if}
         {/each}
@@ -204,7 +222,7 @@
         <datalist id="hosts">
           {#each COMMON_HOSTS as h (h)}<option value={h}></option>{/each}
         </datalist>
-      </div>
+      </details>
 
       {#if !isDefault}
         <div class="field">
@@ -226,11 +244,6 @@
         </div>
       {/if}
 
-      <p class="note">
-        RepoDeck never stores passwords or tokens. The first HTTPS push with a new GitHub account asks for the
-        username and a personal access token in Terminal; run <code>git push</code> there once and the macOS
-        Keychain remembers it.
-      </p>
 
       {#if error}<div class="error">{error}</div>{/if}
 
@@ -395,11 +408,15 @@
   .add {
     align-self: flex-start;
   }
-  .note {
-    margin: 0;
+  summary {
     font-size: 12px;
     color: var(--muted);
-    line-height: 1.5;
+    cursor: pointer;
+  }
+  details[open] {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
   .warn {
     font-size: 12px;

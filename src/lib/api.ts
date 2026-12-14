@@ -9,6 +9,9 @@ export interface Settings {
   extraRepos: string[];
   groupMode: "folder" | "custom" | "profile";
   customGroups: { id: string; name: string; repos: string[] }[];
+  currentProfile: string | null;
+  listScope: "all" | "profile";
+  switchGhWithProfile: boolean;
 }
 
 export interface RemoteRepo {
@@ -157,6 +160,8 @@ export interface Connection {
   clientId: string | null;
   needsReconnect: boolean;
   login: string | null;
+  /** The profile this account belongs to (its config file path). */
+  profile: string;
 }
 
 export interface DeviceStart {
@@ -176,14 +181,16 @@ export type PollResult =
 
 export const api = {
   listConnections: () => invoke<Connection[]>("list_connections"),
-  cliStatus: (provider: ProviderId) => invoke<string | null>("cli_status", { provider }),
+  cliAccounts: (provider: ProviderId) => invoke<string[]>("cli_accounts", { provider }),
+  ghSwitch: (username: string) => invoke<void>("gh_switch", { username }),
   deviceStart: (provider: ProviderId, host: string, clientId: string | null) =>
     invoke<DeviceStart>("device_start", { provider, host, clientId }),
-  devicePoll: (provider: ProviderId, host: string, clientId: string, deviceCode: string, custom: boolean) =>
-    invoke<PollResult>("device_poll", { provider, host, clientId, deviceCode, custom }),
-  connectToken: (provider: ProviderId, host: string, token: string, login: string | null, orgs: string[]) =>
-    invoke<Connection>("connect_token", { provider, host, token, login, orgs }),
-  connectCli: (provider: ProviderId) => invoke<Connection>("connect_cli", { provider }),
+  devicePoll: (provider: ProviderId, host: string, clientId: string, deviceCode: string, custom: boolean, profile: string) =>
+    invoke<PollResult>("device_poll", { provider, host, clientId, deviceCode, custom, profile }),
+  connectToken: (provider: ProviderId, host: string, token: string, login: string | null, orgs: string[], profile: string) =>
+    invoke<Connection>("connect_token", { provider, host, token, login, orgs, profile }),
+  connectCli: (provider: ProviderId, profile: string, username: string) =>
+    invoke<Connection>("connect_cli", { provider, profile, username }),
   disconnect: (id: string) => invoke<void>("disconnect", { id }),
   connectionRepos: (id: string) => invoke<RemoteRepo[]>("connection_repos", { id }),
   cloneRepo: (url: string, parent: string, name: string, account: string | null) =>

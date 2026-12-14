@@ -1,8 +1,11 @@
 <script lang="ts">
   import { ask } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { api, errorText, type Connection, type DeviceStart, type ProviderId } from "./api";
+  import { api, errorText, type Connection, type DeviceStart, type Profile, type ProviderId } from "./api";
   import { app } from "./store.svelte";
+
+  // the profile these accounts belong to
+  let { profile, onchange }: { profile: Profile; onchange?: () => void } = $props();
 
   interface ProviderInfo {
     id: ProviderId;
@@ -66,7 +69,8 @@
   let orgs = $state("");
   let busy = $state(false);
   let error = $state<string | null>(null);
-  let cliLogin = $state<Record<string, string | null | undefined>>({});
+  // accounts the local CLI is signed in to, per provider (undefined: not checked yet)
+  let cliLogins = $state<Record<string, string[] | undefined>>({});
   let device = $state<(DeviceStart & { provider: ProviderId; host: string; custom: boolean }) | null>(null);
   let cancelled = false;
 
@@ -78,18 +82,21 @@
     login = "";
     orgs = "";
     error = null;
-    if (mode === "cli" && cliLogin[p.id] === undefined) {
-      api.cliStatus(p.id).then((l) => (cliLogin[p.id] = l));
+    if (mode === "cli") {
+      cliLogins[p.id] = undefined;
+      api.cliAccounts(p.id).then((l) => (cliLogins[p.id] = l));
     }
   }
 
-  const byProvider = (id: ProviderId) => app.connections.filter((c) => c.provider === id);
+  const byProvider = (id: ProviderId) =>
+    app.connections.filter((c) => c.provider === id && c.profile === profile.id);
 
   async function done(c: Connection) {
     await app.loadConnections();
+    onchange?.();
     open = null;
     device = null;
-    app.toast("success", `Connected ${c.username} on ${c.host}`);
+    app.toast("success", `Connected ${c.username} on ${c.host} to ${profile.label}`);
   }
 
   async function connectToken(p: ProviderInfo) {
@@ -97,7 +104,7 @@
     error = null;
     try {
       const list = orgs.split(/[,\s]+/).filter(Boolean);
-      await done(await api.connectToken(p.id, host.trim(), token, login || null, list));
+      await done(await api.connectToken(p.id, host.trim(), token, login || null, list, profile.id));
     } catch (e) {
       error = errorText(e);
     } finally {
@@ -105,11 +112,11 @@
     }
   }
 
-  async function connectCli(p: ProviderInfo) {
+  async function connectCli(p: ProviderInfo, username: string) {
     busy = true;
     error = null;
     try {
-      await done(await api.connectCli(p.id));
+      await done(await api.connectCli(p.id, profile.id, username));
     } catch (e) {
       error = errorText(e);
     } finally {
@@ -143,7 +150,14 @@
       await new Promise((r) => setTimeout(r, wait));
       if (!device || cancelled) return;
       try {
-        const r = await api.devicePoll(device.provider, device.host, device.clientId, device.deviceCode, device.custom);
+        const r = await api.devicePoll(
+          device.provider,
+          device.host,
+          device.clientId,
+          device.deviceCode,
+          device.custom,
+          profile.id,
+        );
         if (r.status === "Done") return done(r.connection);
         if (r.status === "SlowDown") wait += 5000;
         if (r.status === "Denied") {
@@ -170,13 +184,14 @@
 
   async function remove(c: Connection) {
     const ok = await ask(
-      `Disconnect ${c.username} on ${c.host}? ${c.method === "cli" ? "" : "Its saved token is removed from this computer. "}You can connect again any time.`,
+      `Disconnect ${c.username} on ${c.host} from ${profile.label}? ${c.method === "cli" ? "" : "Its saved token is removed unless another profile still uses it. "}You can connect again any time.`,
       { title: "RepoDeck", kind: "warning" },
     );
     if (!ok) return;
     try {
       await api.disconnect(c.id);
       await app.loadConnections();
+      onchange?.();
     } catch (e) {
       app.toast("error", errorText(e));
     }
@@ -187,14 +202,11 @@
 
 <div class="accounts">
   <p class="intro">
-    Connected accounts are used to list repositories when cloning and to sign RepoDeck's own fetch, pull and push. Git in
-    Terminal is not changed. Tokens are kept in the system keychain only.
-  </p>
-  <p class="intro">
-    <strong>Several accounts per service are fine</strong> (for example a personal and a work GitHub account). Each repo
-    uses the account its profile names for that host (Settings → Profiles → push accounts); the Clone dialog lets you
-    pick the account. To add a second account with the browser, sign in to that account on the website first, or use
-    a private window.
+    Accounts of <strong>{profile.label}</strong>. RepoDeck uses them for this profile's repos (fetch, pull, push) and
+    lists their repositories when you clone with this profile. {#if !profile.isDefault}Connecting also sets this
+    profile's push account, so Terminal git in its folders uses the same account.{/if} Tokens stay in the system
+    keychain. To sign in to a different account with the browser, switch accounts on the website first or use a private
+    window.
   </p>
 
   {#each PROVIDERS as p (p.id)}
@@ -259,15 +271,17 @@
               </div>
             {/if}
           {:else if open.mode === "cli"}
-            {#if cliLogin[p.id] === undefined}
+            {#if cliLogins[p.id] === undefined}
               <div class="muted small">Checking {p.cli}…</div>
-            {:else if cliLogin[p.id]}
+            {:else if cliLogins[p.id]!.length}
               <div>
-                {p.cli} is signed in as <strong>{cliLogin[p.id]}</strong>. RepoDeck will ask {p.cli} for credentials and never
-                sees a token.
+                Which {p.cli} account belongs to {profile.label}? RepoDeck asks {p.cli} for that account's credentials and
+                never sees a token. To add another account, run <code>{p.cli} auth login</code> in Terminal.
               </div>
-              <div class="row">
-                <button class="primary" onclick={() => connectCli(p)} disabled={busy}>Use {cliLogin[p.id]}</button>
+              <div class="row wrap">
+                {#each cliLogins[p.id]! as name (name)}
+                  <button class="primary" onclick={() => connectCli(p, name)} disabled={busy}>Use {name}</button>
+                {/each}
                 <button onclick={() => (open = null)}>Cancel</button>
               </div>
             {:else}
@@ -311,10 +325,10 @@
   .accounts {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    max-height: 62vh;
-    overflow-y: auto;
-    padding-right: 4px;
+    gap: 10px;
+  }
+  .wrap {
+    flex-wrap: wrap;
   }
   .intro {
     margin: 0;

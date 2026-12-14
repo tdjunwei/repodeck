@@ -25,10 +25,10 @@ class AppStore {
   updateProgress = $state(0);
   updateMessage = $state<string | null>(null);
   /** Settings dialog: which tab, and which profile to select. */
-  settingsOpen = $state<{ tab: "folders" | "profiles" | "accounts" | "about"; profileId?: string; origin?: string } | null>(null);
+  settingsOpen = $state<{ tab: "folders" | "profiles" | "about"; profileId?: string; origin?: string } | null>(null);
 
   /** origin: the config file a repo's identity really comes from, when it is not a profile. */
-  openSettings(tab: "folders" | "profiles" | "accounts" | "about", profileId?: string, origin?: string) {
+  openSettings(tab: "folders" | "profiles" | "about", profileId?: string, origin?: string) {
     this.settingsOpen = { tab, profileId, origin };
   }
   /** True while a file diff fills the centre; the repo list folds away. */
@@ -105,8 +105,37 @@ class AppStore {
     }
   }
 
-  connectionsFor(host: string): Connection[] {
-    return this.connections.filter((c) => c.host === host.toLowerCase());
+  /** The profile chosen in the switcher (Default when none or it was removed). */
+  get currentProfile(): Profile | undefined {
+    const id = this.settings?.currentProfile;
+    return this.profiles.find((p) => p.id === id) ?? this.profiles.find((p) => p.isDefault);
+  }
+
+  /** Accounts connected to a profile. */
+  connectionsOf(profileId: string | undefined): Connection[] {
+    return this.connections.filter((c) => c.profile === profileId);
+  }
+
+  /** Repos shown in the list: all, or only the current profile's (by includeIf folders). */
+  get visibleRepos(): string[] {
+    if (this.settings?.listScope !== "profile") return this.repoPaths;
+    const cur = this.currentProfile?.id;
+    return this.repoPaths.filter((r) => (this.profileOf(r) ?? this.profileForPath(r))?.id === cur);
+  }
+
+  async switchProfile(id: string) {
+    if (!this.settings) return;
+    this.settings.currentProfile = id;
+    await this.saveSettings();
+    if (!this.settings.switchGhWithProfile) return;
+    const gh = this.connectionsOf(id).find((c) => c.host === "github.com");
+    if (!gh) return;
+    try {
+      await api.ghSwitch(gh.username);
+      this.toast("info", `gh now uses ${gh.username}`);
+    } catch (e) {
+      this.toast("error", errorText(e));
+    }
   }
 
   async loadProfiles() {

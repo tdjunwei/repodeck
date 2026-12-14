@@ -23,6 +23,12 @@ pub struct Settings {
     pub group_mode: String,
     /// User-made groups, in display order (used when group_mode is "custom").
     pub custom_groups: Vec<CustomGroup>,
+    /// The profile chosen in the switcher (its config file path); None = Default.
+    pub current_profile: Option<String>,
+    /// Repo list shows "all" repos or only the current profile's ("profile").
+    pub list_scope: String,
+    /// Also make the profile's GitHub account gh's active one when switching.
+    pub switch_gh_with_profile: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -45,6 +51,9 @@ impl Default for Settings {
             extra_repos: vec![],
             group_mode: "folder".into(),
             custom_groups: vec![],
+            current_profile: None,
+            list_scope: "all".into(),
+            switch_gh_with_profile: false,
         }
     }
 }

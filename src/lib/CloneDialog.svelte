@@ -4,23 +4,35 @@
   import { api, errorText, type RemoteRepo } from "./api";
   import { app } from "./store.svelte";
   import Icon from "./Icon.svelte";
-  import { cloneBlocked, ownerProfile } from "./cloneRules";
+  import { cloneBlocked, profileForDest } from "./cloneRules";
 
   let { onclose }: { onclose: () => void } = $props();
 
-  // a source is "url", a connection id, or "gh" (local gh without a connection)
-  const sources = $derived.by(() => {
-    const list = app.connections.map((c) => ({ id: c.id, label: `${c.username}`, sub: c.host }));
-    if (!app.connections.some((c) => c.provider === "github")) list.push({ id: "gh", label: "GitHub (gh)", sub: "local CLI" });
-    return list;
-  });
-  let tab = $state<string>(app.connections[0]?.id ?? "gh");
-  let parent = $state(app.settings?.roots[0] ?? "");
+  // the profile this clone is for; starts as the current profile
+  let profileId = $state(app.currentProfile?.id ?? "");
+  const cloneProfile = $derived(app.profiles.find((p) => p.id === profileId));
+  const own = $derived(app.connectionsOf(profileId));
+
+  // a source is "url" or one of the profile's connection ids
+  const sources = $derived(own.map((c) => ({ id: c.id, label: c.username, sub: c.host })));
+  let tab = $state<string>(app.connectionsOf(app.currentProfile?.id)[0]?.id ?? "url");
+  let parent = $state("");
   let url = $state("");
   let name = $state("");
   let nameEdited = $state(false);
   let busy = $state(false);
   let error = $state<string | null>(null);
+
+  // switching profile: its accounts, its folder
+  $effect(() => {
+    const p = cloneProfile;
+    if (!p) return;
+    parent = !p.isDefault && p.folders[0] ? p.folders[0] : (app.settings?.roots[0] ?? "");
+    const first = app.connectionsOf(p.id)[0]?.id ?? "url";
+    tab = first;
+    picked = null;
+    accountChoice = undefined;
+  });
 
   let cache = $state<Record<string, { loading: boolean; login?: string; repos: RemoteRepo[]; error?: string }>>({});
   const gh = $derived(cache[tab] ?? { loading: false, repos: [] });
@@ -28,42 +40,27 @@
   let picked = $state<RemoteRepo | null>(null);
 
   const dest = $derived(parent && name ? `${parent.replace(/\/+$/, "")}/${name}` : "");
-  const profile = $derived(dest ? app.profileForPath(dest) : undefined);
-  // host of the URL being cloned, to show which push account applies
+  const destProfile = $derived(dest ? profileForDest(app.profiles, dest) : undefined);
+  // host of the URL being cloned
   const urlHost = $derived.by(() => {
     const u = url.trim();
     const m = /^(?:https?:\/\/(?:[^@/]+@)?|[^@]+@)([^/:]+)/i.exec(u);
     return m ? m[1].toLowerCase() : "";
   });
-  const pushAs = $derived(profile?.accounts.find((a) => a.host === urlHost)?.username);
 
-  // which connected account the clone authenticates with
-  const hostAccounts = $derived(urlHost ? app.connectionsFor(urlHost) : []);
+  // which of the profile's accounts the clone authenticates with
+  const hostAccounts = $derived(urlHost ? own.filter((c) => c.host === urlHost) : []);
   let accountChoice = $state<string | null | undefined>(undefined); // undefined = automatic
   const account = $derived.by<string | null>(() => {
-    if (tab !== "url" && tab !== "gh") return tab; // cloning from an account's list
+    if (tab !== "url") return tab; // cloning from an account's list
     if (accountChoice !== undefined) return accountChoice;
-    const byProfile = hostAccounts.find((c) => c.username === pushAs);
-    if (byProfile) return byProfile.id;
     return hostAccounts.length === 1 ? hostAccounts[0].id : null;
   });
   const accountConn = $derived(app.connections.find((c) => c.id === account));
-  const accountName = $derived(accountConn?.username);
-  // an account named by a profile clones only into that profile's folders
+  // an account clones only into its own profile's folders
   const blocked = $derived(
-    accountConn && dest ? cloneBlocked(app.profiles, accountConn.host, accountConn.username, dest) : null,
+    accountConn && dest ? cloneBlocked(app.profiles, accountConn.profile, accountConn.username, dest) : null,
   );
-  // when the account changes, start in its profile's folder
-  let lastAccount: string | null = null;
-  $effect(() => {
-    const c = accountConn;
-    if (!c || c.id === lastAccount) return;
-    lastAccount = c.id;
-    const owner = ownerProfile(app.profiles, c.host, c.username);
-    if (owner?.folders.length && !owner.folders.some((f) => parent === f || parent.startsWith(f + "/"))) {
-      parent = owner.folders[0];
-    }
-  });
   const filtered = $derived.by(() => {
     const q = search.trim().toLowerCase();
     const list = q ? gh.repos.filter((r) => r.fullName.toLowerCase().includes(q)) : gh.repos;
@@ -83,13 +80,8 @@
   async function load(source: string) {
     cache[source] = { loading: true, repos: [] };
     try {
-      if (source === "gh") {
-        const r = await api.githubRepos();
-        cache[source] = { loading: false, login: r.login, repos: r.repos };
-      } else {
-        const c = app.connections.find((x) => x.id === source);
-        cache[source] = { loading: false, login: c?.username, repos: await api.connectionRepos(source) };
-      }
+      const c = app.connections.find((x) => x.id === source);
+      cache[source] = { loading: false, login: c?.username, repos: await api.connectionRepos(source) };
     } catch (e) {
       cache[source] = { loading: false, repos: [], error: errorText(e) };
     }
@@ -137,13 +129,21 @@
     </div>
     <div class="body">
       <nav class="side">
+        <label class="prof">
+          <span>Profile</span>
+          <select bind:value={profileId}>
+            {#each app.profiles as p (p.id)}<option value={p.id}>{p.label}</option>{/each}
+          </select>
+        </label>
         {#each sources as src (src.id)}
           <button class:on={tab === src.id} onclick={() => (tab = src.id)}>
             <span>{src.label}</span><span class="sub">{src.sub}</span>
           </button>
         {/each}
         <button class:on={tab === "url"} onclick={() => (tab = "url")}>Clone with URL</button>
-        <button class="connect" onclick={() => (onclose(), app.openSettings("accounts"))}>＋ Connect account…</button>
+        <button class="connect" onclick={() => (onclose(), app.openSettings("profiles", profileId))}
+          >＋ Connect account to {cloneProfile?.label ?? "profile"}…</button
+        >
       </nav>
 
       <div class="main">
@@ -169,7 +169,7 @@
             <input bind:value={search} placeholder="Search repositories…" />
             <div class="list">
               {#if gh.loading}
-                <div class="muted pad">Loading your GitHub repositories…</div>
+                <div class="muted pad">Loading repositories…</div>
               {:else if gh.error}
                 <div class="error pad">{gh.error}</div>
               {:else}
@@ -196,10 +196,10 @@
         {#if dest}
           <div class="preview">
             <div><Icon name="folder" /> <code>{dest}</code></div>
-            {#if profile}
+            {#if destProfile}
               <div class="muted">
-                Commits here will use <strong>{profile.label}</strong>
-                ({profile.userName ?? "?"} &lt;{profile.userEmail ?? "?"}&gt;{pushAs ? `, pushes as @${pushAs}` : ""})
+                Commits here will use <strong>{destProfile.label}</strong>
+                ({destProfile.userName ?? "?"} &lt;{destProfile.userEmail ?? "?"}&gt;)
               </div>
             {/if}
           </div>
@@ -208,8 +208,8 @@
         {#if urlHost && (hostAccounts.length || tab === "url")}
           <label class="field">
             <span>Clone as</span>
-            {#if tab !== "url" && tab !== "gh"}
-              <div class="as">{accountName} <span class="muted">· {urlHost}</span></div>
+            {#if tab !== "url"}
+              <div class="as">{accountConn?.username} <span class="muted">· {urlHost}</span></div>
             {:else}
               <select
                 value={account ?? ""}
@@ -279,6 +279,14 @@
     display: flex;
     min-height: 0;
     flex: 1;
+  }
+  .prof {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 8px;
   }
   .side {
     width: 170px;

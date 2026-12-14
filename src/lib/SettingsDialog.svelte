@@ -4,7 +4,6 @@
   import { untrack } from "svelte";
   import { app } from "./store.svelte";
   import ProfilesPanel from "./ProfilesPanel.svelte";
-  import AccountsPanel from "./AccountsPanel.svelte";
   import { getVersion } from "@tauri-apps/api/app";
 
   let version = $state("");
@@ -16,7 +15,7 @@
     origin,
     onclose,
   }: {
-    tab?: "folders" | "profiles" | "accounts" | "about";
+    tab?: "folders" | "profiles" | "about";
     profileId?: string;
     origin?: string;
     onclose: () => void;
@@ -26,6 +25,8 @@
   let roots = $state<string[]>([...(app.settings?.roots ?? [])]);
   let depth = $state(app.settings?.scanDepth ?? 3);
   let limit = $state(app.settings?.graphLimit ?? 1500);
+  let listScope = $state(app.settings?.listScope ?? "all");
+  let switchGh = $state(app.settings?.switchGhWithProfile ?? false);
 
   async function addRoot() {
     const picked = await open({ directory: true, multiple: false, defaultPath: roots[0] });
@@ -37,6 +38,8 @@
     app.settings.roots = roots;
     app.settings.scanDepth = Math.max(1, Math.min(6, depth));
     app.settings.graphLimit = Math.max(100, Math.min(20000, limit));
+    app.settings.listScope = listScope;
+    app.settings.switchGhWithProfile = switchGh;
     app.settings.pinned = app.settings.pinned.filter((p) => roots.some((r) => p.startsWith(r)));
     await app.saveSettings();
     onclose();
@@ -47,13 +50,12 @@
 <svelte:window onkeydown={(e) => e.key === "Escape" && onclose()} />
 
 <div class="overlay" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && onclose()}>
-  <div class="dialog" class:wide={tab === "profiles" || tab === "accounts"}>
+  <div class="dialog" class:wide={tab === "profiles"}>
     <div class="top">
       <h2>Settings</h2>
       <div class="tabs">
         <button class:on={tab === "folders"} onclick={() => (tab = "folders")}>Folders</button>
         <button class:on={tab === "profiles"} onclick={() => (tab = "profiles")}>Profiles</button>
-        <button class:on={tab === "accounts"} onclick={() => (tab = "accounts")}>Accounts</button>
         <button class:on={tab === "about"} onclick={() => (tab = "about")}>About</button>
       </div>
       <button class="close" onclick={onclose} title="Close (Esc)">✕</button>
@@ -77,6 +79,22 @@
       </label>
 
       <label class="field">
+        <span class="label">Repo list shows</span>
+        <select bind:value={listScope}>
+          <option value="all">All repos</option>
+          <option value="profile">Only the current profile's repos</option>
+        </select>
+      </label>
+
+      <label class="check">
+        <input type="checkbox" bind:checked={switchGh} />
+        <span
+          >When I switch profile, also switch the <code>gh</code> used in Terminal to that profile's GitHub account
+          <em>(the account must be signed in to gh: <code>gh auth login</code>)</em></span
+        >
+      </label>
+
+      <label class="field">
         <span class="label">Commits loaded in the graph</span>
         <input type="number" min="100" max="20000" step="100" bind:value={limit} />
       </label>
@@ -87,8 +105,6 @@
       </div>
     {:else if tab === "profiles"}
       <ProfilesPanel initialId={profileId} {origin} />
-    {:else if tab === "accounts"}
-      <AccountsPanel />
     {:else}
       <div class="about">
         <div class="ver">RepoDeck <strong>{version}</strong></div>
@@ -197,5 +213,16 @@
   }
   .ver {
     font-size: 15px;
+  }
+  .check {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .check em {
+    font-style: normal;
+    color: var(--muted);
   }
 </style>
