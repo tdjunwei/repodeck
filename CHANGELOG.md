@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-15
 
 ### Added
 - Commit panel: stage / unstage files or everything, commit, amend, commit and push.
@@ -19,6 +19,19 @@
 - Settings: turn off the question before discarding changes (on by default).
 - Tags and GitHub releases in the branch panel; jump to a tag's commit; release notes.
 - Settings… and Check for Updates… in the app menu.
+- Revert a commit; edit a commit message right in the detail pane (with AI), including older commits.
+- Stash and pop, worktrees (list, add, remove) in the branch panel.
+- SSH keys per account: generate one or use your own, add it to GitHub / GitLab; git uses the
+  account's key for SSH remotes without touching `~/.ssh/config`.
+- Author pictures in the commit graph; hover a commit for its full message.
+- "View changes" banner when the working directory has changes.
+- The repo list folds into a narrow bar (⌘\ / Ctrl+\) with hover cards and a profile menu.
+- Drag repos and group headers to reorder the repo list; the order is remembered.
+- Text size setting (85–120%).
+- New app icon and logo.
+
+### Changed
+- The Refresh button only spins when you refresh; refreshing on focus is silent.
 
 ### Fixed
 - Accounts follow the folder's profile even when a repo sets its own commit email.
