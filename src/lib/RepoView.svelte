@@ -847,6 +847,16 @@
       <nav class="branches" style="width:{ui.layout.branchesW}px">
         <div class="b-tools">
           <input class="b-filter" placeholder="Filter branches…" bind:value={branchFilter} />
+          {#if branchFilter.trim()}
+            <button
+              class="link to-history"
+              title="Search commit messages, authors and SHAs for this text"
+              onclick={() => {
+                find.text = branchFilter.trim();
+                openFind();
+              }}><Icon name="search" size={12} /> Search history for “{branchFilter.trim()}”</button
+            >
+          {/if}
           <div class="b-fold">
             <button class="mini" title="Expand all sections" onclick={() => ui.setAll(branchKeys, false)}
               ><Icon name="expand" /> <span class="lbl">Expand</span></button
@@ -1457,6 +1467,17 @@
     .b-fold .lbl {
       display: none;
     }
+  }
+  .to-history {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
   }
   .b-filter {
     min-width: 0;

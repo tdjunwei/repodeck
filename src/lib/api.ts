@@ -9,6 +9,8 @@ export interface Settings {
   extraRepos: string[];
   groupMode: "folder" | "custom" | "profile";
   customGroups: { id: string; name: string; repos: string[] }[];
+  repoOrder: string[];
+  groupOrder: string[];
   currentProfile: string | null;
   listScope: "all" | "profile";
   switchGhWithProfile: boolean;

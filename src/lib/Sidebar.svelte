@@ -4,7 +4,7 @@
   import { app } from "./store.svelte";
   import { ui } from "./ui.svelte";
   import { api, errorText, type RepoStatus } from "./api";
-  import { shortName, buildGroups, type GroupMode, type RepoGroup } from "./grouping";
+  import { shortName, buildGroups, orderBy, type GroupMode, type RepoGroup } from "./grouping";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import InputDialog from "./InputDialog.svelte";
   import CloneDialog from "./CloneDialog.svelte";
@@ -42,7 +42,7 @@
 
   const groups = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    const visible = app.visibleRepos.filter((p) => {
+    const visible = orderBy(app.visibleRepos, app.settings?.repoOrder ?? []).filter((p) => {
       if (q && !p.toLowerCase().includes(q)) return false;
       if (onlyChanged && !needsAttention(app.statuses[p])) return false;
       return true;
@@ -52,6 +52,7 @@
       paths: visible,
       pinned: app.settings?.pinned ?? [],
       customGroups: app.settings?.customGroups ?? [],
+      groupOrder: app.settings?.groupOrder ?? [],
       folderOf,
       profileOf: (p) => {
         const pr = app.profileOf(p);
@@ -179,19 +180,37 @@
     menu = { x: e.clientX, y: e.clientY, items };
   }
 
-  // ---------------------------------------------------------------- drag a repo onto a group
+  // ---------------------------------------------------------------- drag to reorder
+  // A repo dropped on another repo goes before / after it (and into its custom group);
+  // dropped on a group header it joins that group (custom, pinned). A group header
+  // dropped on another header moves the group. The order is saved in Settings.
 
-  let drag = $state<{ path: string; x: number; y: number; sx: number; sy: number; active: boolean } | null>(null);
+  type Drag = { kind: "repo" | "group"; id: string; label: string; x: number; y: number; sx: number; sy: number; active: boolean };
+  let drag = $state<Drag | null>(null);
   let dropGroup = $state<string | null>(null);
+  let dropAt = $state<{ kind: "repo" | "group"; id: string; after: boolean } | null>(null);
 
   function startDrag(e: PointerEvent, path: string) {
-    if (e.button !== 0 || mode !== "custom") return;
-    drag = { path, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, active: false };
+    if (e.button !== 0 || query.trim()) return;
+    drag = { kind: "repo", id: path, label: path.split("/").pop() ?? path, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, active: false };
+  }
+  function startGroupDrag(e: PointerEvent, g: RepoGroup) {
+    if (e.button !== 0 || g.kind === "pinned" || g.kind === "ungrouped") return;
+    drag = { kind: "group", id: g.key, label: g.title, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, active: false };
   }
 
   function groupAt(x: number, y: number): string | null {
     const el = document.elementFromPoint(x, y) as HTMLElement | null;
     return el?.closest<HTMLElement>("[data-group]")?.dataset.group ?? null;
+  }
+  /** The repo row or group header under the pointer, and which half of it. */
+  function targetAt(x: number, y: number): { kind: "repo" | "group"; id: string; after: boolean } | null {
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    const row = el?.closest<HTMLElement>("[data-repo], [data-group-head]");
+    if (!row) return null;
+    const r = row.getBoundingClientRect();
+    const after = y > r.top + r.height / 2;
+    return row.dataset.repo ? { kind: "repo", id: row.dataset.repo, after } : { kind: "group", id: row.dataset.groupHead!, after };
   }
 
   function onMove(e: PointerEvent) {
@@ -199,23 +218,50 @@
     drag.x = e.clientX;
     drag.y = e.clientY;
     if (!drag.active && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 5) drag.active = true;
-    if (drag.active) dropGroup = groupAt(e.clientX, e.clientY);
+    if (!drag.active) return;
+    const t = targetAt(e.clientX, e.clientY);
+    if (drag.kind === "group") {
+      dropAt = t?.kind === "group" && t.id !== drag.id && t.id !== "pinned" && t.id !== "ungrouped" ? t : null;
+      dropGroup = null;
+    } else {
+      dropAt = t?.kind === "repo" && t.id !== drag.id ? t : null;
+      dropGroup = dropAt ? null : groupAt(e.clientX, e.clientY);
+    }
   }
 
   let justDragged = false;
 
-  function onUp(e: PointerEvent) {
+  async function onUp(e: PointerEvent) {
     const d = drag;
+    const at = dropAt;
     drag = null;
     dropGroup = null;
+    dropAt = null;
     if (!d?.active) return;
     justDragged = true;
     setTimeout(() => (justDragged = false), 0);
+    if (d.kind === "group") {
+      if (at) await app.reorderGroup(d.id, at.id, at.after, groups.filter((g) => g.kind !== "pinned").map((g) => g.key));
+      return;
+    }
+    if (at) {
+      // into the target's custom group too, when the list is grouped that way
+      if (mode === "custom") {
+        const tg = groups.find((g) => g.paths.includes(at.id));
+        const from = groups.find((g) => g.paths.includes(d.id));
+        if (tg && tg.key !== from?.key) {
+          if (tg.kind === "custom") await app.moveRepoToGroup(d.id, tg.customId!);
+          else if (tg.kind === "ungrouped") await app.moveRepoToGroup(d.id, null);
+        }
+      }
+      await app.reorderRepo(d.id, at.id, at.after);
+      return;
+    }
     const target = groupAt(e.clientX, e.clientY);
-    if (target === "ungrouped") app.moveRepoToGroup(d.path, null);
+    if (target === "ungrouped") app.moveRepoToGroup(d.id, null);
     else if (target === "pinned") {
-      if (!app.settings?.pinned.includes(d.path)) app.togglePin(d.path);
-    } else if (target?.startsWith("custom:")) app.moveRepoToGroup(d.path, target.slice(7));
+      if (!app.settings?.pinned.includes(d.id)) app.togglePin(d.id);
+    } else if (target?.startsWith("custom:")) app.moveRepoToGroup(d.id, target.slice(7));
   }
 
   // the narrow bar's profile menu
@@ -293,7 +339,7 @@
     <button class="r-btn" onclick={() => (dialog = "clone")} title="Clone a repository"><Icon name="clone" size={17} /></button>
     <button class="r-btn" onclick={() => (dialog = "init")} title="Create a new repository"><Icon name="plus" size={17} /></button>
     <button class="r-btn" onclick={browse} title="Open a repository"><Icon name="open" size={17} /></button>
-    <button class="r-btn" onclick={() => app.refreshAll()} title="Refresh (⌘R)"
+    <button class="r-btn" onclick={() => app.refreshAll(true)} title="Refresh (⌘R)"
       ><span class:spin={app.refreshing}><Icon name="refresh" size={17} /></span></button
     >
     <button class="r-btn" onclick={() => app.fetchAll()} title="Fetch all repos"><Icon name="fetch" size={17} /></button>
@@ -365,7 +411,7 @@
     </div>
     <input class="search" placeholder="Filter repos…" bind:value={query} />
     <div class="row">
-      <button onclick={() => app.refreshAll()} disabled={app.refreshing} title="Re-read repo status, profiles and accounts (⌘R). Also happens when you switch back to RepoDeck.">
+      <button onclick={() => app.refreshAll(true)} disabled={app.refreshing} title="Re-read repo status, profiles and accounts (⌘R). Also happens when you switch back to RepoDeck.">
         <span class:spin={app.refreshing}><Icon name="refresh" /></span> Refresh
       </button>
       <button onclick={() => app.fetchAll()} title="git fetch --all in every repo"><Icon name="fetch" /> Fetch all</button>
@@ -408,8 +454,12 @@
       <section class="sec {g.kind}" class:open={!closed} class:drop={dropGroup === g.key}>
         <button
           class="group"
+          class:drop-before={dropAt?.kind === "group" && dropAt.id === g.key && !dropAt.after}
+          class:drop-after={dropAt?.kind === "group" && dropAt.id === g.key && dropAt.after}
           data-group={g.key}
-          onclick={() => ui.toggle(groupKey(g))}
+          data-group-head={g.key}
+          onpointerdown={(e) => startGroupDrag(e, g)}
+          onclick={() => !justDragged && ui.toggle(groupKey(g))}
           oncontextmenu={(e) => groupMenu(e, g)}
         >
           <span class="caret" class:open={!closed}><Icon name="chevron" size={13} /></span>
@@ -428,6 +478,9 @@
             {@const pinned = app.settings?.pinned.includes(p)}
             <div
               class="repo"
+              data-repo={p}
+              class:drop-before={dropAt?.kind === "repo" && dropAt.id === p && !dropAt.after}
+              class:drop-after={dropAt?.kind === "repo" && dropAt.id === p && dropAt.after}
               class:active={app.selected === p}
               class:pinned
               role="button"
@@ -482,7 +535,7 @@
 {/if}
 
 {#if drag?.active}
-  <div class="ghost" style="left:{drag.x + 12}px; top:{drag.y + 8}px">{drag.path.split("/").pop()}</div>
+  <div class="ghost" style="left:{drag.x + 12}px; top:{drag.y + 8}px">{drag.label}</div>
 {/if}
 {#if menu}
   <ContextMenu items={menu.items} x={menu.x} y={menu.y} onclose={() => (menu = null)} />
@@ -748,6 +801,13 @@
     animation: spin 1s linear infinite;
     color: var(--accent);
     margin-left: 4px;
+  }
+  /* where a dragged repo or group will land */
+  .drop-before {
+    box-shadow: inset 0 2px 0 var(--accent);
+  }
+  .drop-after {
+    box-shadow: inset 0 -2px 0 var(--accent);
   }
   .ghost {
     position: fixed;

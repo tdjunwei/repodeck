@@ -8,6 +8,7 @@ export const UI_SCALE_MIN = 0.85;
 export const UI_SCALE_MAX = 1.2;
 import { toSlash } from "./platform";
 import { forgetSites } from "./site.svelte";
+import { moveItem } from "./grouping";
 import { api, errorText, type Connection, type Profile, type RepoStatus, type Settings } from "./api";
 
 export interface Toast {
@@ -195,9 +196,10 @@ class AppStore {
 
   /** Re-read everything that can change outside the app: profiles and their
    *  identities (git config edited in Terminal or another client), connected
-   *  accounts, and every repo's status. */
-  async refreshAll() {
-    this.refreshing = true;
+   *  accounts, and every repo's status. Only a refresh the user asked for
+   *  (`byUser`) turns the Refresh button's spinner on; the rest is silent. */
+  async refreshAll(byUser = false) {
+    if (byUser) this.refreshing = true;
     try {
       await Promise.all([this.loadProfiles(), this.loadConnections()]);
       const list = await api.repoStatuses(this.repoPaths);
@@ -207,7 +209,7 @@ class AppStore {
     } catch (e) {
       this.toast("error", errorText(e));
     } finally {
-      this.refreshing = false;
+      if (byUser) this.refreshing = false;
     }
   }
 
@@ -290,6 +292,28 @@ class AppStore {
     if (i < 0 || j < 0 || j >= gs.length) return;
     [gs[i], gs[j]] = [gs[j], gs[i]];
     this.settings.customGroups = gs;
+    await this.saveSettings();
+  }
+
+  /** Drop a repo before or after another in the list (saved, so it survives a restart). */
+  async reorderRepo(path: string, target: string, after: boolean) {
+    if (!this.settings) return;
+    this.settings.repoOrder = moveItem(this.settings.repoOrder ?? [], this.repoPaths, path, target, after);
+    await this.saveSettings();
+  }
+
+  /** Drop a group before or after another: custom groups keep their own list, the rest a saved key order. */
+  async reorderGroup(key: string, target: string, after: boolean, shown: string[]) {
+    if (!this.settings) return;
+    if (key.startsWith("custom:") && target.startsWith("custom:")) {
+      const ids = this.settings.customGroups.map((g) => g.id);
+      const next = moveItem(ids, ids, key.slice(7), target.slice(7), after);
+      this.settings.customGroups = next.map((id) => this.settings!.customGroups.find((g) => g.id === id)!);
+    } else {
+      // keep the other mode's keys (folder vs profile) where they were
+      const old = this.settings.groupOrder ?? [];
+      this.settings.groupOrder = [...moveItem(old, shown, key, target, after), ...old.filter((k) => !shown.includes(k))];
+    }
     await this.saveSettings();
   }
 

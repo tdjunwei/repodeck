@@ -16,6 +16,8 @@ export interface GroupInput {
   customGroups: CustomGroup[];
   folderOf: (path: string) => string;
   profileOf: (path: string) => string;
+  /** Group keys in the user's order (folder and profile modes; custom groups keep their own). */
+  groupOrder?: string[];
 }
 
 export interface RepoGroup {
@@ -36,7 +38,33 @@ function byKey(paths: string[], keyOf: (p: string) => string): Map<string, strin
   return m;
 }
 
+/** `items` in the saved order; items the order doesn't know yet keep their place after the known ones. */
+export function orderBy(items: string[], order: string[]): string[] {
+  const at = new Map(order.map((k, i) => [k, i]));
+  const known = items.filter((k) => at.has(k)).sort((a, b) => at.get(a)! - at.get(b)!);
+  return [...known, ...items.filter((k) => !at.has(k))];
+}
+
+/** The new saved order after dropping `item` before (or after) `target`. */
+export function moveItem(order: string[], all: string[], item: string, target: string, after: boolean): string[] {
+  if (item === target) return orderBy(all, order);
+  const list = orderBy(all, order).filter((k) => k !== item);
+  const i = list.indexOf(target);
+  if (i < 0) return orderBy(all, order);
+  list.splice(after ? i + 1 : i, 0, item);
+  return list;
+}
+
 export function buildGroups(input: GroupInput): RepoGroup[] {
+  const out = buildUnordered(input);
+  if (input.mode === "custom" || !input.groupOrder?.length) return out;
+  const head = out.filter((g) => g.kind === "pinned");
+  const rest = out.filter((g) => g.kind !== "pinned");
+  const keys = orderBy(rest.map((g) => g.key), input.groupOrder);
+  return [...head, ...keys.map((k) => rest.find((g) => g.key === k)!)];
+}
+
+function buildUnordered(input: GroupInput): RepoGroup[] {
   const pinned = input.paths.filter((p) => input.pinned.includes(p));
   const rest = input.paths.filter((p) => !input.pinned.includes(p));
   const out: RepoGroup[] = [];

@@ -61,7 +61,7 @@
   }
   function refresh() {
     if (!once("refresh")) return;
-    app.refreshAll().then(() => {
+    app.refreshAll(true).then(() => {
       app.version++;
       app.toast("info", "Refreshed");
     });

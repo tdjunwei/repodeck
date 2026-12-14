@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildGroups, shortName, type GroupInput } from "./grouping";
+import { buildGroups, moveItem, orderBy, shortName, type GroupInput } from "./grouping";
 
 const base = (over: Partial<GroupInput>): GroupInput => ({
   mode: "folder",
@@ -65,5 +65,23 @@ describe("short names for the narrow sidebar", () => {
     expect(shortName("claudia")).toBe("Cl");
     expect(shortName("A290")).toBe("A2");
     expect(shortName("x")).toBe("X");
+  });
+});
+
+describe("user order", () => {
+  it("orderBy puts known items in the saved order and new ones after", () => {
+    expect(orderBy(["a", "b", "c", "d"], ["c", "a"])).toEqual(["c", "a", "b", "d"]);
+    expect(orderBy(["a", "b"], ["x", "b"])).toEqual(["b", "a"]);
+  });
+
+  it("moveItem drops before or after the target", () => {
+    expect(moveItem([], ["a", "b", "c"], "c", "a", false)).toEqual(["c", "a", "b"]);
+    expect(moveItem([], ["a", "b", "c"], "a", "c", true)).toEqual(["b", "c", "a"]);
+    expect(moveItem(["c", "a", "b"], ["a", "b", "c"], "b", "b", false)).toEqual(["c", "a", "b"]);
+  });
+
+  it("folder and profile groups follow the saved group order; pinned stays first", () => {
+    const g = buildGroups(base({ pinned: ["/w/a/one"], groupOrder: ["folder:b", "folder:a"] }));
+    expect(g.map((x) => x.key)).toEqual(["pinned", "folder:b", "folder:a"]);
   });
 });

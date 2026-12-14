@@ -23,6 +23,10 @@ pub struct Settings {
     pub group_mode: String,
     /// User-made groups, in display order (used when group_mode is "custom").
     pub custom_groups: Vec<CustomGroup>,
+    /// Repo paths in the order the user dragged them into (new repos go after).
+    pub repo_order: Vec<String>,
+    /// Folder / profile group keys in the user's order.
+    pub group_order: Vec<String>,
     /// The profile chosen in the switcher (its config file path); None = Default.
     pub current_profile: Option<String>,
     /// Repo list shows "all" repos or only the current profile's ("profile").
@@ -85,6 +89,8 @@ impl Default for Settings {
             extra_repos: vec![],
             group_mode: "folder".into(),
             custom_groups: vec![],
+            repo_order: vec![],
+            group_order: vec![],
             current_profile: None,
             list_scope: "all".into(),
             switch_gh_with_profile: false,
