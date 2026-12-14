@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Commit panel: stage / unstage files or everything, commit, amend, commit and push.
+- AI help (Claude Code, Codex, or an Anthropic / OpenAI key): commit messages in the repo's own style,
+  pull request title and description, code review of staged changes or a pull request (optionally
+  posted as a comment). Secrets files are never sent; AI can be turned off per profile.
+- Pull requests in the app: list, details (checks, files, conversation), create, merge, close, comment,
+  check out.
+- Tags and GitHub releases in the branch panel; jump to a tag's commit; release notes.
+- Settings… and Check for Updates… in the app menu.
+
+### Fixed
+- Accounts follow the folder's profile even when a repo sets its own commit email.
+
 ## 0.3.0 — 2026-12-14
 
 ### Added
