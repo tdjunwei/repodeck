@@ -75,6 +75,8 @@ pub fn parse_whoami(p: Provider, v: &Value) -> Option<String> {
         Provider::Gitlab => s(v, "username"),
         Provider::Bitbucket => s(v, "username").or_else(|| s(v, "nickname")),
         Provider::Azure => s(v, "emailAddress").or_else(|| s(v, "publicAlias")),
+        // Cloud gives the email (when visible) and accountId; Data Center the user name
+        Provider::Jira => s(v, "emailAddress").filter(|e| !e.is_empty()).or_else(|| s(v, "name")).or_else(|| s(v, "accountId")),
     }
 }
 
@@ -306,6 +308,12 @@ pub fn server_root(c: &Connection) -> String {
     c.base_url.clone().unwrap_or_else(|| format!("https://{}", c.host))
 }
 
+/// Jira Cloud sites live on atlassian.net (older ones on jira.com).
+pub fn is_jira_cloud(c: &Connection) -> bool {
+    let h = c.host.to_lowercase();
+    c.provider == Provider::Jira && (h.ends_with(".atlassian.net") || h.ends_with(".jira.com"))
+}
+
 /// Bitbucket Data Center / Server: any Bitbucket host but bitbucket.org.
 pub fn is_bitbucket_server(c: &Connection) -> bool {
     c.provider == Provider::Bitbucket && !c.host.eq_ignore_ascii_case("bitbucket.org")
@@ -483,6 +491,9 @@ pub fn auth_header(c: &Connection, secret: &Secret) -> String {
         Provider::Bitbucket if is_bitbucket_server(c) => format!("Bearer {}", secret.access_token),
         Provider::Bitbucket => basic(c.login.as_deref().unwrap_or(&c.username), &secret.access_token),
         Provider::Azure => basic("", &secret.access_token),
+        Provider::Jira if is_jira_cloud(c) => basic(c.login.as_deref().unwrap_or(&c.username), &secret.access_token),
+        // Data Center personal access tokens
+        Provider::Jira => format!("Bearer {}", secret.access_token),
         _ => format!("Bearer {}", secret.access_token),
     }
 }
@@ -538,6 +549,8 @@ pub fn whoami(p: Provider, host: &str, auth: &str) -> GitResult<String> {
         Provider::Gitlab => format!("https://{host}/api/v4/user"),
         Provider::Bitbucket => "https://api.bitbucket.org/2.0/user".to_string(),
         Provider::Azure => "https://app.vssps.visualstudio.com/_apis/profile/profiles/me?api-version=7.1".to_string(),
+        // `host` is the site's root URL here
+        Provider::Jira => format!("{host}/rest/api/2/myself"),
     };
     let (status, v) = get_json(&url, auth)?;
     let v = ok(status, v, "Checking the account")?;
@@ -602,6 +615,7 @@ pub fn list_repos(c: &Connection, secret: &Secret) -> GitResult<Vec<RemoteRepo>>
                 }
             }
         }
+        Provider::Jira => {}
         Provider::Azure => {
             for org in &c.orgs {
                 let url = format!("https://dev.azure.com/{org}/_apis/git/repositories?api-version=7.1");

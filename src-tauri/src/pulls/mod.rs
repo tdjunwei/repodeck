@@ -109,6 +109,8 @@ impl Kind {
             Provider::Bitbucket if host.eq_ignore_ascii_case("bitbucket.org") => Kind::BitbucketCloud,
             Provider::Bitbucket => Kind::BitbucketServer,
             Provider::Azure => Kind::Azure,
+            // never chosen for a repo (helper::pick leaves Jira out)
+            Provider::Jira => Kind::Github,
         }
     }
     /// A guess from the host name alone, for labels before any account is connected.

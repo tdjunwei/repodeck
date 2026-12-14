@@ -59,7 +59,9 @@ pub fn choose_for_profile<'a>(
 }
 
 fn pick<'a>(list: &'a [Connection], r: &Request) -> Option<&'a Connection> {
-    let mut cands: Vec<&Connection> = list.iter().filter(|c| c.host.eq_ignore_ascii_case(&r.host)).collect();
+    // Jira accounts never answer for git
+    let mut cands: Vec<&Connection> =
+        list.iter().filter(|c| c.provider != Provider::Jira && c.host.eq_ignore_ascii_case(&r.host)).collect();
 
     if r.host == "dev.azure.com" {
         if let Some(org) = r.path.as_deref().and_then(|p| p.split('/').next()) {

@@ -125,6 +125,7 @@ fn default_host(provider: Provider) -> &'static str {
         Provider::Gitlab => "gitlab.com",
         Provider::Bitbucket => "bitbucket.org",
         Provider::Azure => "dev.azure.com",
+        Provider::Jira => "",
     }
 }
 
@@ -201,7 +202,12 @@ pub fn connect_token(provider: Provider, host: &str, token: &str, login: Option<
     known_profile(profile)?;
     let host = if host.trim().is_empty() { default_host(provider) } else { host.trim() };
     let mut c = blank(provider, host, Method::Token);
-    if provider == Provider::Bitbucket && !host.eq_ignore_ascii_case("bitbucket.org") {
+    if provider == Provider::Jira {
+        let (name, root) = providers::parse_server(host)
+            .ok_or_else(|| GitError::Failed("Enter your Jira site, e.g. yourcompany.atlassian.net or https://jira.example.com.".into()))?;
+        c.host = name;
+        c.base_url = Some(root);
+    } else if provider == Provider::Bitbucket && !host.eq_ignore_ascii_case("bitbucket.org") {
         let (name, root) = providers::parse_server(host).ok_or_else(|| GitError::Failed("Enter the server as git.example.com or https://git.example.com:7990/context.".into()))?;
         c.host = name;
         c.base_url = Some(root);
@@ -212,11 +218,14 @@ pub fn connect_token(provider: Provider, host: &str, token: &str, login: Option<
     if provider == Provider::Bitbucket && c.host == "bitbucket.org" && c.login.is_none() {
         return Err(GitError::Failed("Bitbucket API tokens sign in with your Atlassian account email.".into()));
     }
+    if provider == Provider::Jira && providers::is_jira_cloud(&c) && c.login.is_none() {
+        return Err(GitError::Failed("Jira Cloud API tokens sign in with your Atlassian account email.".into()));
+    }
     if provider == Provider::Azure && c.orgs.is_empty() {
         return Err(GitError::Failed("Add at least one Azure DevOps organization.".into()));
     }
     let secret = Secret { access_token: token.to_string(), refresh_token: None, expires_at: None };
-    let who = if providers::is_bitbucket_server(&c) { providers::server_root(&c) } else { c.host.clone() };
+    let who = if providers::is_bitbucket_server(&c) || provider == Provider::Jira { providers::server_root(&c) } else { c.host.clone() };
     c.username = providers::whoami(provider, &who, &providers::auth_header(&c, &secret))?;
     add(&dir(), &Keychain, c, Some(&secret), &global_id())
 }
@@ -559,6 +568,27 @@ pub fn forge_kind(repo: &str) -> crate::pulls::Kind {
         return crate::pulls::Kind::of(c.provider, &c.host);
     }
     origin_target(repo).map(|(h, _)| crate::pulls::Kind::guess(&h)).unwrap_or(crate::pulls::Kind::Github)
+}
+
+/// A Jira site and how to call it.
+pub struct JiraSite {
+    /// "https://acme.atlassian.net" or a Data Center URL with its context path.
+    pub root: String,
+    pub auth: String,
+    pub cloud: bool,
+}
+
+/// The Jira accounts of the repo's own profile (none: the repo has no Jira).
+pub fn jira_for_repo(repo: &str) -> GitResult<Vec<JiraSite>> {
+    let Some(profile) = crate::status::account_profile(repo) else { return Ok(vec![]) };
+    let d = dir();
+    let list: Vec<Connection> = accounts::load(&d).into_iter().filter(|c| c.provider == Provider::Jira && c.profile == profile && !c.needs_reconnect).collect();
+    list.iter()
+        .map(|c| {
+            let secret = secret_for(&d, c)?;
+            Ok(JiraSite { root: providers::server_root(c), auth: providers::auth_header(c, &secret), cloud: providers::is_jira_cloud(c) })
+        })
+        .collect()
 }
 
 /// email -> picture for a GitHub repo's recent commit authors, asked with the

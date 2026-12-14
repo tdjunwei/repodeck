@@ -12,11 +12,13 @@
   // the profile this clone is for; starts as the current profile
   let profileId = $state(app.currentProfile?.id ?? "");
   const cloneProfile = $derived(app.profiles.find((p) => p.id === profileId));
-  const own = $derived(app.connectionsOf(profileId));
+  // Jira accounts have no repositories to clone
+  const gitOf = (id: string | undefined) => app.connectionsOf(id).filter((c) => c.provider !== "jira");
+  const own = $derived(gitOf(profileId));
 
   // a source is "url" or one of the profile's connection ids
   const sources = $derived(own.map((c) => ({ id: c.id, label: c.username, sub: c.host })));
-  let tab = $state<string>(app.connectionsOf(app.currentProfile?.id)[0]?.id ?? "url");
+  let tab = $state<string>(gitOf(app.currentProfile?.id)[0]?.id ?? "url");
   let parent = $state("");
   let url = $state("");
   let name = $state("");
@@ -31,7 +33,7 @@
       const p = app.profiles.find((x) => x.id === id);
       if (!p) return;
       parent = !p.isDefault && p.folders[0] ? app.expand(p.folders[0]) : (app.settings?.roots[0] ?? "");
-      tab = app.connectionsOf(p.id)[0]?.id ?? "url";
+      tab = gitOf(p.id)[0]?.id ?? "url";
       picked = null;
       accountChoice = undefined;
     });

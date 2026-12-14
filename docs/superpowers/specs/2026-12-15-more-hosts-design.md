@@ -29,3 +29,14 @@ and GitLab (gitlab.com or a self-managed host); experimental connections already
   pull requests from forks, so those can't be checked out; Azure's AI review diff is computed by git.
 - GitLab merge requests are public with GitLab; Bitbucket and Azure stay behind the experimental switch
   (their accounts can only be added with it on).
+
+## Phase 3 as built
+- A Jira account is a connection like the git ones (provider `jira`), on a profile, behind the
+  experimental switch. Cloud (`*.atlassian.net`): Atlassian email + API token. Data Center: personal
+  access token (bearer), site URL with any port or context path.
+- Jira accounts never answer for git (the credential helper leaves them out) and are not clone sources.
+- Branch panel, "Jira issues": the open issues assigned to me (Cloud `/rest/api/3/search/jql`,
+  Data Center `/rest/api/2/search`), plus the issue the current branch is named after.
+- Issue pane: status, type, priority, people, description (v2 text), Open in Jira, and
+  "Create branch…" with `bugfix/` or `feature/` + key + summary words (at most 60 characters).
+- Read-only: RepoDeck never changes anything in Jira.

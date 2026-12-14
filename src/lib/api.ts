@@ -179,6 +179,21 @@ export interface Site {
   noun: string;
 }
 
+export interface JiraIssue {
+  key: string;
+  summary: string;
+  status: string;
+  /** new, indeterminate or done */
+  statusCategory: string;
+  issueType: string;
+  priority: string;
+  assignee: string;
+  reporter: string;
+  updated: string;
+  description: string;
+  url: string;
+}
+
 export interface PullDetail {
   summary: PullSummary;
   body: string;
@@ -261,7 +276,7 @@ export interface Worktree {
   main: boolean;
 }
 
-export type ProviderId = "github" | "gitlab" | "bitbucket" | "azure";
+export type ProviderId = "github" | "gitlab" | "bitbucket" | "azure" | "jira";
 
 export interface Connection {
   id: string;
@@ -351,6 +366,8 @@ export const api = {
   lastCommitMessage: (path: string) => invoke<string>("last_commit_message", { path }),
   listTags: (path: string) => invoke<Tag[]>("list_tags", { path }),
   listReleases: (path: string) => invoke<Release[]>("list_releases", { path }),
+  jiraMyIssues: (path: string) => invoke<{ connected: boolean; issues: JiraIssue[] }>("jira_my_issues", { path }),
+  jiraIssue: (path: string, key: string) => invoke<JiraIssue>("jira_issue", { path, key }),
   prSite: (path: string) => invoke<Site>("pr_site", { path }),
   prList: (path: string) => invoke<PullSummary[]>("pr_list", { path }),
   prDetail: (path: string, number: number) => invoke<PullDetail>("pr_detail", { path, number }),

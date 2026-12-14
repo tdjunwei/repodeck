@@ -59,8 +59,18 @@
       tokenHelp: "Scope: Code (Read & write). Browser sign-in comes later.",
       tokenUrl: (_h, org) => `https://dev.azure.com/${org || "<organization>"}/_usersSettings/tokens`,
     },
+    {
+      id: "jira",
+      name: "Jira",
+      defaultHost: "",
+      browser: false,
+      tokenName: "API token",
+      tokenHelp: "Jira Cloud: an Atlassian API token with your account email. RepoDeck only reads issues.",
+      tokenUrl: () => "https://id.atlassian.com/manage-profile/security/api-tokens",
+    },
   ];
 
+  const jiraCloud = (h: string) => !h.trim() || /\.(atlassian\.net|jira\.com)\/?$/i.test(h.trim().replace(/^https?:\/\//, ""));
   const isCloud = (h: string) => !h.trim() || h.trim().toLowerCase() === "bitbucket.org";
 
   // unannounced hosts and services show only with Settings → About → experimental
@@ -314,6 +324,12 @@
                 <label>Atlassian account email <input bind:value={login} placeholder="you@example.com" /></label>
               {/if}
             {/if}
+            {#if p.id === "jira"}
+              <label>Site <em>yourcompany.atlassian.net, or your Jira Data Center URL</em> <input bind:value={host} placeholder="yourcompany.atlassian.net" /></label>
+              {#if jiraCloud(host)}
+                <label>Atlassian account email <input bind:value={login} placeholder="you@example.com" /></label>
+              {/if}
+            {/if}
             {#if p.id === "azure"}
               <label>Organizations <em>comma separated</em> <input bind:value={orgs} placeholder="contoso, fabrikam" /></label>
             {/if}
@@ -321,8 +337,10 @@
             <div class="muted small">
               {p.id === "bitbucket" && !isCloud(host)
                 ? "An HTTP access token from your profile (Manage account → HTTP access tokens) with Repository write permission."
-                : p.tokenHelp}
-              <button class="link" onclick={() => openUrl(p.id === "bitbucket" && !isCloud(host) ? `${host.includes("://") ? host.trim().replace(/\/+$/, "") : `https://${host.trim()}`}/plugins/servlet/access-tokens/manage` : p.tokenUrl(host.trim(), orgs.split(/[,\s]+/)[0] ?? ""))}
+                : p.id === "jira" && host.trim() && !jiraCloud(host)
+                  ? "A personal access token from your Jira profile (Personal Access Tokens). RepoDeck only reads issues."
+                  : p.tokenHelp}
+              <button class="link" onclick={() => openUrl(p.id === "jira" && host.trim() && !jiraCloud(host) ? `${host.includes("://") ? host.trim().replace(/\/+$/, "") : `https://${host.trim()}`}/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens` : p.id === "bitbucket" && !isCloud(host) ? `${host.includes("://") ? host.trim().replace(/\/+$/, "") : `https://${host.trim()}`}/plugins/servlet/access-tokens/manage` : p.tokenUrl(host.trim(), orgs.split(/[,\s]+/)[0] ?? ""))}
                 >Create one…</button
               >
             </div>

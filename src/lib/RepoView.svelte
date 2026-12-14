@@ -35,6 +35,8 @@
   import StashWorktreeSections from "./StashWorktreeSections.svelte";
   import WorktreeDialog from "./WorktreeDialog.svelte";
   import ReleaseDetail from "./ReleaseDetail.svelte";
+  import JiraSection from "./JiraSection.svelte";
+  import JiraDetail from "./JiraDetail.svelte";
   import FileList from "./FileList.svelte";
   import FileViewControls from "./FileViewControls.svelte";
   import { fileRows } from "./fileTree";
@@ -132,6 +134,7 @@
     }
   }
   let releaseShown = $state<Release | null>(null);
+  let jiraShown = $state<string | null>(null);
   $effect(() => {
     // picking a commit (or another repo) goes back to commit details
     void selected;
@@ -139,6 +142,7 @@
     untrack(() => {
       pullShown = null;
       releaseShown = null;
+      jiraShown = null;
     });
   });
   function jumpToTag(t: Tag): boolean {
@@ -175,7 +179,7 @@
   function openNewPull(base: string, headBranch: string) {
     newPull = { base, head: headBranch, title: tipSubject(headBranch) };
   }
-  let input = $state<{ title: string; placeholder: string; confirm: string; optional?: boolean; submit: (v: string) => void } | null>(null);
+  let input = $state<{ title: string; placeholder: string; value?: string; confirm: string; optional?: boolean; submit: (v: string) => void } | null>(null);
 
   const status = $derived(app.statuses[path]);
   const head = $derived(status?.branch.head ?? null);
@@ -657,10 +661,11 @@
     app.toast("success", `Copied ${sha.slice(0, 10)}`);
   }
 
-  function newBranch(at: string) {
+  function newBranch(at: string, name = "") {
     input = {
       title: `New branch from ${at.length === 40 ? at.slice(0, 7) : at}`,
       placeholder: "feature/my-branch",
+      value: name,
       confirm: "Create & checkout",
       submit: (name) => {
         input = null;
@@ -907,6 +912,7 @@
             reload={pullReload}
             onselect={(p) => {
               releaseShown = null;
+              jiraShown = null;
               pullShown = p.number;
             }}
             oncreate={() => openNewPull(defaultBase(), head ?? defaultBase())}
@@ -925,9 +931,24 @@
             onjump={jumpToTag}
             onrelease={(r) => {
               pullShown = null;
+              jiraShown = null;
               releaseShown = r;
             }}
           />
+          {#if app.settings?.experimental}
+            <JiraSection
+              {path}
+              branch={head}
+              selected={jiraShown}
+              filter={branchFilter}
+              reload={app.version}
+              onselect={(k) => {
+                pullShown = null;
+                releaseShown = null;
+                jiraShown = k;
+              }}
+            />
+          {/if}
         </div>
       </nav>
       <Splitter value={ui.layout.branchesW} min={140} max={520} onchange={(v) => (ui.layout.branchesW = v)} />
@@ -1143,6 +1164,13 @@
           onjump={t ? () => jumpToTag(t) : undefined}
           onclose={() => (releaseShown = null)}
         />
+      {:else if jiraShown}
+        <JiraDetail
+          {path}
+          issueKey={jiraShown}
+          onbranch={(name) => newBranch(head ?? "HEAD", name)}
+          onclose={() => (jiraShown = null)}
+        />
       {:else if pullShown !== null}
         <PullDetail
           {path}
@@ -1259,6 +1287,7 @@
   <InputDialog
     title={input.title}
     placeholder={input.placeholder}
+    value={input.value}
     confirmLabel={input.confirm}
     optional={input.optional}
     onsubmit={input.submit}

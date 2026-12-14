@@ -26,7 +26,8 @@
       | "pop"
       | "sidebar"
       | "copy"
-      | "search"; size?: number } = $props();
+      | "search"
+      | "jira"; size?: number } = $props();
 </script>
 
 <svg class="icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
@@ -48,6 +49,9 @@
     <path d="M2 9.5v4h12v-4 M5 9.5h6 M8 8V2 M5.5 4.5 8 2l2.5 2.5" />
   {:else if name === "copy"}
     <rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5" /><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H4A1.5 1.5 0 0 0 2.5 3.5V10A1.5 1.5 0 0 0 4 11.5h1.5" />
+  {:else if name === "jira"}
+    <!-- an issue card with a check -->
+    <rect x="2.5" y="2.5" width="11" height="11" rx="2" /><path d="M5.3 8.2 7.2 10l3.5-4" />
   {:else if name === "search"}
     <circle cx="7" cy="7" r="4.5" /><path d="M10.4 10.4 14 14" />
   {:else if name === "trash"}

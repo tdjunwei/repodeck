@@ -15,6 +15,8 @@ pub enum Provider {
     Gitlab,
     Bitbucket,
     Azure,
+    /// Jira Cloud or Data Center: issues only, never git credentials.
+    Jira,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

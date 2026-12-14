@@ -9,6 +9,7 @@ pub mod manage;
 pub mod accounts;
 pub mod pulls;
 pub mod tags;
+pub mod jira;
 pub mod commit;
 pub mod ai;
 pub mod stash;
@@ -257,6 +258,16 @@ async fn disconnect(id: String) -> GitResult<()> {
 }
 
 // ---------------------------------------------------------------- pull requests
+
+#[tauri::command]
+async fn jira_my_issues(path: String) -> GitResult<jira::MyIssues> {
+    blocking(move || jira::my_issues(&path)).await
+}
+
+#[tauri::command]
+async fn jira_issue(path: String, key: String) -> GitResult<jira::Issue> {
+    blocking(move || jira::issue(&path, &key)).await
+}
 
 #[tauri::command]
 async fn pr_site(path: String) -> GitResult<pulls::Site> {
@@ -619,6 +630,8 @@ pub fn run() {
             commit_avatars,
             pr_list,
             pr_site,
+            jira_my_issues,
+            jira_issue,
             list_tags,
             stage_files,
             layout_report,
