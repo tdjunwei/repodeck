@@ -7,6 +7,7 @@
   // Open pull requests of the repo, in the branch panel.
   import { api, errorText, type PullSummary } from "./api";
   import Avatar from "./Avatar.svelte";
+  import Icon from "./Icon.svelte";
   import { ui } from "./ui.svelte";
   import { app } from "./store.svelte";
 
@@ -72,7 +73,8 @@
 
 <div class="head">
   <button class="section" onclick={() => ui.toggle("pulls")}>
-    <span class="caret">{closed ? "▸" : "▾"}</span>
+    <span class="caret" class:open={!closed}><Icon name="chevron" size={13} /></span>
+    <Icon name="pr" size={13} />
     <span class="sname">Pull requests</span>
     <span class="count">{loaded ? list.length : ""}</span>
   </button>
@@ -120,9 +122,15 @@
     color: var(--fg);
   }
   .caret {
-    width: 10px;
-    flex: 0 0 10px;
-    font-size: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    flex: 0 0 14px;
+    transition: transform 0.12s ease;
+  }
+  .caret.open {
+    transform: rotate(90deg);
   }
   .sname {
     flex: 1;

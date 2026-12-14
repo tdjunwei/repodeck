@@ -72,7 +72,7 @@
 </script>
 
 <button class="section" onclick={() => ui.toggle("tags-open")}>
-  <span class="caret">{closed ? "▸" : "▾"}</span>
+  <span class="caret" class:open={!closed}><Icon name="chevron" size={13} /></span>
   <Icon name="tag" />
   <span class="sname">Tags & releases</span>
   <span class="count">{tags.length + loose.length}</span>
@@ -121,9 +121,15 @@
     color: var(--fg);
   }
   .caret {
-    width: 10px;
-    flex: 0 0 10px;
-    font-size: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    flex: 0 0 14px;
+    transition: transform 0.12s ease;
+  }
+  .caret.open {
+    transform: rotate(90deg);
   }
   .sname {
     flex: 1;

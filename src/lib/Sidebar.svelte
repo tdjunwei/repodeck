@@ -297,7 +297,7 @@
           onclick={() => ui.toggle(groupKey(g))}
           oncontextmenu={(e) => groupMenu(e, g)}
         >
-          <span class="caret">{closed ? "▸" : "▾"}</span>
+          <span class="caret" class:open={!closed}><Icon name="chevron" size={13} /></span>
           {#if g.kind === "pinned"}<span class="star">★</span>{/if}
           <span class="gname">{g.title}</span>
           <span class="count">{g.paths.length}</span>
@@ -511,7 +511,15 @@
     color: var(--accent);
   }
   .caret {
-    width: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    flex: 0 0 14px;
+    transition: transform 0.12s ease;
+  }
+  .caret.open {
+    transform: rotate(90deg);
   }
   .gname {
     flex: 1;

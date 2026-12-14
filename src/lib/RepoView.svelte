@@ -699,7 +699,7 @@
           {#each sections as sec (sec.key)}
             {@const closed = ui.isCollapsed(sec.key) && !branchFilter}
             <button class="section" onclick={() => ui.toggle(sec.key)}>
-              <span class="caret">{closed ? "▸" : "▾"}</span>
+              <span class="caret" class:open={!closed}><Icon name="chevron" size={13} /></span>
               {#if sec.title === "Local"}<Icon name="laptop" />{:else}<Icon name="cloud" />{/if}
               <span class="sname">{sec.title}</span>
               <span class="count">{sec.count}</span>
@@ -709,7 +709,7 @@
                 {#if item.folder}
                   {@const fclosed = ui.isCollapsed(item.key) && !branchFilter}
                   <button class="folder" onclick={() => ui.toggle(item.key)}>
-                    <span class="caret">{fclosed ? "▸" : "▾"}</span>
+                    <span class="caret" class:open={!fclosed}><Icon name="chevron" size={13} /></span>
                     <Icon name="folder" />
                     <span class="sname">{item.folder}</span>
                     <span class="count">{item.branches?.length}</span>
@@ -1219,9 +1219,15 @@
     color: var(--fg);
   }
   .caret {
-    width: 10px;
-    flex: 0 0 10px;
-    font-size: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    flex: 0 0 14px;
+    transition: transform 0.12s ease;
+  }
+  .caret.open {
+    transform: rotate(90deg);
   }
   .sname {
     flex: 1;

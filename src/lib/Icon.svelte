@@ -18,7 +18,9 @@
       | "push"
       | "branch"
       | "code"
-      | "terminal"; size?: number } = $props();
+      | "terminal"
+      | "chevron"
+      | "pr"; size?: number } = $props();
 </script>
 
 <svg class="icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
@@ -32,6 +34,11 @@
   {:else if name === "collapse"}
     <!-- chevrons pointing at each other: fold everything -->
     <path d="M4.5 2.5 8 6 11.5 2.5 M4.5 13.5 8 10 11.5 13.5" />
+  {:else if name === "chevron"}
+    <path d="M6 3.5 10.5 8 6 12.5" />
+  {:else if name === "pr"}
+    <circle cx="4" cy="3.5" r="1.5" /><circle cx="4" cy="12.5" r="1.5" /><circle cx="12" cy="12.5" r="1.5" />
+    <path d="M4 5v6 M12 11V6.5a2 2 0 0 0-2-2H7 M8.5 3 7 4.5 8.5 6" />
   {:else if name === "clone"}
     <path d="M8 2v8 M4.5 6.5 8 10l3.5-3.5 M2.5 11.5v2h11v-2" />
   {:else if name === "plus"}
