@@ -559,6 +559,8 @@ mod tests {
         g(&["config", "user.email", "t@x"]);
         g(&["config", "commit.gpgsign", "false"]);
         g(&["config", "tag.gpgsign", "false"]);
+        // compare file contents byte for byte, whatever the machine's line-ending setting
+        g(&["config", "core.autocrlf", "false"]);
         g(&["commit", "-q", "--allow-empty", "-m", "first"]);
         (d.to_string_lossy().to_string(), g)
     }
