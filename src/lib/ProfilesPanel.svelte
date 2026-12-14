@@ -4,7 +4,7 @@
   import { api, errorText, type Profile } from "./api";
   import { app } from "./store.svelte";
 
-  let { initialId }: { initialId?: string } = $props();
+  let { initialId, origin }: { initialId?: string; origin?: string } = $props();
 
   interface Draft {
     id: string | null;
@@ -49,10 +49,11 @@
     load(p);
   }
 
-  // open on the requested profile (or the first one)
+  // open on the requested profile; when the repo's identity is not a profile, open on nothing
   untrack(() => {
-    const first = app.profiles.find((p) => p.id === initialId) ?? app.profiles[0];
+    const first = initialId ? app.profiles.find((p) => p.id === initialId) : origin ? undefined : app.profiles[0];
     if (first) load(first);
+    else selectedId = null;
   });
 
   function startNew() {
@@ -126,6 +127,12 @@
   </div>
 
   <div class="editor">
+    {#if !draft && origin}
+      <div class="warn">
+        This repo's identity comes from <code>{origin}</code>, which isn't one of your profiles (for example a
+        setting inside the repo itself). Nothing on this page changes it.
+      </div>
+    {/if}
     {#if draft}
       <div class="head">
         {#if isNew}
@@ -134,6 +141,7 @@
         {:else if isDefault}
           <h3>Default</h3>
           <div class="muted">Used wherever no other profile applies · <code>{selected?.displayPath}</code></div>
+          <div class="muted">Read-only here. Change it in Terminal with <code>git config --global user.email …</code></div>
         {:else}
           <h3>{selected?.label}</h3>
           <div class="muted"><code>{selected?.displayPath}</code></div>
@@ -155,15 +163,15 @@
       {/if}
       <label class="field">
         <span>Commit name <em>user.name</em></span>
-        <input bind:value={draft.userName} placeholder="Your Name" />
+        <input bind:value={draft.userName} placeholder="Your Name" disabled={isDefault} />
       </label>
       <label class="field">
         <span>Commit email <em>user.email</em></span>
-        <input bind:value={draft.userEmail} placeholder="you@example.com" />
+        <input bind:value={draft.userEmail} placeholder="you@example.com" disabled={isDefault} />
       </label>
       <label class="field">
         <span>GitHub account for HTTPS push <em>optional</em></span>
-        <input bind:value={draft.githubUser} placeholder="github-username" />
+        <input bind:value={draft.githubUser} placeholder="github-username" disabled={isDefault} />
       </label>
 
       {#if !isDefault}
@@ -199,11 +207,13 @@
           <button class="danger" onclick={remove}>Remove profile</button>
         {/if}
         <span class="spacer"></span>
-        <button class="primary" onclick={save} disabled={saving || (isNew && !slug(draft.label))}>
-          {saving ? "Saving…" : isNew ? "Create profile" : "Save"}
-        </button>
+        {#if !isDefault}
+          <button class="primary" onclick={save} disabled={saving || (isNew && !slug(draft.label))}>
+            {saving ? "Saving…" : isNew ? "Create profile" : "Save"}
+          </button>
+        {/if}
       </div>
-    {:else}
+    {:else if !origin}
       <div class="muted">Select a profile.</div>
     {/if}
   </div>

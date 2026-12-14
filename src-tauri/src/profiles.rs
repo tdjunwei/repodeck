@@ -229,24 +229,60 @@ fn find(global: &Path, home: &Path, id: &str) -> GitResult<Profile> {
         .ok_or_else(|| GitError::Failed(format!("profile {id} not found")))
 }
 
-pub fn save(global: &Path, home: &Path, input: &ProfileInput) -> GitResult<Profile> {
-    let global_id = global.to_string_lossy().into_owned();
+/// Characters git's `gitdir:` treats as a wildmatch pattern.
+const GLOB_CHARS: &[char] = &['[', ']', '*', '?', '\\'];
 
-    // Default profile: only the global identity values.
-    if input.id.as_deref() == Some(global_id.as_str()) {
-        require_writable(global, home)?;
-        backup(global)?;
-        set_or_unset(global, "user.name", &input.user_name)?;
-        set_or_unset(global, "user.email", &input.user_email)?;
-        set_or_unset(global, GITHUB_USER_KEY, &input.github_user)?;
-        return find(global, home, &global_id);
+fn expand_folder(f: &str, home: &Path) -> String {
+    match f.strip_prefix("~/") {
+        Some(rest) => home.join(rest).to_string_lossy().into_owned(),
+        None => f.to_string(),
     }
+}
 
-    let folders = normalize_folders(&input.folders);
-    // a profile is its includeIf entries; without a folder it would apply nowhere and vanish
+fn overlaps(a: &str, b: &str) -> bool {
+    a == b || a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/"))
+}
+
+/// Everything that can be checked without writing: a failed check changes nothing.
+fn validate(global: &Path, home: &Path, own_id: Option<&str>, folders: &[String]) -> GitResult<()> {
     if folders.is_empty() {
         return Err(GitError::Failed("Add at least one folder for this profile.".into()));
     }
+    if let Some(f) = folders.iter().find(|f| f.contains(GLOB_CHARS)) {
+        return Err(GitError::Failed(format!(
+            "{f} contains wildcard characters ([ ] * ? \\). git would read it as a pattern, so the profile might not apply there. Rename the folder or edit ~/.gitconfig by hand."
+        )));
+    }
+    for other in list(global, home)? {
+        if other.is_default || Some(other.id.as_str()) == own_id {
+            continue;
+        }
+        for g in &other.folders {
+            let g_abs = expand_folder(g, home);
+            if let Some(f) = folders.iter().find(|f| overlaps(&expand_folder(f, home), &g_abs)) {
+                return Err(GitError::Failed(format!(
+                    "{f} overlaps {g}, which belongs to profile \"{}\". git uses whichever rule comes last, so RepoDeck doesn't allow overlapping folders.",
+                    other.label
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn save(global: &Path, home: &Path, input: &ProfileInput) -> GitResult<Profile> {
+    let global_id = global.to_string_lossy().into_owned();
+    if input.id.as_deref() == Some(global_id.as_str()) {
+        return Err(GitError::Failed(format!(
+            "The Default profile is read-only here. Change it with `git config --global user.email …`, or edit {}.",
+            display(global, home)
+        )));
+    }
+
+    let folders = normalize_folders(&input.folders);
+    validate(global, home, input.id.as_deref(), &folders)?;
+
+    // (raw condition, raw value, folder) of this profile's existing gitdir: entries
     let (file, value, current) = match &input.id {
         None => {
             let s = slug(&input.label);
@@ -261,13 +297,18 @@ pub fn save(global: &Path, home: &Path, input: &ProfileInput) -> GitResult<Profi
         }
         Some(id) => {
             let file = PathBuf::from(id);
-            // keep whatever spelling the existing includeIf entries use
-            let value = includes(global)?
+            let current: Vec<(String, String, String)> = includes(global)?
                 .into_iter()
-                .find(|(_, v)| expand(v, home, global) == file)
-                .map(|(_, v)| v)
+                .filter(|(_, v)| expand(v, home, global) == file)
+                .filter_map(|(c, v)| {
+                    let folder = c.strip_prefix("gitdir:")?.trim_end_matches('/').to_string();
+                    Some((c, v, folder))
+                })
+                .collect();
+            let value = current
+                .first()
+                .map(|(_, v, _)| v.clone())
                 .unwrap_or_else(|| display(&file, home));
-            let current = find(global, home, id)?.folders;
             (file, value, current)
         }
     };
@@ -284,10 +325,11 @@ pub fn save(global: &Path, home: &Path, input: &ProfileInput) -> GitResult<Profi
         std::fs::write(&file, "")?;
     }
 
-    for f in current.iter().filter(|f| !folders.contains(f)) {
-        git_file(global, &["--fixed-value", "--unset-all", &include_key(f), &value])?;
+    // remove exactly the entries that were there, in the spelling they were written
+    for (cond, raw, _) in current.iter().filter(|(_, _, f)| !folders.contains(f)) {
+        git_file(global, &["--fixed-value", "--unset-all", &format!("includeIf.{cond}.path"), raw])?;
     }
-    for f in folders.iter().filter(|f| !current.contains(f)) {
+    for f in folders.iter().filter(|f| !current.iter().any(|(_, _, c)| c == *f)) {
         git_file(global, &["--add", &include_key(f), &value])?;
     }
     find(global, home, &file.to_string_lossy())
@@ -507,14 +549,73 @@ mod tests {
     }
 
     #[test]
-    fn editing_default_changes_global_identity_only() {
+    fn default_profile_is_read_only() {
         let h = home();
         let global = h.join(".gitconfig");
-        set(&global, "user.name", "Old");
+        set(&global, "user.email", "old@x");
         let id = global.to_string_lossy().to_string();
-        save(&global, &h, &input(Some(id), "Default", "new@x", "me-gh", vec![])).unwrap();
-        assert_eq!(get(&global, "user.email").as_deref(), Some("new@x"));
-        assert_eq!(get(&global, GITHUB_USER_KEY).as_deref(), Some("me-gh"));
+        let err = save(&global, &h, &input(Some(id), "Default", "new@x", "", vec![])).unwrap_err();
+        assert!(err.to_string().contains("read-only"), "{err}");
+        assert_eq!(get(&global, "user.email").as_deref(), Some("old@x"));
+    }
+
+    #[test]
+    fn glob_characters_in_folder_are_refused() {
+        let h = home();
+        let global = h.join(".gitconfig");
+        for bad in ["proj[1]", "a*b", "what?", "back\\slash"] {
+            let f = h.join(bad).to_string_lossy().to_string();
+            let err = save(&global, &h, &input(None, "g", "g@x", "", vec![f])).unwrap_err();
+            assert!(err.to_string().contains("wildcard"), "{bad}: {err}");
+        }
+        assert!(!h.join(".gitconfig-g").exists(), "nothing written");
+    }
+
+    #[test]
+    fn overlapping_folders_are_refused() {
+        let h = home();
+        let global = h.join(".gitconfig");
+        let client = h.join("code/client").to_string_lossy().to_string();
+        let code = h.join("code").to_string_lossy().to_string();
+        save(&global, &h, &input(None, "client", "c@x", "", vec![client.clone()])).unwrap();
+        for f in [code, client.clone(), format!("{client}/sub")] {
+            let err = save(&global, &h, &input(None, "other", "o@x", "", vec![f.clone()])).unwrap_err();
+            assert!(err.to_string().contains("client"), "{f}: {err}");
+        }
+        assert!(!h.join(".gitconfig-other").exists());
+        // a sibling folder is fine
+        save(&global, &h, &input(None, "other", "o@x", "", vec![h.join("code2").to_string_lossy().into()])).unwrap();
+    }
+
+    #[test]
+    fn edit_removes_entries_written_in_other_spellings() {
+        let h = home();
+        let global = h.join(".gitconfig");
+        let file = h.join(".gitconfig-legacy");
+        set(&file, "user.email", "l@x");
+        let a = h.join("a").to_string_lossy().to_string();
+        let b = h.join("b").to_string_lossy().to_string();
+        // hand-written: no trailing slash, and an absolute path spelling for the same file
+        set(&global, &format!("includeIf.gitdir:{a}.path"), "~/.gitconfig-legacy");
+        set(&global, &format!("includeIf.gitdir:{b}/.path"), &file.to_string_lossy());
+        let id = file.to_string_lossy().to_string();
+
+        let p = save(&global, &h, &input(Some(id), "legacy", "l@x", "", vec![b.clone()])).unwrap();
+        assert_eq!(p.folders, vec![b.clone()]);
+        assert_eq!(get(&global, &format!("includeIf.gitdir:{a}.path")), None);
+        assert!(get(&global, &format!("includeIf.gitdir:{b}/.path")).is_some());
+    }
+
+    #[test]
+    fn failed_validation_changes_nothing() {
+        let h = home();
+        let global = h.join(".gitconfig");
+        let ok = h.join("ok").to_string_lossy().to_string();
+        let p = save(&global, &h, &input(None, "v", "v@x", "", vec![ok.clone()])).unwrap();
+        let before = std::fs::read_to_string(&p.id).unwrap();
+        let bad = h.join("bad*").to_string_lossy().to_string();
+        assert!(save(&global, &h, &input(Some(p.id.clone()), "v", "changed@x", "", vec![ok, bad])).is_err());
+        assert_eq!(std::fs::read_to_string(&p.id).unwrap(), before, "identity untouched");
     }
 
     #[test]

@@ -541,7 +541,10 @@
     {#if identity}
       <button
         class="identity"
-        onclick={() => app.openSettings("profiles", app.profileOf(path)?.id)}
+        onclick={() => {
+          const prof = app.profileOf(path);
+          app.openSettings("profiles", prof?.id, prof ? undefined : (app.statuses[path]?.profile ?? undefined));
+        }}
         title={`Click to edit this profile\nCommits as ${identity.name} <${identity.email}>\nfrom ${identity.source ?? "?"}${identity.githubUser ? `\nPushes to GitHub as ${identity.githubUser}` : ""}\n\nSet per folder by includeIf in ~/.gitconfig`}
       >
         <span class="avatar">{(identity.name ?? "?").slice(0, 1).toUpperCase()}</span>

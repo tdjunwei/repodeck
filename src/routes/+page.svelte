@@ -72,6 +72,7 @@
   <SettingsDialog
     tab={app.settingsOpen.tab}
     profileId={app.settingsOpen.profileId}
+    origin={app.settingsOpen.origin}
     onclose={() => (app.settingsOpen = null)}
   />
 {/if}

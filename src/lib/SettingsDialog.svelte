@@ -7,8 +7,9 @@
   let {
     tab: initialTab = "folders",
     profileId,
+    origin,
     onclose,
-  }: { tab?: "folders" | "profiles"; profileId?: string; onclose: () => void } = $props();
+  }: { tab?: "folders" | "profiles"; profileId?: string; origin?: string; onclose: () => void } = $props();
 
   let tab = $state(untrack(() => initialTab));
   let roots = $state<string[]>([...(app.settings?.roots ?? [])]);
@@ -72,7 +73,7 @@
         <button class="primary" onclick={save} disabled={!roots.length}>Save & rescan</button>
       </div>
     {:else}
-      <ProfilesPanel initialId={profileId} />
+      <ProfilesPanel initialId={profileId} {origin} />
     {/if}
   </div>
 </div>

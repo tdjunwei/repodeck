@@ -124,11 +124,11 @@ fn change(xy: &str, path: &str, orig: Option<String>, conflicted: bool) -> FileC
     }
 }
 
-/// Which config file supplies user.email here. git reports the repo's own
-/// config as a relative "file:.git/config", so resolve it against the repo.
+/// Which config file supplies user.email here. `-z` keeps git from quoting
+/// non-ASCII paths; the repo's own config comes back as a relative ".git/config".
 fn profile_origin(repo: &str) -> Option<String> {
-    let out = git::run(repo, &["config", "--show-origin", "--get", "user.email"]).ok()?;
-    let origin = out.split('\t').next()?.strip_prefix("file:")?;
+    let out = git::run(repo, &["config", "-z", "--show-origin", "--get", "user.email"]).ok()?;
+    let origin = out.split('\0').next()?.strip_prefix("file:")?;
     let path = Path::new(origin);
     let abs = if path.is_absolute() { path.to_path_buf() } else { Path::new(repo).join(path) };
     Some(abs.to_string_lossy().into_owned())
@@ -241,6 +241,21 @@ mod tests {
         let expected = std::fs::canonicalize(&cfg).unwrap();
         let got = std::fs::canonicalize(st.profile.expect("profile")).unwrap();
         assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn profile_origin_handles_non_ascii_paths() {
+        let base = crate::profiles::testutil::home();
+        let dir = base.join("wörk repo");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(std::process::Command::new("git").arg("init").arg("-q").arg(&dir).status().unwrap().success());
+        // identity lives in a file whose name git quotes under core.quotePath
+        let prof = base.join(".gitconfig-wörk");
+        crate::profiles::testutil::set(&prof, "user.email", "u@x");
+        crate::profiles::testutil::set(&dir.join(".git/config"), "include.path", &prof.to_string_lossy());
+        let st = repo_status(&dir.to_string_lossy());
+        let got = std::fs::canonicalize(st.profile.expect("profile")).unwrap();
+        assert_eq!(got, std::fs::canonicalize(&prof).unwrap());
     }
 
     #[test]
