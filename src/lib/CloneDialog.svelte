@@ -23,6 +23,13 @@
 
   const dest = $derived(parent && name ? `${parent.replace(/\/+$/, "")}/${name}` : "");
   const profile = $derived(dest ? app.profileForPath(dest) : undefined);
+  // host of the URL being cloned, to show which push account applies
+  const urlHost = $derived.by(() => {
+    const u = url.trim();
+    const m = /^(?:https?:\/\/(?:[^@/]+@)?|[^@]+@)([^/:]+)/i.exec(u);
+    return m ? m[1].toLowerCase() : "";
+  });
+  const pushAs = $derived(profile?.accounts.find((a) => a.host === urlHost)?.username);
   const filtered = $derived.by(() => {
     const q = search.trim().toLowerCase();
     const list = q ? gh.repos.filter((r) => r.fullName.toLowerCase().includes(q)) : gh.repos;
@@ -147,9 +154,7 @@
             {#if profile}
               <div class="muted">
                 Commits here will use <strong>{profile.label}</strong>
-                ({profile.userName ?? "?"} &lt;{profile.userEmail ?? "?"}&gt;{profile.githubUser
-                  ? `, pushes as @${profile.githubUser}`
-                  : ""})
+                ({profile.userName ?? "?"} &lt;{profile.userEmail ?? "?"}&gt;{pushAs ? `, pushes as @${pushAs}` : ""})
               </div>
             {/if}
           </div>

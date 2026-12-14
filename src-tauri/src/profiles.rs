@@ -8,7 +8,45 @@ use std::path::{Path, PathBuf};
 
 use crate::git::{self, GitError, GitResult};
 
-pub const GITHUB_USER_KEY: &str = "credential.https://github.com.username";
+/// A username git should use for HTTPS on one hosting service.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    /// e.g. "github.com", "gitlab.com", "bitbucket.org", "git.company.com"
+    pub host: String,
+    pub username: String,
+}
+
+pub fn account_key(host: &str) -> String {
+    format!("credential.https://{host}.username")
+}
+
+/// " https://GitLab.com/ " -> "gitlab.com"
+fn normalize_host(h: &str) -> Option<String> {
+    let h = h.trim().to_lowercase();
+    let h = h.strip_prefix("https://").or_else(|| h.strip_prefix("http://")).unwrap_or(&h);
+    let h = h.trim_matches('/').to_string();
+    (!h.is_empty()).then_some(h)
+}
+
+/// The per-host usernames set in one config file, sorted by host.
+pub(crate) fn accounts_in(file: &Path) -> GitResult<Vec<Account>> {
+    let f = file.to_string_lossy();
+    let (code, out) = git::run_plain(&["config", "--file", &f, "-z", "--get-regexp", r"^credential\.https://.*\.username$"])?;
+    if code != 0 {
+        return Ok(vec![]);
+    }
+    let mut list: Vec<Account> = out
+        .split('\0')
+        .filter_map(|r| {
+            let (key, value) = r.split_once('\n')?;
+            let host = key.strip_prefix("credential.https://")?.strip_suffix(".username")?;
+            Some(Account { host: host.to_string(), username: value.to_string() })
+        })
+        .collect();
+    list.sort_by(|a, b| a.host.cmp(&b.host));
+    Ok(list)
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -20,7 +58,8 @@ pub struct Profile {
     pub label: String,
     pub user_name: Option<String>,
     pub user_email: Option<String>,
-    pub github_user: Option<String>,
+    /// HTTPS push accounts per hosting service.
+    pub accounts: Vec<Account>,
     /// Folders from `gitdir:` conditions, without the trailing slash.
     pub folders: Vec<String>,
     /// Any other includeIf conditions pointing at this file (shown read-only).
@@ -105,7 +144,7 @@ fn read(file: &Path, home: &Path, is_default: bool) -> GitResult<Profile> {
         label: if is_default { "Default".into() } else { label_of(file) },
         user_name: file_get(file, "user.name")?,
         user_email: file_get(file, "user.email")?,
-        github_user: file_get(file, GITHUB_USER_KEY)?,
+        accounts: accounts_in(file)?,
         folders: vec![],
         other_conditions: vec![],
         writable: writable(file),
@@ -147,7 +186,7 @@ pub struct ProfileInput {
     /// Empty strings mean "unset".
     pub user_name: String,
     pub user_email: String,
-    pub github_user: String,
+    pub accounts: Vec<Account>,
     pub folders: Vec<String>,
 }
 
@@ -320,7 +359,25 @@ pub fn save(global: &Path, home: &Path, input: &ProfileInput) -> GitResult<Profi
 
     set_or_unset(&file, "user.name", &input.user_name)?;
     set_or_unset(&file, "user.email", &input.user_email)?;
-    set_or_unset(&file, GITHUB_USER_KEY, &input.github_user)?;
+    // accounts: one username per host; hosts that were dropped are unset
+    let mut wanted: Vec<Account> = vec![];
+    for a in &input.accounts {
+        let (Some(host), user) = (normalize_host(&a.host), a.username.trim()) else { continue };
+        if user.is_empty() || wanted.iter().any(|w| w.host == host) {
+            continue;
+        }
+        wanted.push(Account { host, username: user.to_string() });
+    }
+    if file.exists() {
+        for old in accounts_in(&file)? {
+            if !wanted.iter().any(|w| w.host == old.host) {
+                git_file(&file, &["--unset-all", &account_key(&old.host)])?;
+            }
+        }
+    }
+    for a in &wanted {
+        set_or_unset(&file, &account_key(&a.host), &a.username)?;
+    }
     if !file.exists() {
         std::fs::write(&file, "")?;
     }
@@ -413,6 +470,7 @@ mod tests {
         set(&file, "user.name", "Work");
         set(&file, "user.email", "w@x");
         set(&file, "credential.https://github.com.username", "work-gh");
+        set(&file, "credential.https://gitlab.com.username", "work-gl");
 
         let list = list(&global, &h).unwrap();
         assert_eq!(list.len(), 2);
@@ -424,7 +482,10 @@ mod tests {
         assert_eq!(p.id, file.to_string_lossy());
         assert_eq!(p.display_path, "~/.gitconfig-work");
         assert_eq!(p.user_email.as_deref(), Some("w@x"));
-        assert_eq!(p.github_user.as_deref(), Some("work-gh"));
+        assert_eq!(
+            p.accounts,
+            vec![acct("github.com", "work-gh"), acct("gitlab.com", "work-gl")]
+        );
         assert_eq!(p.folders, vec![work.to_string_lossy().to_string()]);
         assert!(p.writable);
     }
@@ -470,13 +531,18 @@ mod tests {
         );
     }
 
+    fn acct(host: &str, username: &str) -> Account {
+        Account { host: host.into(), username: username.into() }
+    }
+
+    /// `gh` is a GitHub username, or "" for no account.
     fn input(id: Option<String>, label: &str, email: &str, gh: &str, folders: Vec<String>) -> ProfileInput {
         ProfileInput {
             id,
             label: label.into(),
             user_name: "Client".into(),
             user_email: email.into(),
-            github_user: gh.into(),
+            accounts: if gh.is_empty() { vec![] } else { vec![acct("github.com", gh)] },
             folders,
         }
     }
@@ -497,10 +563,39 @@ mod tests {
         let file = h.join(".gitconfig-client-a");
         assert_eq!(p.id, file.to_string_lossy());
         assert_eq!(get(&file, "user.email").as_deref(), Some("a@x"));
-        assert_eq!(get(&file, GITHUB_USER_KEY).as_deref(), Some("a-gh"));
+        assert_eq!(get(&file, &account_key("github.com")).as_deref(), Some("a-gh"));
         let key = format!("includeIf.gitdir:{}/.path", folder.display());
         assert_eq!(get(&global, &key).as_deref(), Some("~/.gitconfig-client-a"));
         assert_eq!(list(&global, &h).unwrap()[1].folders, vec![folder.to_string_lossy().to_string()]);
+    }
+
+    #[test]
+    fn accounts_for_several_hosts_are_kept_separately() {
+        let h = home();
+        let global = h.join(".gitconfig");
+        let f = h.join("m").to_string_lossy().to_string();
+        let mut i = input(None, "multi", "m@x", "", vec![f.clone()]);
+        i.accounts = vec![acct("github.com", "gh-me"), acct("gitlab.com", "gl-me"), acct("bitbucket.org", "bb-me")];
+        let p = save(&global, &h, &i).unwrap();
+        assert_eq!(p.accounts.len(), 3);
+
+        let mut i = input(Some(p.id.clone()), "multi", "m@x", "", vec![f]);
+        i.accounts = vec![acct("gitlab.com", "gl-new"), acct("github.com", "gh-me")];
+        let p = save(&global, &h, &i).unwrap();
+        assert_eq!(p.accounts, vec![acct("github.com", "gh-me"), acct("gitlab.com", "gl-new")]);
+        let file = std::path::PathBuf::from(&p.id);
+        assert_eq!(get(&file, &account_key("bitbucket.org")), None, "dropped host is unset");
+    }
+
+    #[test]
+    fn account_hosts_are_normalised() {
+        let h = home();
+        let global = h.join(".gitconfig");
+        let f = h.join("n").to_string_lossy().to_string();
+        let mut i = input(None, "norm", "n@x", "", vec![f]);
+        i.accounts = vec![acct(" https://GitLab.com/ ", "me"), acct("", "nobody"), acct("github.com", "  ")];
+        let p = save(&global, &h, &i).unwrap();
+        assert_eq!(p.accounts, vec![acct("gitlab.com", "me")]);
     }
 
     #[test]
@@ -523,7 +618,7 @@ mod tests {
     }
 
     #[test]
-    fn edit_moves_folders_and_unsets_empty_github_user() {
+    fn edit_moves_folders_and_removes_dropped_accounts() {
         let h = home();
         let global = h.join(".gitconfig");
         let a = h.join("a").to_string_lossy().to_string();
@@ -533,7 +628,8 @@ mod tests {
 
         assert_eq!(p.folders, vec![b.clone()]);
         assert_eq!(p.user_email.as_deref(), Some("c2@x"));
-        assert_eq!(p.github_user, None);
+        assert!(p.accounts.is_empty());
+        assert_eq!(get(&std::path::PathBuf::from(&p.id), &account_key("github.com")), None);
         assert_eq!(get(&global, &format!("includeIf.gitdir:{a}/.path")), None);
         assert_eq!(get(&global, &format!("includeIf.gitdir:{b}/.path")).as_deref(), Some("~/.gitconfig-c"));
     }

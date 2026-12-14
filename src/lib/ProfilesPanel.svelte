@@ -1,7 +1,9 @@
 <script lang="ts">
   import { ask, open } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
-  import { api, errorText, type Profile } from "./api";
+  import { api, errorText, type Account, type Profile } from "./api";
+
+  const COMMON_HOSTS = ["github.com", "gitlab.com", "bitbucket.org", "dev.azure.com"];
   import { app } from "./store.svelte";
 
   let { initialId, origin }: { initialId?: string; origin?: string } = $props();
@@ -11,7 +13,7 @@
     label: string;
     userName: string;
     userEmail: string;
-    githubUser: string;
+    accounts: Account[];
     folders: string[];
   }
 
@@ -38,7 +40,7 @@
       label: p.label,
       userName: p.userName ?? "",
       userEmail: p.userEmail ?? "",
-      githubUser: p.githubUser ?? "",
+      accounts: p.accounts.map((a) => ({ ...a })),
       folders: [...p.folders],
     };
     error = null;
@@ -58,7 +60,7 @@
 
   function startNew() {
     selectedId = null;
-    draft = { id: null, label: "", userName: "", userEmail: "", githubUser: "", folders: [] };
+    draft = { id: null, label: "", userName: "", userEmail: "", accounts: [], folders: [] };
     error = null;
   }
 
@@ -169,10 +171,31 @@
         <span>Commit email <em>user.email</em></span>
         <input bind:value={draft.userEmail} placeholder="you@example.com" disabled={isDefault} />
       </label>
-      <label class="field">
-        <span>GitHub account for HTTPS push <em>optional</em></span>
-        <input bind:value={draft.githubUser} placeholder="github-username" disabled={isDefault} />
-      </label>
+      <div class="field">
+        <span>Push accounts <em>optional · the username git uses for HTTPS on each service</em></span>
+        {#each draft.accounts as a, i (i)}
+          <div class="acct">
+            <input list="hosts" bind:value={a.host} placeholder="github.com" disabled={isDefault} />
+            <input bind:value={a.username} placeholder="username" disabled={isDefault} />
+            {#if !isDefault}
+              <button onclick={() => (draft!.accounts = draft!.accounts.filter((_, k) => k !== i))} title="Remove">×</button>
+            {/if}
+          </div>
+        {/each}
+        {#if !isDefault}
+          <button
+            class="add"
+            onclick={() => {
+              const used = draft!.accounts.map((x) => x.host);
+              const host = COMMON_HOSTS.find((h) => !used.includes(h)) ?? "";
+              draft!.accounts = [...draft!.accounts, { host, username: "" }];
+            }}>+ Add account</button
+          >
+        {/if}
+        <datalist id="hosts">
+          {#each COMMON_HOSTS as h (h)}<option value={h}></option>{/each}
+        </datalist>
+      </div>
 
       {#if !isDefault}
         <div class="field">
@@ -338,6 +361,17 @@
     padding: 5px 8px;
     border: 1px solid var(--line);
     border-radius: 6px;
+  }
+  .acct {
+    display: flex;
+    gap: 6px;
+  }
+  .acct input:first-child {
+    flex: 0 0 42%;
+  }
+  .acct input {
+    flex: 1;
+    min-width: 0;
   }
   .folder code,
   .cond {

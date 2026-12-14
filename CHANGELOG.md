@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Clone (URL or your GitHub repositories via `gh`), Init and Open folder.
+- Group the repo list by folder, by profile, or into your own groups (create, rename, reorder,
+  drag repos in); pinned repos get their own highlighted section.
+- Automatic updates from GitHub Releases, plus Settings → About → Check for updates.
+- "Open pull request" works for GitLab, Bitbucket, Azure DevOps and Gitea-style hosts.
+- Profiles can set a push username per hosting service, not only GitHub.
+
+### Changed
+- Expand / Collapse buttons use labelled chevron icons.
+
 ## 0.2.0 — 2026-12-14
 
 ### Added

@@ -356,8 +356,10 @@ pub struct Identity {
     pub email: Option<String>,
     /// Config file that set user.email, with $HOME shortened to "~".
     pub source: Option<String>,
-    /// GitHub account used for HTTPS pushes, when a profile pins one.
-    pub github_user: Option<String>,
+    /// Hosting service of the `origin` remote, e.g. "gitlab.com".
+    pub push_host: Option<String>,
+    /// Username pinned for that host by the profile (HTTPS pushes).
+    pub push_account: Option<String>,
 }
 
 fn config_value(repo: &str, key: &str) -> Option<String> {
@@ -367,7 +369,16 @@ fn config_value(repo: &str, key: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Host of the `origin` remote ("github.com"), if it has a web form we understand.
+fn origin_host(repo: &str) -> Option<String> {
+    let url = git::run(repo, &["remote", "get-url", "origin"]).ok()?;
+    let web = web_base(&url)?;
+    let rest = web.split_once("://")?.1;
+    Some(rest.split('/').next()?.to_lowercase())
+}
+
 pub fn identity(repo: &str) -> Identity {
+    let push_host = origin_host(repo);
     let source = git::run(repo, &["config", "--show-origin", "--get", "user.email"])
         .ok()
         .and_then(|s| s.split('\t').next().map(str::to_string))
@@ -382,7 +393,8 @@ pub fn identity(repo: &str) -> Identity {
         name: config_value(repo, "user.name"),
         email: config_value(repo, "user.email"),
         source,
-        github_user: config_value(repo, "credential.https://github.com.username"),
+        push_host: push_host.clone(),
+        push_account: push_host.and_then(|h| config_value(repo, &crate::profiles::account_key(&h))),
     }
 }
 

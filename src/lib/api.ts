@@ -114,7 +114,13 @@ export interface Identity {
   name: string | null;
   email: string | null;
   source: string | null;
-  githubUser: string | null;
+  pushHost: string | null;
+  pushAccount: string | null;
+}
+
+export interface Account {
+  host: string;
+  username: string;
 }
 
 export interface Profile {
@@ -123,7 +129,7 @@ export interface Profile {
   label: string;
   userName: string | null;
   userEmail: string | null;
-  githubUser: string | null;
+  accounts: Account[];
   folders: string[];
   otherConditions: string[];
   writable: boolean;
@@ -135,7 +141,7 @@ export interface ProfileInput {
   label: string;
   userName: string;
   userEmail: string;
-  githubUser: string;
+  accounts: Account[];
   folders: string[];
 }
 

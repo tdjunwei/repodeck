@@ -545,11 +545,11 @@
           const prof = app.profileOf(path);
           app.openSettings("profiles", prof?.id, prof ? undefined : (app.statuses[path]?.profile ?? undefined));
         }}
-        title={`Click to edit this profile\nCommits as ${identity.name} <${identity.email}>\nfrom ${identity.source ?? "?"}${identity.githubUser ? `\nPushes to GitHub as ${identity.githubUser}` : ""}\n\nSet per folder by includeIf in ~/.gitconfig`}
+        title={`Click to edit this profile\nCommits as ${identity.name} <${identity.email}>\nfrom ${identity.source ?? "?"}${identity.pushAccount ? `\nPushes to ${identity.pushHost} as ${identity.pushAccount}` : ""}\n\nSet per folder by includeIf in ~/.gitconfig`}
       >
         <span class="avatar">{(identity.name ?? "?").slice(0, 1).toUpperCase()}</span>
         <div class="id-text">
-          <div class="id-name">{identity.name ?? "no user.name"}{#if identity.githubUser}<span class="muted"> · @{identity.githubUser}</span>{/if}</div>
+          <div class="id-name">{identity.name ?? "no user.name"}{#if identity.pushAccount}<span class="muted"> · @{identity.pushAccount}</span>{/if}</div>
           <div class="id-src">{identity.source ?? ""}</div>
         </div>
       </button>
