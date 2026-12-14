@@ -138,7 +138,7 @@ fn network_options_inner(repo: Option<&str>, url: &str, account_id: Option<&str>
         // the repo's own profile decides, whatever profile is current in the UI
         None => {
             let r = repo?;
-            let profile = crate::status::profile_origin(r)?;
+            let profile = crate::status::account_profile(r)?;
             let username = run(r, &["config", "--get", &format!("credential.https://{host}.username")])
                 .ok()
                 .map(|s| s.trim().to_string())

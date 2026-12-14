@@ -359,7 +359,7 @@ pub fn github_for_repo(repo: &str) -> GitResult<(String, String)> {
     let url = crate::git::run(repo, &["remote", "get-url", "origin"]).unwrap_or_default();
     let slug = providers::github_slug(&url)
         .ok_or_else(|| GitError::Failed("Pull requests work for repos whose origin is on github.com.".into()))?;
-    let profile = crate::status::profile_origin(repo)
+    let profile = crate::status::account_profile(repo)
         .ok_or_else(|| GitError::Failed("This repo has no commit identity, so RepoDeck can't tell its profile.".into()))?;
     let d = dir();
     let list = accounts::load(&d);
@@ -375,7 +375,7 @@ pub fn github_for_repo(repo: &str) -> GitResult<(String, String)> {
 pub fn commit_avatars(repo: &str) -> GitResult<std::collections::HashMap<String, String>> {
     let url = crate::git::run(repo, &["remote", "get-url", "origin"]).unwrap_or_default();
     let Some(slug) = providers::github_slug(&url) else { return Ok(Default::default()) };
-    let Some(profile) = crate::status::profile_origin(repo) else { return Ok(Default::default()) };
+    let Some(profile) = crate::status::account_profile(repo) else { return Ok(Default::default()) };
     let d = dir();
     let list = accounts::load(&d);
     let Some(c) = helper::choose_for_profile(&list, &profile, "github.com", &slug, None).cloned() else {

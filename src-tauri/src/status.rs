@@ -134,6 +134,30 @@ pub(crate) fn profile_origin(repo: &str) -> Option<String> {
     Some(crate::platform::slash(&abs))
 }
 
+/// The profile whose accounts this repo uses: where user.email comes from in
+/// the global config and its includeIf files, ignoring a repo-local identity
+/// (that only changes the commit author, not the folder's profile).
+pub(crate) fn account_profile(repo: &str) -> Option<String> {
+    let home = crate::platform::home_dir();
+    account_profile_with(repo, &crate::profiles::global_config_path(&home))
+}
+
+pub(crate) fn account_profile_with(repo: &str, global: &Path) -> Option<String> {
+    let mut cmd = std::process::Command::new(crate::platform::tool("git"));
+    crate::platform::quiet(&mut cmd);
+    let out = cmd
+        .env("GIT_CONFIG_GLOBAL", global)
+        .args(["-C", repo, "config", "--global", "--includes", "-z", "--show-origin", "--get", "user.email"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let origin = text.split('\0').next()?.strip_prefix("file:")?.to_string();
+    let path = Path::new(&origin);
+    let abs = if path.is_absolute() { path.to_path_buf() } else { Path::new(repo).join(path) };
+    Some(crate::platform::slash(&abs))
+}
+
 fn operation_in_progress(repo: &str) -> Option<String> {
     let git_dir = git::run(repo, &["rev-parse", "--absolute-git-dir"]).ok()?;
     let dir = Path::new(git_dir.trim());
@@ -241,6 +265,23 @@ mod tests {
         let expected = std::fs::canonicalize(&cfg).unwrap();
         let got = std::fs::canonicalize(st.profile.expect("profile")).unwrap();
         assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn the_account_profile_ignores_a_repo_local_identity() {
+        // git matches gitdir: against the real path (macOS temp dirs sit behind /var -> /private/var)
+        let base = std::fs::canonicalize(crate::profiles::testutil::home()).unwrap();
+        let global = base.join(".gitconfig");
+        let prof = base.join(".gitconfig-work");
+        let dir = base.join("work/app");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(std::process::Command::new("git").arg("init").arg("-q").arg(&dir).status().unwrap().success());
+        crate::profiles::testutil::set(&global, "user.email", "me@x");
+        crate::profiles::testutil::set(&prof, "user.email", "w@x");
+        crate::profiles::testutil::set(&global, &format!("includeIf.gitdir:{}/.path", crate::platform::slash(&base.join("work"))), &prof.to_string_lossy());
+        crate::profiles::testutil::set(&dir.join(".git/config"), "user.email", "local@x");
+        let got = account_profile_with(&dir.to_string_lossy(), &global).expect("profile");
+        assert_eq!(std::fs::canonicalize(got).unwrap(), std::fs::canonicalize(&prof).unwrap());
     }
 
     #[test]
