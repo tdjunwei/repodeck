@@ -368,6 +368,7 @@ export const api = {
   listReleases: (path: string) => invoke<Release[]>("list_releases", { path }),
   jiraMyIssues: (path: string) => invoke<{ connected: boolean; issues: JiraIssue[] }>("jira_my_issues", { path }),
   jiraIssue: (path: string, key: string) => invoke<JiraIssue>("jira_issue", { path, key }),
+  watchRepo: (path: string) => invoke<void>("watch_repo", { path }),
   commitUrl: (path: string, sha: string) => invoke<string>("commit_url", { path, sha }),
   savePatch: (path: string, sha: string, dest: string) => invoke<void>("save_patch", { path, sha, dest }),
   prSite: (path: string) => invoke<Site>("pr_site", { path }),

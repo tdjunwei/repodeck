@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import "../app.css";
   import { app } from "$lib/store.svelte";
+  import { api } from "$lib/api";
   import Sidebar from "$lib/Sidebar.svelte";
   import RepoView from "$lib/RepoView.svelte";
   import SettingsDialog from "$lib/SettingsDialog.svelte";
@@ -37,14 +38,28 @@
         app.checkForUpdates(false);
       }
     });
+    // the open repo is watched: files changed -> its status; refs changed -> history too
+    const offWatch = listen<{ path: string; refs: boolean }>("repo-changed", async (e) => {
+      if (e.payload.path !== app.selected) return;
+      await app.refreshOne(e.payload.path);
+      if (e.payload.refs) app.version++;
+    });
     return () => {
       off.then((f) => f());
       offCheck.then((f) => f());
+      offWatch.then((f) => f());
     };
   });
 
+  $effect(() => {
+    const p = app.selected;
+    if (p) api.watchRepo(p).catch(() => {}); // without a watch, focus and Refresh still update
+  });
+
   function onFocus() {
-    // Coming back to the app: refresh statuses, at most every 5 s.
+    // Coming back to the app: the open repo first (one status, ~50 ms), so its
+    // changes show at once; then every repo quietly, at most every 5 s.
+    if (app.selected) app.refreshOne(app.selected);
     const now = Date.now();
     if (now - lastFocusRefresh < 5000 || !app.settings) return;
     lastFocusRefresh = now;

@@ -10,6 +10,7 @@ pub mod accounts;
 pub mod pulls;
 pub mod tags;
 pub mod jira;
+pub mod watch;
 pub mod commit;
 pub mod ai;
 pub mod stash;
@@ -269,6 +270,15 @@ async fn jira_my_issues(path: String) -> GitResult<jira::MyIssues> {
 #[tauri::command]
 async fn jira_issue(path: String, key: String) -> GitResult<jira::Issue> {
     blocking(move || jira::issue(&path, &key)).await
+}
+
+/// Watch the open repo; changes arrive as "repo-changed" events.
+#[tauri::command]
+fn watch_repo(app: tauri::AppHandle, state: State<'_, watch::RepoWatch>, path: String) -> GitResult<()> {
+    use tauri::Emitter;
+    watch::start(&state, &path, move |c| {
+        let _ = app.emit("repo-changed", c);
+    })
 }
 
 #[tauri::command]
@@ -599,6 +609,7 @@ pub fn run() {
         .setup(|app| {
             let settings = config::load(config_dir(app.handle()));
             app.manage(AppState { settings: Mutex::new(settings) });
+            app.manage(watch::RepoWatch::default());
             #[cfg(target_os = "macos")]
             app_menu(app)?;
             // REPODECK_LAYOUT_CHECK=1: every 15 s the page reports overflowing and
@@ -643,6 +654,7 @@ pub fn run() {
             pr_list,
             pr_site,
             commit_url,
+            watch_repo,
             save_patch,
             jira_my_issues,
             jira_issue,

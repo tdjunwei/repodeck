@@ -295,6 +295,19 @@
     }
   }
 
+  // a working-tree diff on screen follows the file as it changes (the repo is watched)
+  $effect(() => {
+    void status;
+    untrack(() => {
+      const f = selectedFile;
+      if (selected !== "WIP" || !f) return;
+      api.worktreeFileDiff(path, f.path, !!f.untracked).then(
+        (d) => selectedFile === f && d !== diff && (diff = d),
+        () => {},
+      );
+    });
+  });
+
   // ------------------------------------------------------------ history search (⌘F)
 
   let find = $state<HistoryFilter>(emptyFilter());

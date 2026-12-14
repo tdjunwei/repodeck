@@ -33,8 +33,9 @@
   let showUnstaged = $state(true);
   let showStaged = $state(true);
 
-  async function discard(list: FileChange[]) {
-    if (!list.length) return;
+  /** false when nothing was discarded (empty list, or the user said no) */
+  async function discard(list: FileChange[]): Promise<boolean> {
+    if (!list.length) return false;
     const what = list.length === 1 ? list[0].path : `all ${list.length} changed files`;
     const confirm = app.settings?.confirmDiscard ?? true;
     if (
@@ -45,11 +46,12 @@
         okLabel: "Discard",
       }))
     )
-      return;
+      return false;
     const tracked = list.filter((f) => !f.untracked).map((f) => f.path);
     const untracked = list.filter((f) => f.untracked).map((f) => f.path);
     await run("Discard", () => api.discardChanges(path, tracked, untracked));
     app.version++;
+    return true;
   }
 
   let aiBusy = $state<"message" | "review" | null>(null);
@@ -144,6 +146,29 @@
   const stage = (paths: string[]) => run("Stage", () => api.stageFiles(path, paths));
   const unstage = (paths: string[]) => run("Unstage", () => api.unstageFiles(path, paths));
 
+  // files ticked for stage / unstage / discard, per list; only ones still listed count
+  let ticked = $state<{ worktree: string[]; index: string[] }>({ worktree: [], index: [] });
+  const pickedWork = $derived(unstaged.filter((f) => ticked.worktree.includes(f.path)));
+  const pickedIndex = $derived(staged.filter((f) => ticked.index.includes(f.path)));
+  $effect(() => {
+    void path;
+    untrack(() => (ticked = { worktree: [], index: [] }));
+  });
+  function tick(side: "worktree" | "index", p: string) {
+    const list = ticked[side];
+    ticked = { ...ticked, [side]: list.includes(p) ? list.filter((x) => x !== p) : [...list, p] };
+  }
+  function tickAll(side: "worktree" | "index") {
+    const all = (side === "worktree" ? unstaged : staged).map((f) => f.path);
+    const every = all.every((p) => ticked[side].includes(p));
+    ticked = { ...ticked, [side]: every ? [] : all };
+  }
+  async function withTicked(side: "worktree" | "index", act: (paths: FileChange[]) => Promise<unknown>) {
+    const list = side === "worktree" ? pickedWork : pickedIndex;
+    if ((await act(list)) === false) return; // cancelled: keep the selection
+    ticked = { ...ticked, [side]: [] };
+  }
+
   async function toggleAmend() {
     amend = !amend;
     if (amend && !summary.trim()) {
@@ -180,7 +205,18 @@
   </div>
 
   {#snippet row(f: FileChange, side: "index" | "worktree")}
-    <div class="file" class:sel={selectedPath === f.path}>
+    {@const on = ticked[side].includes(f.path)}
+    <div class="file" class:sel={selectedPath === f.path} class:ticked={on}>
+      <input
+        type="checkbox"
+        class="pick"
+        class:shown={ticked[side].length > 0}
+        checked={on}
+        disabled={!!busy}
+        onchange={() => tick(side, f.path)}
+        aria-label={`Select ${f.path}`}
+        title="Select to stage, unstage or discard several files at once"
+      />
       <button class="frow" onclick={() => onshow(f)} title={f.path}>
         <span class="st st-{letter(f, side)}">{letter(f, side)}</span>
         <span class="fpath"
@@ -201,12 +237,32 @@
   {/snippet}
 
   <div class="list-head">
+    {#if unstaged.length}
+      <input
+        type="checkbox"
+        class="pick-all"
+        checked={pickedWork.length === unstaged.length}
+        indeterminate={pickedWork.length > 0 && pickedWork.length < unstaged.length}
+        onchange={() => tickAll("worktree")}
+        aria-label="Select all unstaged files"
+        title="Select all"
+      />
+    {/if}
     <div class="fold" role="button" tabindex="0" onclick={() => (showUnstaged = !showUnstaged)} onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (showUnstaged = !showUnstaged)}
       ><span class="caret" class:open={showUnstaged}><Icon name="chevron" size={13} /></span><span class="fold-label">Unstaged files ({unstaged.length})</span></div
     >
-    <button class="stage-all" disabled={!unstaged.length || !!busy} onclick={() => stage(unstaged.filter((f) => !f.conflicted).map((f) => f.path))}
-      >Stage all changes</button
-    >
+    {#if pickedWork.length}
+      <button class="discard-some" disabled={!!busy} onclick={() => withTicked("worktree", (l) => discard(l))} title="Discard the selected files' changes"
+        >Discard {pickedWork.length}</button
+      >
+      <button class="stage-all" disabled={!!busy} onclick={() => withTicked("worktree", (l) => stage(l.filter((f) => !f.conflicted).map((f) => f.path)))}
+        >Stage {pickedWork.length}</button
+      >
+    {:else}
+      <button class="stage-all" disabled={!unstaged.length || !!busy} onclick={() => stage(unstaged.filter((f) => !f.conflicted).map((f) => f.path))}
+        >Stage all changes</button
+      >
+    {/if}
   </div>
   {#if showUnstaged}
     <div class="files">
@@ -217,10 +273,25 @@
   {/if}
 
   <div class="list-head">
+    {#if staged.length}
+      <input
+        type="checkbox"
+        class="pick-all"
+        checked={pickedIndex.length === staged.length}
+        indeterminate={pickedIndex.length > 0 && pickedIndex.length < staged.length}
+        onchange={() => tickAll("index")}
+        aria-label="Select all staged files"
+        title="Select all"
+      />
+    {/if}
     <div class="fold" role="button" tabindex="0" onclick={() => (showStaged = !showStaged)} onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (showStaged = !showStaged)}
       ><span class="caret" class:open={showStaged}><Icon name="chevron" size={13} /></span><span class="fold-label">Staged files ({staged.length})</span></div
     >
-    <button class="unstage-all" disabled={!staged.length || !!busy} onclick={() => unstage(staged.map((f) => f.path))}>Unstage all</button>
+    {#if pickedIndex.length}
+      <button class="unstage-all" disabled={!!busy} onclick={() => withTicked("index", (l) => unstage(l.map((f) => f.path)))}>Unstage {pickedIndex.length}</button>
+    {:else}
+      <button class="unstage-all" disabled={!staged.length || !!busy} onclick={() => unstage(staged.map((f) => f.path))}>Unstage all</button>
+    {/if}
   </div>
   {#if showStaged}
     <div class="files">
@@ -418,6 +489,31 @@
   .file:hover,
   .file.sel {
     background: var(--hover);
+  }
+  .file.ticked {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  /* the tick box shows on hover, and on every row once something is ticked */
+  .pick {
+    margin: 0 0 0 8px;
+    flex: 0 0 auto;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .file:hover .pick,
+  .pick.shown,
+  .pick:focus-visible {
+    opacity: 1;
+  }
+  .pick-all {
+    margin: 0;
+    cursor: pointer;
+  }
+  .discard-some {
+    padding: 3px 10px;
+    font-size: 12px;
+    color: var(--bad);
+    border-color: color-mix(in srgb, var(--bad) 50%, var(--line));
   }
   .frow {
     all: unset;
