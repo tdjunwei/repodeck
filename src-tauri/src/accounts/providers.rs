@@ -305,7 +305,23 @@ fn post_form(url: &str, form: &[(&str, &str)]) -> GitResult<(u16, Value)> {
     read(resp)
 }
 
-fn get_json(url: &str, auth: &str) -> GitResult<(u16, Value)> {
+/// POST / PUT / PATCH a JSON body.
+pub(crate) fn send_json(method: &str, url: &str, auth: &str, body: &Value) -> GitResult<(u16, Value)> {
+    let a = agent();
+    let req = match method {
+        "PUT" => a.put(url),
+        "PATCH" => a.patch(url),
+        _ => a.post(url),
+    };
+    let resp = req
+        .header("Accept", "application/vnd.github+json")
+        .header("Authorization", auth)
+        .send_json(body)
+        .map_err(|e| GitError::Failed(format!("{url}: {e}")))?;
+    read(resp)
+}
+
+pub(crate) fn get_json(url: &str, auth: &str) -> GitResult<(u16, Value)> {
     let resp = agent()
         .get(url)
         .header("Accept", "application/json")
@@ -315,7 +331,7 @@ fn get_json(url: &str, auth: &str) -> GitResult<(u16, Value)> {
     read(resp)
 }
 
-fn ok(status: u16, v: Value, what: &str) -> GitResult<Value> {
+pub(crate) fn ok(status: u16, v: Value, what: &str) -> GitResult<Value> {
     if (200..300).contains(&status) {
         return Ok(v);
     }

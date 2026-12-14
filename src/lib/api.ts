@@ -149,6 +149,36 @@ export interface ProfileInput {
   folders: string[];
 }
 
+export interface PullSummary {
+  number: number;
+  title: string;
+  author: string;
+  authorAvatar: string;
+  head: string;
+  headOwner: string;
+  headSha: string;
+  sameRepo: boolean;
+  base: string;
+  draft: boolean;
+  url: string;
+  updatedAt: string;
+}
+
+export interface PullDetail {
+  summary: PullSummary;
+  body: string;
+  state: string;
+  merged: boolean;
+  mergeable: boolean | null;
+  mergeableState: string;
+  additions: number;
+  deletions: number;
+  files: { filename: string; status: string; additions: number; deletions: number }[];
+  conversation: { author: string; authorAvatar: string; body: string; at: string; state: string | null }[];
+  checks: { name: string; status: string; conclusion: string | null }[];
+  mergeMethods: string[];
+}
+
 export type ProviderId = "github" | "gitlab" | "bitbucket" | "azure";
 
 export interface Connection {
@@ -193,6 +223,15 @@ export const api = {
   connectCli: (provider: ProviderId, profile: string, username: string) =>
     invoke<Connection>("connect_cli", { provider, profile, username }),
   disconnect: (id: string) => invoke<void>("disconnect", { id }),
+  prList: (path: string) => invoke<PullSummary[]>("pr_list", { path }),
+  prDetail: (path: string, number: number) => invoke<PullDetail>("pr_detail", { path, number }),
+  prCreate: (path: string, base: string, head: string, title: string, body: string, draft: boolean) =>
+    invoke<PullSummary>("pr_create", { path, base, head, title, body, draft }),
+  prMerge: (path: string, number: number, method: string) => invoke<void>("pr_merge", { path, number, method }),
+  prClose: (path: string, number: number) => invoke<void>("pr_close", { path, number }),
+  prComment: (path: string, number: number, body: string) => invoke<void>("pr_comment", { path, number, body }),
+  prCheckout: (path: string, number: number, head: string, sameRepo: boolean) =>
+    invoke<string>("pr_checkout", { path, number, head, sameRepo }),
   commitAvatars: (path: string) => invoke<Record<string, string>>("commit_avatars", { path }),
   connectionRepos: (id: string) => invoke<RemoteRepo[]>("connection_repos", { id }),
   cloneRepo: (url: string, parent: string, name: string, account: string | null) =>

@@ -7,6 +7,7 @@ pub mod status;
 pub mod profiles;
 pub mod manage;
 pub mod accounts;
+pub mod pulls;
 
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
@@ -249,6 +250,43 @@ async fn disconnect(id: String) -> GitResult<()> {
     blocking(move || acct::disconnect(&id)).await
 }
 
+// ---------------------------------------------------------------- pull requests
+
+#[tauri::command]
+async fn pr_list(path: String) -> GitResult<Vec<pulls::PullSummary>> {
+    blocking(move || pulls::list(&path)).await
+}
+
+#[tauri::command]
+async fn pr_detail(path: String, number: u64) -> GitResult<pulls::PullDetail> {
+    blocking(move || pulls::detail(&path, number)).await
+}
+
+#[tauri::command]
+async fn pr_create(path: String, base: String, head: String, title: String, body: String, draft: bool) -> GitResult<pulls::PullSummary> {
+    blocking(move || pulls::create(&path, &base, &head, &title, &body, draft)).await
+}
+
+#[tauri::command]
+async fn pr_merge(path: String, number: u64, method: String) -> GitResult<()> {
+    blocking(move || pulls::merge(&path, number, &method)).await
+}
+
+#[tauri::command]
+async fn pr_close(path: String, number: u64) -> GitResult<()> {
+    blocking(move || pulls::close(&path, number)).await
+}
+
+#[tauri::command]
+async fn pr_comment(path: String, number: u64, body: String) -> GitResult<()> {
+    blocking(move || pulls::comment(&path, number, &body)).await
+}
+
+#[tauri::command]
+async fn pr_checkout(path: String, number: u64, head: String, same_repo: bool) -> GitResult<String> {
+    blocking(move || pulls::checkout(&path, number, &head, same_repo)).await
+}
+
 #[tauri::command]
 async fn commit_avatars(path: String) -> GitResult<std::collections::HashMap<String, String>> {
     blocking(move || acct::commit_avatars(&path)).await
@@ -375,6 +413,13 @@ pub fn run() {
             cli_accounts,
             gh_switch,
             commit_avatars,
+            pr_list,
+            pr_detail,
+            pr_create,
+            pr_merge,
+            pr_close,
+            pr_comment,
+            pr_checkout,
             device_start,
             device_poll,
             connect_token,

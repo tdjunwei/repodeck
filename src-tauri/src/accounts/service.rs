@@ -353,6 +353,23 @@ fn secret_for(d: &Path, c: &Connection) -> GitResult<Secret> {
     Ok(secret)
 }
 
+/// The Authorization header and "owner/name" for a GitHub repo, with the
+/// account of the repo's own profile.
+pub fn github_for_repo(repo: &str) -> GitResult<(String, String)> {
+    let url = crate::git::run(repo, &["remote", "get-url", "origin"]).unwrap_or_default();
+    let slug = providers::github_slug(&url)
+        .ok_or_else(|| GitError::Failed("Pull requests work for repos whose origin is on github.com.".into()))?;
+    let profile = crate::status::profile_origin(repo)
+        .ok_or_else(|| GitError::Failed("This repo has no commit identity, so RepoDeck can't tell its profile.".into()))?;
+    let d = dir();
+    let list = accounts::load(&d);
+    let c = helper::choose_for_profile(&list, &profile, "github.com", &slug, None).cloned().ok_or_else(|| {
+        GitError::Failed("Connect a GitHub account to this repo's profile (Settings → Profiles) to use pull requests.".into())
+    })?;
+    let secret = secret_for(&d, &c)?;
+    Ok((providers::auth_header(&c, &secret), slug))
+}
+
 /// email -> picture for a GitHub repo's recent commit authors, asked with the
 /// account of the repo's own profile. Empty when there is none.
 pub fn commit_avatars(repo: &str) -> GitResult<std::collections::HashMap<String, String>> {

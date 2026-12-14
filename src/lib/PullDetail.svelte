@@ -1,0 +1,355 @@
+<script lang="ts">
+  // One pull request: description, checks, files, conversation and actions.
+  import { ask } from "@tauri-apps/plugin-dialog";
+  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { api, errorText, type PullDetail } from "./api";
+  import { app } from "./store.svelte";
+  import Avatar from "./Avatar.svelte";
+
+  let {
+    path,
+    number,
+    onchanged,
+    onclose,
+  }: { path: string; number: number; onchanged: () => void; onclose: () => void } = $props();
+
+  let pr = $state<PullDetail | null>(null);
+  let error = $state<string | null>(null);
+  let busy = $state<string | null>(null);
+  let method = $state("merge");
+  let reply = $state("");
+
+  async function load() {
+    error = null;
+    try {
+      const n = number;
+      const got = await api.prDetail(path, n);
+      if (n !== number) return;
+      pr = got;
+      if (!got.mergeMethods.includes(method)) method = got.mergeMethods[0] ?? "merge";
+    } catch (e) {
+      error = errorText(e);
+    }
+  }
+  $effect(() => {
+    void number;
+    pr = null;
+    load();
+  });
+
+  async function act(label: string, f: () => Promise<unknown>, done: string) {
+    busy = label;
+    try {
+      await f();
+      app.toast("success", done);
+      onchanged();
+      await load();
+    } catch (e) {
+      app.toast("error", errorText(e));
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function merge() {
+    if (!pr) return;
+    const how = { merge: "a merge commit", squash: "one squashed commit", rebase: "rebased commits" }[method] ?? method;
+    const ok = await ask(`Merge #${pr.summary.number} into ${pr.summary.base} as ${how}? This happens on GitHub right away.`, {
+      title: "RepoDeck",
+      kind: "warning",
+    });
+    if (ok) await act("merge", () => api.prMerge(path, number, method), `Merged #${number}`);
+  }
+
+  async function close() {
+    if (!pr) return;
+    const ok = await ask(`Close #${pr.summary.number} without merging? You can reopen it on GitHub.`, {
+      title: "RepoDeck",
+      kind: "warning",
+    });
+    if (ok) await act("close", () => api.prClose(path, number), `Closed #${number}`);
+  }
+
+  async function checkout() {
+    if (!pr) return;
+    const s = pr.summary;
+    await act(
+      "checkout",
+      async () => {
+        const b = await api.prCheckout(path, number, s.head, s.sameRepo);
+        app.version++;
+        return b;
+      },
+      `Checked out #${number}`,
+    );
+  }
+
+  async function send() {
+    const text = reply;
+    await act("comment", () => api.prComment(path, number, text), "Comment posted");
+    reply = "";
+  }
+
+  const passed = $derived(pr?.checks.filter((c) => c.conclusion === "success" || c.conclusion === "skipped" || c.conclusion === "neutral").length ?? 0);
+  const failed = $derived(pr?.checks.filter((c) => c.conclusion && !["success", "skipped", "neutral"].includes(c.conclusion)).length ?? 0);
+  const running = $derived(pr?.checks.filter((c) => !c.conclusion).length ?? 0);
+  const when = (iso: string) => (iso ? new Date(iso).toLocaleString() : "");
+  const stateLabel: Record<string, string> = {
+    APPROVED: "approved",
+    CHANGES_REQUESTED: "requested changes",
+    COMMENTED: "reviewed",
+    DISMISSED: "review dismissed",
+  };
+</script>
+
+<div class="pr">
+  <div class="top">
+    <span class="muted small">Pull request #{number}</span>
+    <span class="spacer"></span>
+    {#if pr}<button class="mini" onclick={() => openUrl(pr!.summary.url)}>Open on GitHub</button>{/if}
+    <button class="mini" onclick={onclose} title="Back to commit details">✕</button>
+  </div>
+
+  {#if error}
+    <div class="error">{error}</div>
+  {:else if !pr}
+    <div class="muted small">Loading…</div>
+  {:else}
+    {@const s = pr.summary}
+    <h3>{s.title}</h3>
+    <div class="state">
+      {#if pr.merged}<span class="badge merged">Merged</span>
+      {:else if pr.state === "closed"}<span class="badge closed">Closed</span>
+      {:else if s.draft}<span class="badge">Draft</span>
+      {:else}<span class="badge open">Open</span>{/if}
+      <code>{s.sameRepo ? s.head : `${s.headOwner}:${s.head}`}</code> → <code>{s.base}</code>
+    </div>
+    <div class="who">
+      <Avatar name={s.author} email={s.author} picture={s.authorAvatar} size={28} />
+      <div>
+        <strong>{s.author}</strong>
+        <div class="muted small">+{pr.additions} −{pr.deletions} in {pr.files.length} files</div>
+      </div>
+    </div>
+
+    {#if pr.state === "open"}
+      <div class="actions">
+        <button onclick={checkout} disabled={!!busy}>{busy === "checkout" ? "Checking out…" : "Check out"}</button>
+        <span class="spacer"></span>
+        <select bind:value={method} disabled={!!busy}>
+          {#each pr.mergeMethods as m (m)}<option value={m}>{m === "merge" ? "Merge commit" : m === "squash" ? "Squash" : "Rebase"}</option>{/each}
+        </select>
+        <button class="primary" onclick={merge} disabled={!!busy || s.draft || pr.mergeable === false}
+          >{busy === "merge" ? "Merging…" : "Merge"}</button
+        >
+        <button class="danger" onclick={close} disabled={!!busy}>Close</button>
+      </div>
+      {#if pr.mergeable === false}
+        <div class="warn small">GitHub can't merge this automatically ({pr.mergeableState}). Resolve the conflicts first.</div>
+      {:else if s.draft}
+        <div class="muted small">Draft pull requests can't be merged. Mark it ready on GitHub.</div>
+      {/if}
+    {/if}
+
+    {#if pr.checks.length}
+      <div class="block">
+        <div class="label">
+          Checks · <span class="good">{passed} passed</span>{#if failed} · <span class="bad">{failed} failed</span>{/if}{#if running} · {running} running{/if}
+        </div>
+        {#each pr.checks as c (c.name)}
+          <div class="check">
+            <span class={c.conclusion === "success" ? "good" : c.conclusion && !["skipped", "neutral"].includes(c.conclusion) ? "bad" : "muted"}
+              >{c.conclusion === "success" ? "✓" : c.conclusion ? (["skipped", "neutral"].includes(c.conclusion) ? "–" : "✕") : "●"}</span
+            >
+            {c.name}
+          </div>
+        {/each}
+      </div>
+    {/if}
+
+    {#if pr.body.trim()}
+      <div class="block"><div class="label">Description</div><pre class="text">{pr.body}</pre></div>
+    {/if}
+
+    <div class="block">
+      <div class="label">Files</div>
+      {#each pr.files as f (f.filename)}
+        <div class="file" title={f.filename}>
+          <span class="st st-{f.status}">{f.status.slice(0, 1).toUpperCase()}</span>
+          <span class="fname">{f.filename}</span>
+          <span class="good small">+{f.additions}</span><span class="bad small">−{f.deletions}</span>
+        </div>
+      {/each}
+    </div>
+
+    <div class="block">
+      <div class="label">Conversation</div>
+      {#each pr.conversation as c, i (i)}
+        <div class="comment">
+          <Avatar name={c.author} email={c.author} picture={c.authorAvatar} size={20} />
+          <div class="cbody">
+            <div class="small">
+              <strong>{c.author}</strong>
+              {#if c.state}<span class="rstate {c.state.toLowerCase()}">{stateLabel[c.state] ?? c.state}</span>{/if}
+              <span class="muted">{when(c.at)}</span>
+            </div>
+            {#if c.body.trim()}<pre class="text">{c.body}</pre>{/if}
+          </div>
+        </div>
+      {:else}
+        <div class="muted small">No comments yet.</div>
+      {/each}
+      <textarea bind:value={reply} rows="3" placeholder="Leave a comment…"></textarea>
+      <div class="actions">
+        <span class="spacer"></span>
+        <button onclick={send} disabled={!!busy || !reply.trim()}>{busy === "comment" ? "Posting…" : "Comment"}</button>
+      </div>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .pr {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px 24px;
+    overflow-y: auto;
+    height: 100%;
+    box-sizing: border-box;
+  }
+  .top,
+  .actions,
+  .state,
+  .who {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .spacer {
+    flex: 1;
+  }
+  h3 {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.35;
+  }
+  .badge {
+    font-size: 11px;
+    padding: 1px 8px;
+    border-radius: 10px;
+    background: var(--hover);
+  }
+  .badge.open {
+    background: color-mix(in srgb, var(--good) 25%, transparent);
+  }
+  .badge.merged {
+    background: color-mix(in srgb, #9b7bff 30%, transparent);
+  }
+  .badge.closed {
+    background: color-mix(in srgb, var(--bad) 25%, transparent);
+  }
+  code {
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .block {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    border-top: 1px solid var(--line);
+    padding-top: 8px;
+  }
+  .label {
+    font-size: 11px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .text {
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: inherit;
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  .check,
+  .file {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    font-size: 12px;
+  }
+  .fname {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .st {
+    width: 14px;
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--warn);
+  }
+  .st-added {
+    color: var(--good);
+  }
+  .st-removed {
+    color: var(--bad);
+  }
+  .comment {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    padding: 4px 0;
+  }
+  .cbody {
+    min-width: 0;
+    flex: 1;
+  }
+  .rstate {
+    font-size: 11px;
+    margin: 0 4px;
+  }
+  .rstate.approved {
+    color: var(--good);
+  }
+  .rstate.changes_requested {
+    color: var(--bad);
+  }
+  textarea {
+    width: 100%;
+    box-sizing: border-box;
+    font: inherit;
+    font-size: 12.5px;
+    resize: vertical;
+  }
+  .mini {
+    padding: 2px 8px;
+    font-size: 12px;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  .small {
+    font-size: 12px;
+  }
+  .good {
+    color: var(--good);
+  }
+  .bad,
+  .error,
+  .danger {
+    color: var(--bad);
+  }
+  .warn {
+    color: var(--warn);
+  }
+  .error {
+    font-size: 12px;
+    white-space: pre-wrap;
+  }
+</style>

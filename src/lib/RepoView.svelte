@@ -2,7 +2,6 @@
   import { untrack } from "svelte";
   import { fileManagerName } from "./platform";
   import { ask } from "@tauri-apps/plugin-dialog";
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import {
     api,
     errorText,
@@ -25,6 +24,9 @@
   import Splitter from "./Splitter.svelte";
   import Icon from "./Icon.svelte";
   import Avatar from "./Avatar.svelte";
+  import PullsSection from "./PullsSection.svelte";
+  import PullDetail from "./PullDetail.svelte";
+  import CreatePullDialog from "./CreatePullDialog.svelte";
 
   let { path }: { path: string } = $props();
 
@@ -48,6 +50,34 @@
   let diffLoading = $state(false);
 
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+
+  // pull requests: the one shown in the detail pane, the create dialog, list reloads
+  let pullShown = $state<number | null>(null);
+  let pullReload = $state(0);
+  let newPull = $state<{ base: string; head: string; title: string } | null>(null);
+  $effect(() => {
+    // picking a commit (or another repo) goes back to commit details
+    void selected;
+    void path;
+    untrack(() => (pullShown = null));
+  });
+  const branchNames = $derived(
+    [...new Set(branches.map((b) => b.name.replace(/^origin\//, "")).filter((n) => n !== "HEAD"))].sort(),
+  );
+  function defaultBase(): string {
+    const names = branchNames;
+    return ["main", "master", "develop", "development", "staging"].find((n) => names.includes(n)) ?? names[0] ?? "main";
+  }
+  function tipSubject(branch: string): string {
+    const b = branch.replace(/^origin\//, "");
+    const row = graph?.rows.find((r) =>
+      r.commit.refs.some((x) => x === b || x === `origin/${b}` || x === `HEAD -> ${b}`),
+    );
+    return row?.commit.subject ?? b;
+  }
+  function openNewPull(base: string, headBranch: string) {
+    newPull = { base, head: headBranch, title: tipSubject(headBranch) };
+  }
   let input = $state<{ title: string; placeholder: string; confirm: string; submit: (v: string) => void } | null>(null);
 
   const status = $derived(app.statuses[path]);
@@ -359,11 +389,7 @@
     if (op.kind === "checkout") {
       await app.run(path, `Checkout ${op.name}`, "checkout", [op.name, "local"]);
     } else if (op.kind === "pr") {
-      try {
-        await openUrl(await api.pullRequestUrl(path, op.base, op.head));
-      } catch (e) {
-        app.toast("error", errorText(e));
-      }
+      openNewPull(op.base, op.head);
     } else {
       await app.run(path, s.label ?? op.action, op.action, op.args);
     }
@@ -392,15 +418,8 @@
     const remote = ref.remote ? ref.name : ref.upstream;
     if (remote) {
       items.push({
-        label: `Open pull request from ${remote}…`,
-        run: async () => {
-          const base = branches.find((b) => b.remote && /\/(main|master|staging|development)$/.test(b.name));
-          try {
-            await openUrl(await api.pullRequestUrl(path, base?.name ?? "origin/main", remote));
-          } catch (err) {
-            app.toast("error", errorText(err));
-          }
-        },
+        label: `Create pull request from ${ref.name}…`,
+        run: () => openNewPull(defaultBase(), remote),
       });
     }
     items.push({ separator: true }, { label: "Copy branch name", run: () => navigator.clipboard.writeText(ref.name) });
@@ -656,6 +675,14 @@
               {/each}
             {/if}
           {/each}
+          <PullsSection
+            {path}
+            selected={pullShown}
+            filter={branchFilter}
+            reload={pullReload}
+            onselect={(p) => (pullShown = p.number)}
+            oncreate={() => openNewPull(defaultBase(), head ?? defaultBase())}
+          />
         </div>
       </nav>
       <Splitter value={ui.layout.branchesW} min={140} max={520} onchange={(v) => (ui.layout.branchesW = v)} />
@@ -817,7 +844,14 @@
     <!-- detail -->
     <Splitter value={ui.layout.detailW} min={280} max={960} invert onchange={(v) => (ui.layout.detailW = v)} />
     <aside class="detail" style="width:{ui.layout.detailW}px">
-      {#if selected === "WIP"}
+      {#if pullShown !== null}
+        <PullDetail
+          {path}
+          number={pullShown}
+          onchanged={() => pullReload++}
+          onclose={() => (pullShown = null)}
+        />
+      {:else if selected === "WIP"}
         <div class="d-head">
           <div class="subject">Uncommitted changes</div>
           <div class="muted small">
@@ -882,6 +916,23 @@
     <div class="ghost" style="left:{drag.x + 12}px; top:{drag.y + 8}px">{drag.ref.name}</div>
   {/if}
 </section>
+
+{#if newPull}
+  <CreatePullDialog
+    {path}
+    branches={branchNames}
+    base={newPull.base}
+    head={newPull.head}
+    title={newPull.title}
+    onclose={() => (newPull = null)}
+    oncreated={(pr) => {
+      newPull = null;
+      pullReload++;
+      pullShown = pr.number;
+      app.version++;
+    }}
+  />
+{/if}
 
 {#if menu}
   <ContextMenu items={menu.items} x={menu.x} y={menu.y} onclose={() => (menu = null)} />

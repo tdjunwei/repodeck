@@ -1,0 +1,176 @@
+<script lang="ts">
+  // Create a GitHub pull request; a branch that was never pushed is pushed first.
+  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { api, errorText, type PullSummary } from "./api";
+  import { app } from "./store.svelte";
+  import { untrack } from "svelte";
+
+  let {
+    path,
+    branches,
+    base: initialBase,
+    head: initialHead,
+    title: initialTitle = "",
+    onclose,
+    oncreated,
+  }: {
+    path: string;
+    /** Branch names to offer (without "origin/"). */
+    branches: string[];
+    base: string;
+    head: string;
+    title?: string;
+    onclose: () => void;
+    oncreated: (pr: PullSummary) => void;
+  } = $props();
+
+  const strip = (b: string) => b.replace(/^origin\//, "");
+  // the dialog starts from these and the user edits freely
+  let base = $state(untrack(() => strip(initialBase)));
+  let head = $state(untrack(() => strip(initialHead)));
+  let title = $state(untrack(() => initialTitle));
+  let body = $state("");
+  let draft = $state(false);
+  let busy = $state(false);
+  let error = $state<string | null>(null);
+
+  async function create() {
+    busy = true;
+    error = null;
+    try {
+      const pr = await api.prCreate(path, base, head, title, body, draft);
+      app.toast("success", `Opened pull request #${pr.number}`);
+      oncreated(pr);
+    } catch (e) {
+      error = errorText(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function inBrowser() {
+    try {
+      await openUrl(await api.pullRequestUrl(path, `origin/${base}`, `origin/${head}`));
+    } catch (e) {
+      error = errorText(e);
+    }
+  }
+</script>
+
+<svelte:window onkeydown={(e) => e.key === "Escape" && !busy && onclose()} />
+
+<div class="overlay" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && !busy && onclose()}>
+  <div class="dialog">
+    <h2>New pull request</h2>
+    <div class="row">
+      <label class="field">
+        <span>Merge</span>
+        <select bind:value={head}>{#each branches as b (b)}<option value={b}>{b}</option>{/each}</select>
+      </label>
+      <span class="arrow">→</span>
+      <label class="field">
+        <span>into</span>
+        <select bind:value={base}>{#each branches as b (b)}<option value={b}>{b}</option>{/each}</select>
+      </label>
+    </div>
+    <label class="field">
+      <span>Title</span>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input bind:value={title} autofocus />
+    </label>
+    <label class="field">
+      <span>Description <em>optional</em></span>
+      <textarea bind:value={body} rows="7"></textarea>
+    </label>
+    <label class="check"><input type="checkbox" bind:checked={draft} /> Create as draft</label>
+    {#if head === base}<div class="error">Pick two different branches.</div>{/if}
+    {#if error}<div class="error">{error}</div>{/if}
+    <div class="actions">
+      <button class="link" onclick={inBrowser}>Open in browser instead</button>
+      <span class="spacer"></span>
+      <button onclick={onclose} disabled={busy}>Cancel</button>
+      <button class="primary" onclick={create} disabled={busy || !title.trim() || head === base}>
+        {busy ? "Creating…" : "Create pull request"}
+      </button>
+    </div>
+  </div>
+</div>
+
+<style>
+  .overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    display: grid;
+    place-items: center;
+    z-index: 60;
+  }
+  .dialog {
+    width: 620px;
+    max-width: calc(100vw - 40px);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  h2 {
+    margin: 0;
+    font-size: 17px;
+  }
+  .row {
+    display: flex;
+    gap: 10px;
+    align-items: flex-end;
+  }
+  .row .field {
+    flex: 1;
+    min-width: 0;
+  }
+  .arrow {
+    padding-bottom: 6px;
+    color: var(--muted);
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  em {
+    font-style: normal;
+    opacity: 0.75;
+  }
+  textarea {
+    font: inherit;
+    resize: vertical;
+  }
+  .check {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    font-size: 13px;
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .spacer {
+    flex: 1;
+  }
+  .link {
+    all: unset;
+    color: var(--accent);
+    cursor: pointer;
+    font-size: 12px;
+  }
+  .error {
+    color: var(--bad);
+    font-size: 12px;
+    white-space: pre-wrap;
+  }
+</style>
