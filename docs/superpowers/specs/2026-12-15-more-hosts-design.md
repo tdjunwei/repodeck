@@ -1,0 +1,20 @@
+# More hosts and Jira (experimental, not announced)
+
+## Why
+The owner wants every integration GitKraken has. GitHub and GitLab are public; everything else is built
+now but stays behind a hidden switch and is not mentioned in the README or changelog until released.
+
+## Hidden switch
+`Settings.experimental` (default false). Turned on in Settings → About by clicking the version number
+five times (a toast says so; same again turns it off). While off, the UI offers only GitHub (github.com)
+and GitLab (gitlab.com or a self-managed host); experimental connections already made keep working.
+
+## Phases
+1. GitHub Enterprise Server: a GitHub connection on any host. API base `https://<host>/api/v3`,
+   device sign-in at `https://<host>/login/device/code` with the user's own OAuth app client ID,
+   tokens as on github.com. Pull requests, releases, author pictures and SSH keys follow the
+   repo's host. GitLab Self-Managed: same idea for merge requests (phase 2).
+2. Merge requests / pull requests for GitLab (incl. self-managed), Bitbucket Cloud, Bitbucket Data
+   Center, Azure DevOps: list, details, create, merge, close, comment.
+3. Jira Cloud and Jira Data Center: connect with an API token / PAT, list issues assigned to me,
+   create a branch from an issue (key in the branch name), show the issue for a branch.
