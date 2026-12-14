@@ -270,7 +270,9 @@ mod tests {
     #[test]
     fn the_account_profile_ignores_a_repo_local_identity() {
         // git matches gitdir: against the real path (macOS temp dirs sit behind /var -> /private/var)
-        let base = std::fs::canonicalize(crate::profiles::testutil::home()).unwrap();
+        // (canonicalize gives \\?\ paths on Windows that git can't read, and Windows has no such symlink)
+        let home = crate::profiles::testutil::home();
+        let base = if cfg!(windows) { home } else { std::fs::canonicalize(home).unwrap() };
         let global = base.join(".gitconfig");
         let prof = base.join(".gitconfig-work");
         let dir = base.join("work/app");
