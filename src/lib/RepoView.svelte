@@ -809,7 +809,7 @@
   }
   function wipLetter(f: { index: string; worktree: string; untracked: boolean; conflicted: boolean }) {
     if (f.conflicted) return "U";
-    if (f.untracked) return "?";
+    if (f.untracked) return "+";
     return f.worktree !== "." ? f.worktree : f.index;
   }
   function fileName(p: string) {
@@ -1057,7 +1057,7 @@
     {#if selectedFile}
       <div class="center-diff">
         <div class="diff-head">
-          <span class="st st-{currentStatus}">{currentStatus}</span>
+          <span class="st st-{currentStatus === "+" ? "A" : currentStatus}">{currentStatus}</span>
           <span class="diff-path" title={selectedFile.path}>{selectedFile.path}</span>
           <span class="muted small">{fileIndex + 1} / {fileList.length}</span>
           <span class="spacer"></span>

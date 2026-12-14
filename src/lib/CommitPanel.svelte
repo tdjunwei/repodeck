@@ -126,7 +126,7 @@
   const canCommit = $derived(!!summary.trim() && (staged.length > 0 || amend) && !conflicted && !busy);
 
   const letter = (f: FileChange, side: "index" | "worktree") =>
-    f.conflicted ? "U" : f.untracked ? "?" : side === "index" ? f.index : f.worktree;
+    f.conflicted ? "U" : f.untracked ? "+" : side === "index" ? f.index : f.worktree;
   const name = (p: string) => p.split("/").pop();
   const dir = (p: string) => p.split("/").slice(0, -1).join("/");
 
@@ -218,7 +218,7 @@
         title="Select to stage, unstage or discard several files at once"
       />
       <button class="frow" onclick={() => onshow(f)} title={f.path}>
-        <span class="st st-{letter(f, side)}">{letter(f, side)}</span>
+        <span class="st st-{letter(f, side) === "+" ? "A" : letter(f, side)}" title={f.untracked ? "New file" : undefined}>{letter(f, side)}</span>
         <span class="fpath"
           >{#if ui.fileView === "path"}<span class="fdir">{dir(f.path) ? dir(f.path) + "/" : ""}</span>{/if}<span class="fname">{name(f.path)}</span></span
         >
