@@ -6,6 +6,20 @@ export interface Settings {
   pinned: string[];
   lastRepo: string | null;
   graphLimit: number;
+  extraRepos: string[];
+  groupMode: "folder" | "custom" | "profile";
+  customGroups: { id: string; name: string; repos: string[] }[];
+}
+
+export interface RemoteRepo {
+  fullName: string;
+  owner: string;
+  name: string;
+  cloneUrl: string;
+  sshUrl: string;
+  private: boolean;
+  description: string | null;
+  pushedAt: string | null;
 }
 
 export interface FileChange {
@@ -126,6 +140,11 @@ export interface ProfileInput {
 }
 
 export const api = {
+  cloneRepo: (url: string, parent: string, name: string) => invoke<string>("clone_repo", { url, parent, name }),
+  suggestRepoName: (url: string) => invoke<string | null>("suggest_repo_name", { url }),
+  initRepo: (path: string) => invoke<string>("init_repo", { path }),
+  findRepoRoot: (path: string) => invoke<string | null>("find_repo_root", { path }),
+  githubRepos: () => invoke<{ login: string; repos: RemoteRepo[] }>("github_repos"),
   listProfiles: () => invoke<Profile[]>("list_profiles"),
   saveProfile: (input: ProfileInput) => invoke<Profile>("save_profile", { input }),
   deleteProfile: (id: string) => invoke<void>("delete_profile", { id }),

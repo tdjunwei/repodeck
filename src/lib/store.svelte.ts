@@ -41,7 +41,9 @@ class AppStore {
     if (!this.settings) return;
     this.scanning = true;
     try {
-      this.repoPaths = await api.scanRepos(this.settings.roots, this.settings.scanDepth);
+      const scanned = await api.scanRepos(this.settings.roots, this.settings.scanDepth);
+      const extra = this.settings.extraRepos.filter((p) => !scanned.includes(p));
+      this.repoPaths = [...scanned, ...extra].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
       await this.refreshAll();
     } catch (e) {
       this.toast("error", errorText(e));
@@ -62,6 +64,14 @@ class AppStore {
   profileOf(path: string): Profile | undefined {
     const origin = this.statuses[path]?.profile;
     return origin ? this.profiles.find((p) => p.id === origin) : undefined;
+  }
+
+  /** The profile git would use for a repo at `path` (by includeIf folders), else Default. */
+  profileForPath(path: string): Profile | undefined {
+    const match = this.profiles.find(
+      (p) => !p.isDefault && p.folders.some((f) => path === f || path.startsWith(f.replace(/\/+$/, "") + "/")),
+    );
+    return match ?? this.profiles.find((p) => p.isDefault);
   }
 
   async refreshAll() {
@@ -97,6 +107,77 @@ class AppStore {
   async saveSettings() {
     if (!this.settings) return;
     this.settings = await api.saveSettings($state.snapshot(this.settings));
+  }
+
+  /** Bring a repo into the list (after clone/init/browse) and open it. */
+  async addRepo(path: string) {
+    if (!this.settings) return;
+    const underRoot = this.settings.roots.some((r) => path.startsWith(r + "/"));
+    if (!this.repoPaths.includes(path)) {
+      if (!underRoot && !this.settings.extraRepos.includes(path)) {
+        this.settings.extraRepos = [...this.settings.extraRepos, path];
+      }
+      this.repoPaths = [...this.repoPaths, path].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+    }
+    await this.refreshOne(path);
+    await this.select(path);
+  }
+
+  /** Remove a repo that was added by hand (does not touch the files). */
+  async forgetRepo(path: string) {
+    if (!this.settings) return;
+    this.settings.extraRepos = this.settings.extraRepos.filter((p) => p !== path);
+    await this.saveSettings();
+    await this.rescan();
+  }
+
+  // ---- custom groups
+
+  async setGroupMode(mode: Settings["groupMode"]) {
+    if (!this.settings) return;
+    this.settings.groupMode = mode;
+    await this.saveSettings();
+  }
+
+  async createGroup(name: string, firstRepo?: string) {
+    if (!this.settings) return;
+    const id = Math.random().toString(36).slice(2, 10);
+    this.settings.customGroups = [...this.settings.customGroups, { id, name, repos: [] }];
+    if (firstRepo) await this.moveRepoToGroup(firstRepo, id);
+    else await this.saveSettings();
+  }
+
+  async renameGroup(id: string, name: string) {
+    if (!this.settings) return;
+    this.settings.customGroups = this.settings.customGroups.map((g) => (g.id === id ? { ...g, name } : g));
+    await this.saveSettings();
+  }
+
+  async deleteGroup(id: string) {
+    if (!this.settings) return;
+    this.settings.customGroups = this.settings.customGroups.filter((g) => g.id !== id);
+    await this.saveSettings();
+  }
+
+  async moveGroup(id: string, delta: -1 | 1) {
+    if (!this.settings) return;
+    const gs = [...this.settings.customGroups];
+    const i = gs.findIndex((g) => g.id === id);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= gs.length) return;
+    [gs[i], gs[j]] = [gs[j], gs[i]];
+    this.settings.customGroups = gs;
+    await this.saveSettings();
+  }
+
+  /** A repo lives in at most one custom group; null takes it out of all of them. */
+  async moveRepoToGroup(path: string, id: string | null) {
+    if (!this.settings) return;
+    this.settings.customGroups = this.settings.customGroups.map((g) => ({
+      ...g,
+      repos: g.id === id ? [...g.repos.filter((p) => p !== path), path] : g.repos.filter((p) => p !== path),
+    }));
+    await this.saveSettings();
   }
 
   async togglePin(path: string) {

@@ -1,7 +1,13 @@
 <script lang="ts">
+  import { ask, open } from "@tauri-apps/plugin-dialog";
   import { app } from "./store.svelte";
   import { ui } from "./ui.svelte";
-  import type { RepoStatus } from "./api";
+  import { api, errorText, type RepoStatus } from "./api";
+  import { buildGroups, type GroupMode, type RepoGroup } from "./grouping";
+  import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import InputDialog from "./InputDialog.svelte";
+  import CloneDialog from "./CloneDialog.svelte";
+  import InitDialog from "./InitDialog.svelte";
 
   let { onsettings }: { onsettings: () => void } = $props();
 
@@ -9,12 +15,17 @@
   let onlyChanged = $state(false);
   /** "" = all profiles, otherwise a profile id */
   let profileFilter = $state("");
+  let dialog = $state<"clone" | "init" | null>(null);
+  let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  let input = $state<{ title: string; value: string; confirm: string; submit: (v: string) => void } | null>(null);
 
-  function groupOf(path: string): string {
+  const mode = $derived<GroupMode>(app.settings?.groupMode ?? "folder");
+
+  function folderOf(path: string): string {
     const root = app.settings?.roots.find((r) => path.startsWith(r + "/"));
-    const rel = root ? path.slice(root.length + 1) : path;
-    const parts = rel.split("/");
-    return parts.length > 1 ? parts.slice(0, -1).join("/") : "·";
+    if (!root) return "Added";
+    const parts = path.slice(root.length + 1).split("/");
+    return parts.length > 1 ? parts.slice(0, -1).join("/") : "(top level)";
   }
 
   function needsAttention(s: RepoStatus | undefined): boolean {
@@ -30,23 +41,23 @@
 
   const groups = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    const pinned = app.settings?.pinned ?? [];
     const visible = app.repoPaths.filter((p) => {
       if (q && !p.toLowerCase().includes(q)) return false;
       if (onlyChanged && !needsAttention(app.statuses[p])) return false;
       if (profileFilter && app.profileOf(p)?.id !== profileFilter) return false;
       return true;
     });
-    const map = new Map<string, string[]>();
-    const pins = visible.filter((p) => pinned.includes(p));
-    if (pins.length) map.set("★ Pinned", pins);
-    for (const p of visible) {
-      if (pins.includes(p)) continue;
-      const g = groupOf(p);
-      if (!map.has(g)) map.set(g, []);
-      map.get(g)!.push(p);
-    }
-    return [...map.entries()];
+    return buildGroups({
+      mode,
+      paths: visible,
+      pinned: app.settings?.pinned ?? [],
+      customGroups: app.settings?.customGroups ?? [],
+      folderOf,
+      profileOf: (p) => {
+        const pr = app.profileOf(p);
+        return pr ? pr.label : app.statuses[p]?.profile ? "Other" : "Default";
+      },
+    });
   });
 
   const totals = $derived.by(() => {
@@ -61,12 +72,167 @@
     return { dirty, behind, ahead };
   });
 
-  const groupKey = (g: string) => "repo-group:" + g;
-  const allKeys = $derived(groups.map(([g]) => groupKey(g)));
+  const groupKey = (g: RepoGroup) => `repo-group:${mode}:${g.key}`;
+  const allKeys = $derived(groups.map(groupKey));
+
+  // ---------------------------------------------------------------- open a folder
+
+  async function browse() {
+    const picked = await open({ directory: true, multiple: false, defaultPath: app.settings?.roots[0] });
+    if (typeof picked !== "string") return;
+    try {
+      const root = await api.findRepoRoot(picked);
+      if (root) {
+        await app.addRepo(root);
+        return;
+      }
+      if (await ask(`${picked} is not a git repository. Create a new repository there?`, { title: "RepoDeck" })) {
+        const path = await api.initRepo(picked);
+        await app.addRepo(path);
+      }
+    } catch (e) {
+      app.toast("error", errorText(e));
+    }
+  }
+
+  // ---------------------------------------------------------------- custom groups
+
+  function newGroup(firstRepo?: string) {
+    input = {
+      title: "New group",
+      value: "",
+      confirm: "Create",
+      submit: (name) => {
+        input = null;
+        app.createGroup(name, firstRepo);
+      },
+    };
+  }
+
+  function groupMenu(e: MouseEvent, g: RepoGroup) {
+    if (g.kind !== "custom" || !g.customId) return;
+    e.preventDefault();
+    const id = g.customId;
+    menu = {
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        {
+          label: "Rename…",
+          run: () =>
+            (input = {
+              title: "Rename group",
+              value: g.title,
+              confirm: "Rename",
+              submit: (name) => {
+                input = null;
+                app.renameGroup(id, name);
+              },
+            }),
+        },
+        { label: "Move up", run: () => app.moveGroup(id, -1) },
+        { label: "Move down", run: () => app.moveGroup(id, 1) },
+        { separator: true },
+        {
+          label: "Delete group",
+          danger: true,
+          hint: "repos move to Ungrouped",
+          run: async () => {
+            if (await ask(`Delete group "${g.title}"? Its repos go back to Ungrouped.`, { title: "RepoDeck" }))
+              app.deleteGroup(id);
+          },
+        },
+      ],
+    };
+  }
+
+  function repoMenu(e: MouseEvent, path: string) {
+    e.preventDefault();
+    const pinned = app.settings?.pinned.includes(path);
+    const groupsList = app.settings?.customGroups ?? [];
+    const current = groupsList.find((g) => g.repos.includes(path));
+    const items: MenuItem[] = [
+      { label: pinned ? "Unpin" : "Pin to top", run: () => app.togglePin(path) },
+      { separator: true },
+      { header: "Move to group" },
+      ...groupsList.map((g) => ({
+        label: g.name,
+        disabled: g.id === current?.id,
+        hint: g.id === current?.id ? "current" : "",
+        run: () => app.moveRepoToGroup(path, g.id),
+      })),
+      { label: "New group…", run: () => newGroup(path) },
+    ];
+    if (current) items.push({ label: `Remove from "${current.name}"`, run: () => app.moveRepoToGroup(path, null) });
+    if (mode !== "custom" && groupsList.length)
+      items.push({ header: "Groups show when “Group by: Custom” is selected" });
+    items.push(
+      { separator: true },
+      { label: "Open in VS Code", run: () => api.openIn("vscode", path) },
+      { label: "Open in Terminal", run: () => api.openIn("terminal", path) },
+      { label: "Reveal in Finder", run: () => api.openIn("finder", path) },
+    );
+    if (app.settings?.extraRepos.includes(path)) {
+      items.push({ separator: true }, { label: "Remove from list", hint: "files stay on disk", run: () => app.forgetRepo(path) });
+    }
+    menu = { x: e.clientX, y: e.clientY, items };
+  }
+
+  // ---------------------------------------------------------------- drag a repo onto a group
+
+  let drag = $state<{ path: string; x: number; y: number; sx: number; sy: number; active: boolean } | null>(null);
+  let dropGroup = $state<string | null>(null);
+
+  function startDrag(e: PointerEvent, path: string) {
+    if (e.button !== 0 || mode !== "custom") return;
+    drag = { path, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, active: false };
+  }
+
+  function groupAt(x: number, y: number): string | null {
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    return el?.closest<HTMLElement>("[data-group]")?.dataset.group ?? null;
+  }
+
+  function onMove(e: PointerEvent) {
+    if (!drag) return;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    if (!drag.active && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 5) drag.active = true;
+    if (drag.active) dropGroup = groupAt(e.clientX, e.clientY);
+  }
+
+  let justDragged = false;
+
+  function onUp(e: PointerEvent) {
+    const d = drag;
+    drag = null;
+    dropGroup = null;
+    if (!d?.active) return;
+    justDragged = true;
+    setTimeout(() => (justDragged = false), 0);
+    const target = groupAt(e.clientX, e.clientY);
+    if (target === "ungrouped") app.moveRepoToGroup(d.path, null);
+    else if (target === "pinned") {
+      if (!app.settings?.pinned.includes(d.path)) app.togglePin(d.path);
+    } else if (target?.startsWith("custom:")) app.moveRepoToGroup(d.path, target.slice(7));
+  }
+
+  /** A drag ends in a click on the row; swallow it so the repo isn't opened. */
+  function clickRepo(p: string) {
+    if (justDragged) return;
+    app.select(p);
+  }
 </script>
 
-<aside class="sidebar" style="width:{ui.layout.sidebarW}px">
+<svelte:window onpointermove={onMove} onpointerup={onUp} />
+
+<aside class="sidebar" class:dragging={drag?.active} style="width:{ui.layout.sidebarW}px">
   <div class="top">
+    <div class="row manage">
+      <button onclick={() => (dialog = "clone")} title="Clone a repository">⇩ Clone</button>
+      <button onclick={() => (dialog = "init")} title="Create a new repository">＋ Init</button>
+      <button onclick={browse} title="Open a repository on this Mac">▤ Open</button>
+    </div>
     <input class="search" placeholder="Filter repos…" bind:value={query} />
     <div class="row">
       <button onclick={() => app.refreshAll()} disabled={app.refreshing} title="Refresh status (⌘R)">
@@ -87,11 +253,19 @@
         {/each}
       </select>
     </div>
+    <div class="filters">
+      <span class="muted small">Group by</span>
+      <div class="seg">
+        {#each [["folder", "Folder"], ["custom", "Custom"], ["profile", "Profile"]] as [m, label] (m)}
+          <button class:on={mode === m} onclick={() => app.setGroupMode(m as GroupMode)}>{label}</button>
+        {/each}
+      </div>
+    </div>
     <div class="summary">
-      <span class="muted">{totals.dirty} dirty · {totals.behind} behind · {totals.ahead} ahead</span>
+      <span class="muted small">{totals.dirty} dirty · {totals.behind} behind · {totals.ahead} ahead</span>
       <span class="spacer"></span>
-      <button class="mini" onclick={() => ui.setAll(allKeys, false)} title="Expand all groups">Expand all</button>
-      <button class="mini" onclick={() => ui.setAll(allKeys, true)} title="Collapse all groups">Collapse all</button>
+      <button class="mini" onclick={() => ui.setAll(allKeys, false)} title="Expand all groups">⊞</button>
+      <button class="mini" onclick={() => ui.setAll(allKeys, true)} title="Collapse all groups">⊟</button>
     </div>
   </div>
 
@@ -101,62 +275,103 @@
     {:else if !groups.length}
       <div class="empty">No repos found.</div>
     {/if}
-    {#each groups as [group, paths] (group)}
-      {@const closed = ui.isCollapsed(groupKey(group))}
-      <button class="group" onclick={() => ui.toggle(groupKey(group))}>
-        <span class="caret">{closed ? "▸" : "▾"}</span>
-        <span class="gname">{group === "·" ? "(top level)" : group}</span>
-        <span class="count">{paths.length}</span>
-      </button>
-      {#if !closed}
-        {#each paths as p (p)}
-          {@const s = app.statuses[p]}
-          {@const changes = s ? s.staged + s.unstaged + s.untracked : 0}
-          {@const prof = app.profileOf(p)}
-          <div
-            class="repo"
-            class:active={app.selected === p}
-            role="button"
-            tabindex="0"
-            onclick={() => app.select(p)}
-            onkeydown={(e) => e.key === "Enter" && app.select(p)}
-            title={p}
-          >
-            <div class="name">
-              {s?.name ?? p.split("/").pop()}
-              {#if prof && !prof.isDefault}
-                <span class="prof" title={`Commits as ${prof.userName ?? ""} <${prof.userEmail ?? ""}> (${prof.displayPath})`}>{prof.label}</span>
-              {/if}
-              {#if app.busy[p]}<span class="spin" title={app.busy[p]}>◌</span>{/if}
-            </div>
-            <div class="meta">
-              {#if s?.error}
-                <span class="bad">error</span>
-              {:else if s}
-                <span class="branch">{s.branch.head ?? "detached"}</span>
-                {#if s.operation}<span class="bad">{s.operation}!</span>{/if}
-                {#if s.conflicted}<span class="bad">⚠{s.conflicted}</span>{/if}
-                {#if changes}<span class="dirty">●{changes}</span>{/if}
-                {#if s.branch.ahead}<span class="ahead">↑{s.branch.ahead}</span>{/if}
-                {#if s.branch.behind}<span class="behind">↓{s.branch.behind}</span>{/if}
-                {#if !s.branch.upstream && s.branch.head}<span class="muted" title="no upstream">⌀</span>{/if}
-              {/if}
-            </div>
-            <button
-              class="pin"
-              class:on={app.settings?.pinned.includes(p)}
-              title="Pin to top"
-              onclick={(e) => {
-                e.stopPropagation();
-                app.togglePin(p);
-              }}>★</button
+    {#each groups as g (g.key)}
+      {@const closed = ui.isCollapsed(groupKey(g))}
+      <section class="sec {g.kind}" class:drop={dropGroup === g.key}>
+        <button
+          class="group"
+          data-group={g.key}
+          onclick={() => ui.toggle(groupKey(g))}
+          oncontextmenu={(e) => groupMenu(e, g)}
+        >
+          <span class="caret">{closed ? "▸" : "▾"}</span>
+          {#if g.kind === "pinned"}<span class="star">★</span>{/if}
+          <span class="gname">{g.title}</span>
+          <span class="count">{g.paths.length}</span>
+        </button>
+        {#if !closed}
+          {#if !g.paths.length && g.kind === "custom"}
+            <div class="hint" data-group={g.key}>Drag repos here, or right-click a repo → Move to group</div>
+          {/if}
+          {#each g.paths as p (p)}
+            {@const s = app.statuses[p]}
+            {@const changes = s ? s.staged + s.unstaged + s.untracked : 0}
+            {@const prof = app.profileOf(p)}
+            {@const pinned = app.settings?.pinned.includes(p)}
+            <div
+              class="repo"
+              class:active={app.selected === p}
+              class:pinned
+              role="button"
+              tabindex="0"
+              onpointerdown={(e) => startDrag(e, p)}
+              onclick={() => clickRepo(p)}
+              oncontextmenu={(e) => repoMenu(e, p)}
+              onkeydown={(e) => e.key === "Enter" && app.select(p)}
+              title={p}
             >
-          </div>
-        {/each}
-      {/if}
+              <div class="name">
+                {s?.name ?? p.split("/").pop()}
+                {#if prof && !prof.isDefault}
+                  <span class="prof" title={`Commits as ${prof.userName ?? ""} <${prof.userEmail ?? ""}> (${prof.displayPath})`}
+                    >{prof.label}</span
+                  >
+                {/if}
+                {#if app.busy[p]}<span class="spin" title={app.busy[p]}>◌</span>{/if}
+              </div>
+              <div class="meta">
+                {#if s?.error}
+                  <span class="bad">error</span>
+                {:else if s}
+                  <span class="branch">{s.branch.head ?? "detached"}</span>
+                  {#if s.operation}<span class="bad">{s.operation}!</span>{/if}
+                  {#if s.conflicted}<span class="bad">⚠{s.conflicted}</span>{/if}
+                  {#if changes}<span class="dirty">●{changes}</span>{/if}
+                  {#if s.branch.ahead}<span class="ahead">↑{s.branch.ahead}</span>{/if}
+                  {#if s.branch.behind}<span class="behind">↓{s.branch.behind}</span>{/if}
+                  {#if !s.branch.upstream && s.branch.head}<span class="muted" title="no upstream">⌀</span>{/if}
+                {/if}
+              </div>
+              <button
+                class="pin"
+                class:on={pinned}
+                title={pinned ? "Unpin" : "Pin to top"}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  app.togglePin(p);
+                }}>{pinned ? "★" : "☆"}</button
+              >
+            </div>
+          {/each}
+        {/if}
+      </section>
     {/each}
+    {#if mode === "custom"}
+      <button class="new-group" onclick={() => newGroup()}>＋ New group</button>
+    {/if}
   </div>
 </aside>
+
+{#if drag?.active}
+  <div class="ghost" style="left:{drag.x + 12}px; top:{drag.y + 8}px">{drag.path.split("/").pop()}</div>
+{/if}
+{#if menu}
+  <ContextMenu items={menu.items} x={menu.x} y={menu.y} onclose={() => (menu = null)} />
+{/if}
+{#if input}
+  <InputDialog
+    title={input.title}
+    value={input.value}
+    confirmLabel={input.confirm}
+    onsubmit={input.submit}
+    oncancel={() => (input = null)}
+  />
+{/if}
+{#if dialog === "clone"}
+  <CloneDialog onclose={() => (dialog = null)} />
+{:else if dialog === "init"}
+  <InitDialog onclose={() => (dialog = null)} />
+{/if}
 
 <style>
   .sidebar {
@@ -165,6 +380,10 @@
     display: flex;
     flex-direction: column;
     background: var(--panel);
+  }
+  .sidebar.dragging {
+    cursor: grabbing;
+    user-select: none;
   }
   .top {
     padding: 10px;
@@ -186,18 +405,8 @@
   .row .icon {
     flex: 0 0 32px;
   }
-  .summary {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-  }
-  .spacer {
-    flex: 1;
-  }
-  .mini {
-    padding: 2px 8px;
-    font-size: 11px;
+  .manage button {
+    font-weight: 600;
   }
   .filters {
     display: flex;
@@ -215,39 +424,80 @@
     border-radius: 6px;
     padding: 3px 6px;
   }
-  .prof {
-    margin-left: 6px;
-    font-size: 10.5px;
-    font-weight: 500;
-    padding: 1px 6px;
-    border-radius: 8px;
-    color: var(--accent);
-    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-    vertical-align: 1px;
+  .seg {
+    margin-left: auto;
+    display: flex;
+    background: var(--bg);
+    border-radius: 7px;
+    padding: 2px;
+  }
+  .seg button {
+    border: none;
+    background: transparent;
+    padding: 2px 9px;
+    font-size: 12px;
+  }
+  .seg button.on {
+    background: var(--selected);
+  }
+  .summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .spacer {
+    flex: 1;
+  }
+  .mini {
+    padding: 1px 7px;
+    font-size: 12px;
+  }
+  .small {
+    font-size: 12px;
   }
   .toggle {
     font-size: 12px;
     display: flex;
     gap: 6px;
     align-items: center;
-    flex-wrap: wrap;
   }
   .list {
     overflow-y: auto;
     flex: 1;
-    padding-bottom: 20px;
+    padding: 6px 0 24px;
   }
   .empty {
     padding: 16px;
     color: var(--muted);
+  }
+  .sec {
+    margin: 2px 6px;
+    border-radius: 8px;
+  }
+  .sec.drop {
+    outline: 2px dashed var(--accent);
+    outline-offset: -2px;
+  }
+  /* pinned stands apart: tinted card with an amber edge */
+  .sec.pinned {
+    background: color-mix(in srgb, var(--warn) 9%, transparent);
+    border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+    margin-bottom: 10px;
+    padding-bottom: 4px;
+  }
+  .sec.pinned .group {
+    color: var(--warn);
+  }
+  .star {
+    color: var(--warn);
   }
   .group {
     all: unset;
     display: flex;
     gap: 6px;
     align-items: center;
-    width: calc(100% - 24px);
-    padding: 10px 12px 6px;
+    width: calc(100% - 20px);
+    padding: 9px 10px 5px;
     font-size: 11px;
     font-weight: 600;
     text-transform: uppercase;
@@ -257,6 +507,9 @@
   }
   .group:hover {
     color: var(--fg);
+  }
+  .sec.custom .group {
+    color: var(--accent);
   }
   .caret {
     width: 10px;
@@ -273,11 +526,17 @@
     border-radius: 8px;
     padding: 0 7px;
   }
+  .hint {
+    font-size: 11.5px;
+    color: var(--muted);
+    padding: 6px 16px 10px;
+  }
   .repo {
     position: relative;
-    padding: 7px 30px 7px 22px;
+    padding: 7px 30px 7px 16px;
     cursor: pointer;
     border-left: 3px solid transparent;
+    border-radius: 6px;
   }
   .repo:hover {
     background: var(--hover);
@@ -320,26 +579,62 @@
   .muted {
     color: var(--muted);
   }
+  .prof {
+    margin-left: 6px;
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 1px 6px;
+    border-radius: 8px;
+    color: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    vertical-align: 1px;
+  }
   .pin {
     all: unset;
     position: absolute;
-    right: 8px;
-    top: 8px;
+    right: 9px;
+    top: 9px;
     cursor: pointer;
     color: transparent;
-    font-size: 13px;
+    font-size: 14px;
   }
   .repo:hover .pin {
     color: var(--muted);
   }
-  .pin.on {
-    color: var(--warn) !important;
+  .pin.on,
+  .repo:hover .pin.on {
+    color: var(--warn);
+  }
+  .new-group {
+    all: unset;
+    display: block;
+    margin: 8px 12px;
+    padding: 7px 10px;
+    border: 1px dashed var(--line);
+    border-radius: 8px;
+    color: var(--muted);
+    text-align: center;
+    cursor: pointer;
+  }
+  .new-group:hover {
+    color: var(--fg);
+    border-color: var(--muted);
   }
   .spin {
     display: inline-block;
     animation: spin 1s linear infinite;
     color: var(--accent);
     margin-left: 4px;
+  }
+  .ghost {
+    position: fixed;
+    z-index: 70;
+    pointer-events: none;
+    padding: 3px 8px;
+    border-radius: 5px;
+    background: var(--accent);
+    color: white;
+    font-size: 12px;
   }
   @keyframes spin {
     to {

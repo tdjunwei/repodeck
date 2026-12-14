@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import { buildGroups, type GroupInput } from "./grouping";
+
+const base = (over: Partial<GroupInput>): GroupInput => ({
+  mode: "folder",
+  paths: ["/w/a/one", "/w/a/two", "/w/b/three", "/w/b/four"],
+  pinned: [],
+  customGroups: [],
+  folderOf: (p) => p.split("/")[2],
+  profileOf: (p) => (p.includes("/a/") ? "work" : "Default"),
+  ...over,
+});
+
+const titles = (g: ReturnType<typeof buildGroups>) => g.map((x) => `${x.title}:${x.paths.length}`);
+
+describe("buildGroups", () => {
+  it("puts pinned repos in their own first group and nowhere else", () => {
+    const g = buildGroups(base({ pinned: ["/w/b/four"] }));
+    expect(g[0]).toMatchObject({ kind: "pinned", paths: ["/w/b/four"] });
+    expect(g.slice(1).flatMap((x) => x.paths)).not.toContain("/w/b/four");
+  });
+
+  it("groups by folder in path order", () => {
+    expect(titles(buildGroups(base({})))).toEqual(["a:2", "b:2"]);
+  });
+
+  it("groups by profile with Default first", () => {
+    const g = buildGroups(base({ mode: "profile" }));
+    expect(titles(g)).toEqual(["Default:2", "work:2"]);
+    expect(g.every((x) => x.kind === "profile")).toBe(true);
+  });
+
+  it("custom mode keeps group order, shows empty groups, and collects the rest as ungrouped", () => {
+    const g = buildGroups(
+      base({
+        mode: "custom",
+        customGroups: [
+          { id: "g2", name: "Clients", repos: ["/w/b/three"] },
+          { id: "g1", name: "Empty", repos: [] },
+        ],
+      }),
+    );
+    expect(titles(g)).toEqual(["Clients:1", "Empty:0", "Ungrouped:3"]);
+    expect(g[0]).toMatchObject({ kind: "custom", customId: "g2" });
+    expect(g[2].kind).toBe("ungrouped");
+  });
+
+  it("custom groups only list repos that are visible", () => {
+    const g = buildGroups(
+      base({
+        mode: "custom",
+        paths: ["/w/a/one"],
+        customGroups: [{ id: "g", name: "G", repos: ["/w/a/one", "/gone/repo"] }],
+      }),
+    );
+    expect(g[0].paths).toEqual(["/w/a/one"]);
+    expect(g).toHaveLength(1);
+  });
+});
