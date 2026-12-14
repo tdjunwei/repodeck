@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toSlash } from "./platform";
   import { open } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
   import { app } from "./store.svelte";
@@ -28,7 +29,7 @@
 
   async function addRoot() {
     const picked = await open({ directory: true, multiple: false, defaultPath: roots[0] });
-    if (typeof picked === "string" && !roots.includes(picked)) roots = [...roots, picked];
+    if (typeof picked === "string" && !roots.includes(toSlash(picked))) roots = [...roots, toSlash(picked)];
   }
 
   async function save() {

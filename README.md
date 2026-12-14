@@ -22,7 +22,7 @@ DevOps. Choose per account:
 - **Use token**: Bitbucket API token (Bitbucket Cloud has no secret-free browser sign-in), Azure DevOps
   PAT, or a GitHub/GitLab token.
 
-Tokens live only in the macOS Keychain. Connected accounts are used to list repositories in the Clone
+Tokens live only in the macOS Keychain / Windows Credential Manager. Connected accounts are used to list repositories in the Clone
 dialog and for RepoDeck's own fetch, pull, push and clone: RepoDeck runs those commands with its own
 credential helper first and your usual helpers after it. Git in Terminal is unchanged. When several
 accounts are connected for one host, the repo's profile decides which one is used (Settings → Profiles,
@@ -39,6 +39,13 @@ through the GitHub CLI (`gh auth login`); for other services paste the clone URL
 
 RepoDeck checks GitHub Releases for a newer version a few seconds after start and offers
 "Install & restart". Settings → About checks on demand.
+
+## Platforms
+
+macOS (Apple silicon and Intel) and Windows 10/11. RepoDeck uses the `git` on your PATH, so install
+[Git for Windows](https://git-scm.com/download/win) on Windows. Secrets go to the macOS Keychain or the
+Windows Credential Manager. Builds are not code-signed yet: macOS asks once to open the app
+(right-click → Open), Windows SmartScreen may show "More info → Run anyway".
 
 ## Develop
 

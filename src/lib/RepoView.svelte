@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { fileManagerName } from "./platform";
   import { ask } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import {
@@ -575,7 +576,7 @@
       <span class="divider"></span>
       <button onclick={() => api.openIn("vscode", path)} title="Open in VS Code">VS Code</button>
       <button onclick={() => api.openIn("terminal", path)} title="Open in Terminal">Terminal</button>
-      <button onclick={() => api.openIn("finder", path)} title="Reveal in Finder">Finder</button>
+      <button onclick={() => api.openIn("finder", path)} title={`Show in ${fileManagerName}`}>{fileManagerName}</button>
     </div>
     {#if busy}<div class="busy">{busy}…</div>{/if}
   </header>

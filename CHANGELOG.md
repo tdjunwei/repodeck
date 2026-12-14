@@ -13,6 +13,9 @@
   (device flow), the local `gh` / `glab`, or a token. Used for the Clone dialog and for RepoDeck's own
   fetch / pull / push / clone. Tokens are stored in the Keychain only.
 
+- Windows support (Credential Manager, Explorer / Windows Terminal, NSIS installer with updates).
+- The Clone dialog chooses which connected account clones; several accounts per service.
+
 ### Changed
 - Expand / Collapse buttons use labelled chevron icons.
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fileManagerName, toSlash } from "./platform";
   import { ask, open } from "@tauri-apps/plugin-dialog";
   import { app } from "./store.svelte";
   import { ui } from "./ui.svelte";
@@ -81,14 +82,15 @@
   async function browse() {
     const picked = await open({ directory: true, multiple: false, defaultPath: app.settings?.roots[0] });
     if (typeof picked !== "string") return;
+    const folder = toSlash(picked);
     try {
-      const root = await api.findRepoRoot(picked);
+      const root = await api.findRepoRoot(folder);
       if (root) {
         await app.addRepo(root);
         return;
       }
-      if (await ask(`${picked} is not a git repository. Create a new repository there?`, { title: "RepoDeck" })) {
-        const path = await api.initRepo(picked);
+      if (await ask(`${folder} is not a git repository. Create a new repository there?`, { title: "RepoDeck" })) {
+        const path = await api.initRepo(folder);
         await app.addRepo(path);
       }
     } catch (e) {
@@ -171,7 +173,7 @@
       { separator: true },
       { label: "Open in VS Code", run: () => api.openIn("vscode", path) },
       { label: "Open in Terminal", run: () => api.openIn("terminal", path) },
-      { label: "Reveal in Finder", run: () => api.openIn("finder", path) },
+      { label: `Show in ${fileManagerName}`, run: () => api.openIn("finder", path) },
     );
     if (app.settings?.extraRepos.includes(path)) {
       items.push({ separator: true }, { label: "Remove from list", hint: "files stay on disk", run: () => app.forgetRepo(path) });

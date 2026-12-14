@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toSlash } from "./platform";
   import { ask, open } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
   import { api, errorText, type Account, type Profile } from "./api";
@@ -67,7 +68,7 @@
   async function addFolder() {
     if (!draft) return;
     const picked = await open({ directory: true, multiple: false, defaultPath: app.settings?.roots[0] });
-    if (typeof picked === "string" && !draft.folders.includes(picked)) draft.folders = [...draft.folders, picked];
+    if (typeof picked === "string" && !draft.folders.includes(toSlash(picked))) draft.folders = [...draft.folders, toSlash(picked)];
   }
 
   async function save() {

@@ -8,10 +8,11 @@
   import Splitter from "$lib/Splitter.svelte";
   import { ui } from "$lib/ui.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
+  import { toSlash } from "$lib/platform";
 
   async function chooseFirstFolder() {
     const picked = await open({ directory: true, multiple: true });
-    const list = Array.isArray(picked) ? picked : picked ? [picked] : [];
+    const list = (Array.isArray(picked) ? picked : picked ? [picked] : []).map((p: string) => toSlash(p));
     if (!list.length || !app.settings) return;
     app.settings.roots = list;
     await app.saveSettings();
