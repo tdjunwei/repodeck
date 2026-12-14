@@ -1,0 +1,27 @@
+# Changelog
+
+## 0.2.0 — 2026-12-14
+
+### Added
+- **Profiles** (Settings → Profiles): manage git `includeIf "gitdir:"` profiles: commit name and
+  email, the GitHub account used for HTTPS pushes, and the folders each profile applies to.
+  Writes go through `git config` only, with a `.repodeck-bak` backup first.
+- Each repo shows the profile it commits with; the repo list can be filtered by profile.
+- Clicking the identity in the repo toolbar opens that profile.
+- First-run screen to choose which folders to scan.
+
+### Changed
+- The Default (global) identity is shown read-only.
+- Folders containing git wildcard characters, or overlapping another profile's folders, are refused
+  so a profile can't silently stop applying or take over another one.
+- Bundle identifier is now `dev.repodeck.app`; settings live in
+  `~/Library/Application Support/dev.repodeck.app/`.
+
+### Fixed
+- Repos whose profile file has a non-ASCII path now match their profile.
+
+## 0.1.0 — 2026-12-14
+
+First version: repo overview, commit graph, full-width diffs, drag a branch onto another for
+fast-forward / merge / rebase / push / reset / pull request, fetch / pull / push, resizable panes,
+collapsible groups, merged local/remote branch labels that unfold on hover.
