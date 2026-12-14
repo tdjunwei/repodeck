@@ -167,7 +167,11 @@ pub fn list(global: &Path, home: &Path) -> GitResult<Vec<Profile>> {
             }
         };
         match cond.strip_prefix("gitdir:") {
-            Some(dir) => extra[idx].folders.push(dir.trim_end_matches('/').to_string()),
+            // Windows users (and other tools) may write gitdir:C:\x; show it as git reads it
+            Some(dir) => {
+                let dir = if cfg!(windows) { dir.replace('\\', "/") } else { dir.to_string() };
+                extra[idx].folders.push(dir.trim_end_matches('/').to_string())
+            }
             None => extra[idx].other_conditions.push(cond),
         }
     }
@@ -574,7 +578,8 @@ mod tests {
         assert_eq!(p.id, slash(&file));
         assert_eq!(get(&file, "user.email").as_deref(), Some("a@x"));
         assert_eq!(get(&file, &account_key("github.com")).as_deref(), Some("a-gh"));
-        let key = format!("includeIf.gitdir:{}/.path", folder.display());
+        // written with forward slashes on every platform, as git expects
+        let key = format!("includeIf.gitdir:{}/.path", folder.to_string_lossy().replace('\\', "/"));
         assert_eq!(get(&global, &key).as_deref(), Some("~/.gitconfig-client-a"));
         assert_eq!(list(&global, &h).unwrap()[1].folders, vec![folder.to_string_lossy().to_string().replace('\\', "/")]);
     }
