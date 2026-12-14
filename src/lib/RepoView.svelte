@@ -466,7 +466,14 @@
 
   function labelTitle(g: RefGroup): string {
     if (g.tag) return `tag ${g.label}`;
-    return [g.local, ...g.remotes].filter(Boolean).join("\n");
+    const names = [g.local, ...g.remotes].filter(Boolean).join("\n");
+    return g.isHead ? names : `${names}\nDouble-click: checkout`;
+  }
+
+  /** Double-click a branch (panel row or graph label): check it out. */
+  function checkoutRef(ref: Ref | null) {
+    if (!ref || (!ref.remote && ref.name === head)) return;
+    app.run(path, `Checkout ${ref.name}`, "checkout", [ref.name, ref.remote ? "remote" : "local"]);
   }
 
   function labelsMenu(e: MouseEvent, labels: RefGroup[], sha: string) {
@@ -834,6 +841,10 @@
     role="button"
     tabindex="-1"
     onpointerdown={(e) => startDrag(e, ref)}
+    ondblclick={(e) => {
+      e.stopPropagation();
+      checkoutRef(ref);
+    }}
     oncontextmenu={(e) => {
       if (ref) {
         e.stopPropagation();
@@ -862,7 +873,7 @@
     tabindex="0"
     onpointerdown={(e) => startDrag(e, ref)}
     onclick={() => scrollToSha(b.sha)}
-    ondblclick={() => !b.isHead && app.run(path, `Checkout ${b.name}`, "checkout", [b.name, b.remote ? "remote" : "local"])}
+    ondblclick={() => !b.isHead && checkoutRef(ref)}
     oncontextmenu={(e) => branchMenu(e, ref)}
     onkeydown={(e) => e.key === "Enter" && scrollToSha(b.sha)}
     title={`${b.name}\nClick: jump · Double-click: checkout · Drag onto another branch: merge / rebase / …`}
