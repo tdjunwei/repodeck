@@ -27,6 +27,7 @@
   let limit = $state(app.settings?.graphLimit ?? 1500);
   let listScope = $state(app.settings?.listScope ?? "all");
   let switchGh = $state(app.settings?.switchGhWithProfile ?? false);
+  let remoteAvatars = $state(app.settings?.remoteAvatars ?? true);
 
   async function addRoot() {
     const picked = await open({ directory: true, multiple: false, defaultPath: roots[0] });
@@ -40,6 +41,7 @@
     app.settings.graphLimit = Math.max(100, Math.min(20000, limit));
     app.settings.listScope = listScope;
     app.settings.switchGhWithProfile = switchGh;
+    app.settings.remoteAvatars = remoteAvatars;
     app.settings.pinned = app.settings.pinned.filter((p) => roots.some((r) => p.startsWith(r)));
     await app.saveSettings();
     onclose();
@@ -91,6 +93,14 @@
         <span
           >When I switch profile, also switch the <code>gh</code> used in Terminal to that profile's GitHub account
           <em>(the account must be signed in to gh: <code>gh auth login</code>)</em></span
+        >
+      </label>
+
+      <label class="check">
+        <input type="checkbox" bind:checked={remoteAvatars} />
+        <span
+          >Show authors' pictures from GitHub and Gravatar
+          <em>(asks those sites for each author's picture by a hash of the email; off: coloured initials)</em></span
         >
       </label>
 

@@ -99,6 +99,82 @@ fn repo(full_name: String, owner: String, name: String, clone: String, ssh: Stri
     RemoteRepo { full_name, owner, name, clone_url: clone, ssh_url: ssh, private, description: desc, pushed_at: pushed }
 }
 
+/// email (lower-cased) -> GitHub picture, from a `GET /repos/{o}/{r}/commits`
+/// page. Only GitHub's own avatar host is accepted.
+pub fn parse_commit_avatars(v: &Value) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    for c in v.as_array().into_iter().flatten() {
+        let email = c.pointer("/commit/author/email").and_then(Value::as_str).map(|e| e.trim().to_lowercase());
+        let url = c.pointer("/author/avatar_url").and_then(Value::as_str);
+        if let (Some(e), Some(u)) = (email, url) {
+            if !e.is_empty() && u.starts_with("https://avatars.githubusercontent.com/") {
+                out.entry(e).or_insert_with(|| u.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// "owner/name" of a github.com remote (HTTPS or SSH).
+pub fn github_slug(url: &str) -> Option<String> {
+    let u = url.trim();
+    let rest = if let Some(r) = u.strip_prefix("git@github.com:") {
+        r
+    } else {
+        let r = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://"))?;
+        let (host, path) = r.split_once('/')?;
+        if !host.rsplit('@').next()?.eq_ignore_ascii_case("github.com") {
+            return None;
+        }
+        path
+    };
+    let slug = rest.trim_end_matches('/').trim_end_matches(".git");
+    (slug.split('/').count() == 2 && !slug.starts_with('/')).then(|| slug.to_string())
+}
+
+fn url_encode(s: &str) -> String {
+    s.bytes()
+        .map(|x| if x.is_ascii_alphanumeric() || b"-._~/".contains(&x) { (x as char).to_string() } else { format!("%{x:02X}") })
+        .collect()
+}
+
+/// Pictures of the authors of a GitHub repo's recent commits: `branch` (the
+/// checked-out one) first, then the default branch.
+pub fn commit_avatars(
+    c: &Connection,
+    secret: &Secret,
+    slug: &str,
+    branch: Option<&str>,
+) -> GitResult<std::collections::HashMap<String, String>> {
+    let auth = auth_header(c, secret);
+    let mut out = std::collections::HashMap::new();
+    let mut queries: Vec<String> = vec![];
+    if let Some(b) = branch.filter(|b| !b.is_empty() && *b != "HEAD") {
+        queries.push(format!("sha={}&", url_encode(b)));
+    }
+    queries.push(String::new());
+    let last = queries.len() - 1;
+    for (qi, q) in queries.iter().enumerate() {
+        for page in 1..=2 {
+            let url = format!("https://api.github.com/repos/{slug}/commits?{q}per_page=100&page={page}");
+            let (st, v) = get_json(&url, &auth)?;
+            // a branch that was never pushed: go on with the default branch
+            if qi < last && (st == 404 || st == 422) {
+                break;
+            }
+            let v = ok(st, v, "Reading commit authors")?;
+            let n = v.as_array().map_or(0, Vec::len);
+            for (k, val) in parse_commit_avatars(&v) {
+                out.entry(k).or_insert(val);
+            }
+            if n < 100 {
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn parse_github_repos(v: &Value) -> Vec<RemoteRepo> {
     v.as_array()
         .into_iter()
@@ -397,6 +473,27 @@ impl Refresher for OauthRefresher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commit_list_maps_author_emails_to_pictures() {
+        let v: Value = serde_json::from_str(r#"[
+            {"commit":{"author":{"email":"Me@X.com"}},"author":{"avatar_url":"https://avatars.githubusercontent.com/u/1?v=4"}},
+            {"commit":{"author":{"email":"me@x.com"}},"author":{"avatar_url":"https://avatars.githubusercontent.com/u/9?v=4"}},
+            {"commit":{"author":{"email":"ghost@x.com"}},"author":null},
+            {"commit":{"author":{"email":"bad@x.com"}},"author":{"avatar_url":"http://evil.example/p.png"}}
+        ]"#).unwrap();
+        let m = parse_commit_avatars(&v);
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert_eq!(m.get("me@x.com").map(String::as_str), Some("https://avatars.githubusercontent.com/u/1?v=4"), "first wins, lower-cased");
+    }
+
+    #[test]
+    fn owner_and_name_from_github_remotes() {
+        assert_eq!(github_slug("https://github.com/a/b.git").as_deref(), Some("a/b"));
+        assert_eq!(github_slug("git@github.com:a/b.git").as_deref(), Some("a/b"));
+        assert_eq!(github_slug("https://x@github.com/a/b").as_deref(), Some("a/b"));
+        assert_eq!(github_slug("https://gitlab.com/a/b.git"), None);
+    }
     use serde_json::json;
 
     #[test]

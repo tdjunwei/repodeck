@@ -250,6 +250,11 @@ async fn disconnect(id: String) -> GitResult<()> {
 }
 
 #[tauri::command]
+async fn commit_avatars(path: String) -> GitResult<std::collections::HashMap<String, String>> {
+    blocking(move || acct::commit_avatars(&path)).await
+}
+
+#[tauri::command]
 async fn connection_repos(id: String) -> GitResult<Vec<manage::RemoteRepo>> {
     blocking(move || acct::repos(&id)).await
 }
@@ -331,6 +336,7 @@ pub fn run() {
             list_connections,
             cli_accounts,
             gh_switch,
+            commit_avatars,
             device_start,
             device_poll,
             connect_token,

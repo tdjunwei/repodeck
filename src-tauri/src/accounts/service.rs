@@ -319,8 +319,21 @@ pub fn repos(id: &str) -> GitResult<Vec<RemoteRepo>> {
         };
     }
     let c = c.clone();
-    // refresh under the same OS lock the credential helper uses
-    let secret = accounts::with_lock(&d, || -> GitResult<Secret> {
+    let secret = secret_for(&d, &c)?;
+    providers::list_repos(&c, &secret)
+}
+
+/// A connection's current secret: the stored token (refreshed under the same
+/// OS lock the credential helper uses), or gh's token for a gh account.
+fn secret_for(d: &Path, c: &Connection) -> GitResult<Secret> {
+    if c.method == Method::Cli {
+        if c.provider != Provider::Github {
+            return Err(GitError::Failed("Not available for glab accounts.".into()));
+        }
+        let token = run_cli("gh", &["auth", "token", "--hostname", &c.host, "--user", &c.username])?;
+        return Ok(Secret { access_token: token.trim().to_string(), refresh_token: None, expires_at: None });
+    }
+    let secret = accounts::with_lock(d, || -> GitResult<Secret> {
         let mut all = accounts::load_checked(&d)?;
         let Some(cur) = all.iter().find(|x| x.id == c.id).cloned() else {
             return Err(GitError::Failed("Account not found.".into()));
@@ -337,7 +350,23 @@ pub fn repos(id: &str) -> GitResult<Vec<RemoteRepo>> {
             Err(_) => Err(GitError::Failed("No saved credentials for this account. Reconnect it in Settings → Accounts.".into())),
         }
     })??;
-    providers::list_repos(&c, &secret)
+    Ok(secret)
+}
+
+/// email -> picture for a GitHub repo's recent commit authors, asked with the
+/// account of the repo's own profile. Empty when there is none.
+pub fn commit_avatars(repo: &str) -> GitResult<std::collections::HashMap<String, String>> {
+    let url = crate::git::run(repo, &["remote", "get-url", "origin"]).unwrap_or_default();
+    let Some(slug) = providers::github_slug(&url) else { return Ok(Default::default()) };
+    let Some(profile) = crate::status::profile_origin(repo) else { return Ok(Default::default()) };
+    let d = dir();
+    let list = accounts::load(&d);
+    let Some(c) = helper::choose_for_profile(&list, &profile, "github.com", &slug, None).cloned() else {
+        return Ok(Default::default());
+    };
+    let secret = secret_for(&d, &c)?;
+    let branch = crate::git::run(repo, &["rev-parse", "--abbrev-ref", "HEAD"]).ok().map(|b| b.trim().to_string());
+    providers::commit_avatars(&c, &secret, &slug, branch.as_deref())
 }
 
 #[cfg(test)]

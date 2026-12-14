@@ -17,6 +17,9 @@
 - Accounts belong to profiles: each profile connects its own GitHub / GitLab / Bitbucket / Azure accounts
   (browser sign-in, gh / glab, or token). A profile switcher sits at the top of the repo list; Clone uses the
   current profile's accounts and folders, and an account only clones into its own profile's folders.
+- Author pictures in the commit graph and commit details: GitHub's picture (read with the repo's profile
+  account), Gravatar, or coloured initials; pictures can be turned off in Settings.
+- Refresh (and switching back to RepoDeck) re-reads profiles and accounts changed outside the app.
 - Pull / push use the account of the repo's own profile. Optional: switching profile also switches gh in Terminal;
   the repo list can show only the current profile's repos.
 

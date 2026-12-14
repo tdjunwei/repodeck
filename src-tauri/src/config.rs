@@ -29,6 +29,9 @@ pub struct Settings {
     pub list_scope: String,
     /// Also make the profile's GitHub account gh's active one when switching.
     pub switch_gh_with_profile: bool,
+    /// Load author pictures from GitHub / Gravatar (sends a hash of the email);
+    /// off: coloured initials only.
+    pub remote_avatars: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -54,6 +57,7 @@ impl Default for Settings {
             current_profile: None,
             list_scope: "all".into(),
             switch_gh_with_profile: false,
+            remote_avatars: true,
         }
     }
 }

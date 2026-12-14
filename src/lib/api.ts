@@ -12,6 +12,7 @@ export interface Settings {
   currentProfile: string | null;
   listScope: "all" | "profile";
   switchGhWithProfile: boolean;
+  remoteAvatars: boolean;
 }
 
 export interface RemoteRepo {
@@ -192,6 +193,7 @@ export const api = {
   connectCli: (provider: ProviderId, profile: string, username: string) =>
     invoke<Connection>("connect_cli", { provider, profile, username }),
   disconnect: (id: string) => invoke<void>("disconnect", { id }),
+  commitAvatars: (path: string) => invoke<Record<string, string>>("commit_avatars", { path }),
   connectionRepos: (id: string) => invoke<RemoteRepo[]>("connection_repos", { id }),
   cloneRepo: (url: string, parent: string, name: string, account: string | null) =>
     invoke<string>("clone_repo", { url, parent, name, account }),
