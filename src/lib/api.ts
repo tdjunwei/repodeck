@@ -265,6 +265,15 @@ export interface Connection {
   login: string | null;
   /** The profile this account belongs to (its config file path). */
   profile: string;
+  /** Private SSH key used for this account's SSH remotes. */
+  sshKey: string | null;
+}
+
+export interface SshInfo {
+  key: string | null;
+  fingerprint: string | null;
+  publicKey: string | null;
+  terminal: boolean;
 }
 
 export interface DeviceStart {
@@ -303,6 +312,12 @@ export const api = {
   aiReviewStaged: (path: string) => invoke<AiReview>("ai_review_staged", { path }),
   aiReviewPull: (path: string, number: number) => invoke<AiReview>("ai_review_pull", { path, number }),
   accountProfile: (path: string) => invoke<string | null>("account_profile", { path }),
+  sshInfo: (id: string) => invoke<SshInfo>("ssh_info", { id }),
+  sshUse: (id: string, existing: string | null, title: string, terminal: boolean) =>
+    invoke<SshInfo>("ssh_use", { id, existing, title, terminal }),
+  sshRemove: (id: string) => invoke<void>("ssh_remove", { id }),
+  sshAddToAccount: (id: string, title: string) =>
+    invoke<{ added: boolean; message: string; manualUrl: string; publicKey: string }>("ssh_add_to_account", { id, title }),
   stashList: (path: string) => invoke<Stash[]>("stash_list", { path }),
   stashPush: (path: string, message: string, untracked: boolean) => invoke<string>("stash_push", { path, message, untracked }),
   stashApply: (path: string, name: string, pop: boolean) => invoke<string>("stash_apply", { path, name, pop }),

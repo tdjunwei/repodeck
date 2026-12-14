@@ -207,7 +207,7 @@ pub fn slug(label: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
-fn git_file(file: &Path, args: &[&str]) -> GitResult<()> {
+pub(crate) fn git_file(file: &Path, args: &[&str]) -> GitResult<()> {
     let f = file.to_string_lossy();
     let mut all = vec!["config", "--file", f.as_ref()];
     all.extend_from_slice(args);

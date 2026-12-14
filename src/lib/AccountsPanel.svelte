@@ -3,6 +3,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { api, errorText, type Connection, type DeviceStart, type Profile, type ProviderId } from "./api";
   import { app } from "./store.svelte";
+  import SshKeyPanel from "./SshKeyPanel.svelte";
 
   // the profile these accounts belong to
   let { profile, onchange }: { profile: Profile; onchange?: () => void } = $props();
@@ -236,6 +237,9 @@
           </div>
           <button class="danger" onclick={() => remove(c)}>Disconnect</button>
         </div>
+        {#if c.provider === "github" || c.provider === "gitlab"}
+          <SshKeyPanel conn={c} isDefault={profile.isDefault} />
+        {/if}
       {:else}
         <div class="muted small">Not connected.</div>
       {/each}

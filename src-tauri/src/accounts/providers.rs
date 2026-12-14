@@ -10,7 +10,7 @@ use crate::manage::RemoteRepo;
 
 pub const GITHUB_CLIENT_ID: &str = "Ov23li70MqTcK8uvZLX5";
 pub const GITLAB_COM_CLIENT_ID: &str = "c72c9bd25542b6f11ce59044027690a699125c0436028f9362b23b927ac3a765";
-const GITHUB_SCOPES: &str = "repo read:user read:org";
+const GITHUB_SCOPES: &str = "repo read:user read:org write:public_key";
 const GITLAB_SCOPES: &str = "read_user read_api read_repository write_repository";
 
 // ---------------------------------------------------------------- pure parts

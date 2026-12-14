@@ -131,6 +131,7 @@ fn blank(provider: Provider, host: &str, method: Method) -> Connection {
         needs_reconnect: false,
         login: None,
         profile: String::new(),
+        ssh_key: None,
     }
 }
 
@@ -351,6 +352,133 @@ fn secret_for(d: &Path, c: &Connection) -> GitResult<Secret> {
         }
     })??;
     Ok(secret)
+}
+
+// ---------------------------------------------------------------- SSH keys
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshInfo {
+    pub key: Option<String>,
+    pub fingerprint: Option<String>,
+    pub public_key: Option<String>,
+    /// Terminal git in this profile's folders uses the key too.
+    pub terminal: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddKey {
+    pub added: bool,
+    pub message: String,
+    /// Where to paste the key by hand when RepoDeck couldn't add it.
+    pub manual_url: String,
+    pub public_key: String,
+}
+
+fn find_conn(d: &Path, id: &str) -> GitResult<Connection> {
+    accounts::load_checked(d)?.into_iter().find(|c| c.id == id).ok_or_else(|| GitError::Failed("Account not found.".into()))
+}
+
+fn profile_file(c: &Connection) -> Option<std::path::PathBuf> {
+    let p = Path::new(&c.profile);
+    (c.profile != global_id() && p.is_absolute()).then(|| p.to_path_buf())
+}
+
+pub fn ssh_info(id: &str) -> GitResult<SshInfo> {
+    let c = find_conn(&dir(), id)?;
+    let Some(key) = c.ssh_key.clone() else { return Ok(SshInfo { key: None, fingerprint: None, public_key: None, terminal: false }) };
+    let kp = Path::new(&key);
+    let terminal = profile_file(&c)
+        .and_then(|f| crate::profiles::file_get(&f, "core.sshCommand").ok().flatten())
+        .is_some_and(|v| v == crate::ssh::ssh_command(&key));
+    Ok(SshInfo { fingerprint: crate::ssh::fingerprint(kp).ok(), public_key: crate::ssh::public_key(kp).ok(), key: Some(key), terminal })
+}
+
+/// Use a key for this account: a new one (`existing` None) or the private key
+/// at `existing`. `terminal`: also for Terminal git in the profile's folders.
+pub fn ssh_use(id: &str, existing: Option<&str>, title: &str, terminal: bool) -> GitResult<SshInfo> {
+    let d = dir();
+    let c = find_conn(&d, id)?;
+    let key = match existing {
+        Some(p) => {
+            let p = p.strip_suffix(".pub").unwrap_or(p);
+            crate::ssh::public_key(Path::new(p))?; // readable, no passphrase
+            p.to_string()
+        }
+        None => crate::platform::slash(&crate::ssh::generate(&c.host, &c.username, title)?),
+    };
+    if let Some(f) = profile_file(&c) {
+        if let Some(old) = &c.ssh_key {
+            crate::ssh::clear_terminal_key(&f, old)?;
+        }
+        if terminal {
+            crate::ssh::set_terminal_key(&f, &key)?;
+        }
+    }
+    accounts::with_lock(&d, || -> GitResult<()> {
+        let mut all = accounts::load_checked(&d)?;
+        // the same account in other profiles shares the key
+        for x in all.iter_mut().filter(|x| x.host == c.host && x.username == c.username) {
+            x.ssh_key = Some(key.clone());
+        }
+        accounts::save(&d, &all)
+    })??;
+    ssh_info(id)
+}
+
+pub fn ssh_remove(id: &str) -> GitResult<()> {
+    let d = dir();
+    let c = find_conn(&d, id)?;
+    if let (Some(f), Some(k)) = (profile_file(&c), &c.ssh_key) {
+        crate::ssh::clear_terminal_key(&f, k)?;
+    }
+    accounts::with_lock(&d, || -> GitResult<()> {
+        let mut all = accounts::load_checked(&d)?;
+        if let Some(x) = all.iter_mut().find(|x| x.id == id) {
+            x.ssh_key = None;
+        }
+        accounts::save(&d, &all)
+    })?
+}
+
+/// Add the account's public key on GitHub / GitLab. When the sign-in can't
+/// (gh's token, a GitLab token without `api`), say where to paste it instead.
+pub fn ssh_add_to_account(id: &str, title: &str) -> GitResult<AddKey> {
+    let d = dir();
+    let c = find_conn(&d, id)?;
+    let key = c.ssh_key.clone().ok_or_else(|| GitError::Failed("Set up an SSH key first.".into()))?;
+    let public = crate::ssh::public_key(Path::new(&key))?;
+    let provider = match c.provider {
+        Provider::Github => "github",
+        Provider::Gitlab => "gitlab",
+        _ => return Err(GitError::Failed("Adding keys works for GitHub and GitLab.".into())),
+    };
+    let manual = crate::ssh::manual_url(provider, &c.host);
+    let title = if title.trim().is_empty() { format!("RepoDeck ({})", c.username) } else { title.trim().to_string() };
+    let url = match c.provider {
+        Provider::Github if c.host == "github.com" => "https://api.github.com/user/keys".to_string(),
+        Provider::Github => format!("https://{}/api/v3/user/keys", c.host),
+        _ => format!("https://{}/api/v4/user/keys", c.host),
+    };
+    let fallback = |why: String| AddKey { added: false, message: why, manual_url: manual.clone(), public_key: public.clone() };
+    let secret = match secret_for(&d, &c) {
+        Ok(s) => s,
+        Err(e) => return Ok(fallback(e.to_string())),
+    };
+    let auth = providers::auth_header(&c, &secret);
+    let (st, v) = providers::send_json("POST", &url, &auth, &serde_json::json!({ "title": title, "key": public }))?;
+    let msg = v.pointer("/message").or_else(|| v.pointer("/errors/0/message")).and_then(|m| m.as_str()).unwrap_or_default().to_lowercase();
+    let taken = msg.contains("already") || v.to_string().to_lowercase().contains("has already been taken");
+    Ok(match st {
+        200..=299 => AddKey { added: true, message: format!("Added to {} as \"{title}\".", c.username), manual_url: manual, public_key: public },
+        _ if taken => AddKey { added: true, message: "This key is already on the account.".into(), manual_url: manual, public_key: public },
+        401 | 403 | 404 => fallback(format!(
+            "{}'s sign-in may not add SSH keys. The public key is copied: paste it on the page that opened.",
+            c.username
+        )),
+        _ => fallback(format!("The server answered {st}. Paste the key by hand instead.")),
+    })
 }
 
 /// The Authorization header and "owner/name" for a GitHub repo, with the

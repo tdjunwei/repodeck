@@ -12,6 +12,7 @@ pub mod tags;
 pub mod commit;
 pub mod ai;
 pub mod stash;
+pub mod ssh;
 
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
@@ -345,6 +346,26 @@ async fn account_profile(path: String) -> GitResult<Option<String>> {
 }
 
 #[tauri::command]
+async fn ssh_info(id: String) -> GitResult<acct::SshInfo> {
+    blocking(move || acct::ssh_info(&id)).await
+}
+
+#[tauri::command]
+async fn ssh_use(id: String, existing: Option<String>, title: String, terminal: bool) -> GitResult<acct::SshInfo> {
+    blocking(move || acct::ssh_use(&id, existing.as_deref(), &title, terminal)).await
+}
+
+#[tauri::command]
+async fn ssh_remove(id: String) -> GitResult<()> {
+    blocking(move || acct::ssh_remove(&id)).await
+}
+
+#[tauri::command]
+async fn ssh_add_to_account(id: String, title: String) -> GitResult<acct::AddKey> {
+    blocking(move || acct::ssh_add_to_account(&id, &title)).await
+}
+
+#[tauri::command]
 async fn stash_list(path: String) -> GitResult<Vec<stash::Stash>> {
     blocking(move || stash::list(&path)).await
 }
@@ -596,6 +617,10 @@ pub fn run() {
             revert_commit,
             discard_changes,
             stash_list,
+            ssh_info,
+            ssh_use,
+            ssh_remove,
+            ssh_add_to_account,
             stash_push,
             stash_apply,
             stash_drop,

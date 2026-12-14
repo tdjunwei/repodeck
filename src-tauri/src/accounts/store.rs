@@ -54,6 +54,9 @@ pub struct Connection {
     /// (the global config for Default).
     #[serde(default)]
     pub profile: String,
+    /// Private SSH key git uses for this account's SSH remotes.
+    #[serde(default)]
+    pub ssh_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -209,6 +212,7 @@ mod tests {
             needs_reconnect: false,
             login: None,
             profile: String::new(),
+            ssh_key: None,
         }
     }
 

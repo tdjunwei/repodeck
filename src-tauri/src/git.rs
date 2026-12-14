@@ -131,7 +131,7 @@ fn network_options_inner(repo: Option<&str>, url: &str, account_id: Option<&str>
     if list.is_empty() {
         return None;
     }
-    let (host, path) = remote_host_path(url)?;
+    let (host, path) = remote_host_path(url).or_else(|| crate::ssh::ssh_host_path(url))?;
     let chosen = match account_id {
         // the user picked the account (Clone dialog)
         Some(id) => list.iter().find(|c| c.id == id && !c.needs_reconnect),
@@ -148,7 +148,19 @@ fn network_options_inner(repo: Option<&str>, url: &str, account_id: Option<&str>
     };
     let c = chosen?;
     let exe = std::env::current_exe().ok()?;
-    Some(credential_args(&crate::platform::slash(&exe), &c.id, &c.username, host == "dev.azure.com"))
+    Some(options_for(c, url, &crate::platform::slash(&exe)))
+}
+
+/// What to add to a network command for this account: its SSH key for an
+/// SSH remote, RepoDeck's credential helper for HTTPS.
+pub fn options_for(c: &crate::accounts::Connection, url: &str, exe: &str) -> Vec<String> {
+    if crate::ssh::ssh_host_path(url).is_some() {
+        return match &c.ssh_key {
+            Some(k) => vec!["-c".into(), format!("core.sshCommand={}", crate::ssh::ssh_command(k))],
+            None => vec![],
+        };
+    }
+    credential_args(exe, &c.id, &c.username, c.host == "dev.azure.com")
 }
 
 /// fetch / pull / push in a repo against `remote`, with RepoDeck's account when it has one.
@@ -183,6 +195,30 @@ mod credential_tests {
                 "-c", "credential.username=alice",
             ]
         );
+    }
+
+    #[test]
+    fn ssh_remotes_get_the_accounts_key_and_no_credential_helper() {
+        let mut c = crate::accounts::Connection {
+            id: "/h/p|github.com/me".into(),
+            provider: crate::accounts::Provider::Github,
+            host: "github.com".into(),
+            username: "me".into(),
+            method: crate::accounts::Method::Cli,
+            orgs: vec![],
+            client_id: None,
+            needs_reconnect: false,
+            login: None,
+            profile: "/h/p".into(),
+            ssh_key: Some("/h/.ssh/k".into()),
+        };
+        assert_eq!(
+            options_for(&c, "git@github.com:o/r.git", "/x/repo-deck"),
+            vec!["-c", "core.sshCommand=ssh -i '/h/.ssh/k' -o IdentitiesOnly=yes"]
+        );
+        assert_eq!(options_for(&c, "https://github.com/o/r.git", "/x/repo-deck")[1], "credential.helper=");
+        c.ssh_key = None;
+        assert!(options_for(&c, "git@github.com:o/r.git", "/x/repo-deck").is_empty(), "no key: ssh as in Terminal");
     }
 
     #[test]

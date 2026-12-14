@@ -278,6 +278,7 @@ mod tests {
             needs_reconnect: false,
             login: None,
             profile: String::new(),
+            ssh_key: None,
         }
     }
 
