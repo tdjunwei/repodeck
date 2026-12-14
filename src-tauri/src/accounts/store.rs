@@ -1,0 +1,192 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use crate::git::{GitError, GitResult};
+
+/// Keychain service name; also the app identifier.
+pub const SERVICE: &str = "dev.repodeck.app";
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Provider {
+    Github,
+    Gitlab,
+    Bitbucket,
+    Azure,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Method {
+    /// Signed in in the browser (device flow).
+    Oauth,
+    /// A pasted personal access / API token.
+    Token,
+    /// Delegated to the local `gh` / `glab`; RepoDeck holds no secret.
+    Cli,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Connection {
+    pub id: String,
+    pub provider: Provider,
+    /// "github.com", "gitlab.com", "gitlab.company.dev", "bitbucket.org", "dev.azure.com"
+    pub host: String,
+    pub username: String,
+    pub method: Method,
+    /// Azure DevOps organizations this connection covers.
+    #[serde(default)]
+    pub orgs: Vec<String>,
+    /// OAuth client ID used to sign in (self-managed GitLab brings its own).
+    #[serde(default)]
+    pub client_id: Option<String>,
+    /// Set when a refresh failed; the user has to sign in again.
+    #[serde(default)]
+    pub needs_reconnect: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Secret {
+    pub access_token: String,
+    #[serde(default)]
+    pub refresh_token: Option<String>,
+    /// Unix seconds.
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+}
+
+pub fn secret_key(c: &Connection) -> String {
+    format!("{}/{}", c.host, c.username)
+}
+
+/// Where RepoDeck keeps its files; the credential helper finds it without Tauri.
+pub fn default_dir() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+    PathBuf::from(home).join("Library/Application Support").join(SERVICE)
+}
+
+fn file(dir: &Path) -> PathBuf {
+    dir.join("accounts.json")
+}
+
+pub fn load(dir: &Path) -> Vec<Connection> {
+    std::fs::read_to_string(file(dir))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save(dir: &Path, list: &[Connection]) -> GitResult<()> {
+    std::fs::create_dir_all(dir)?;
+    let json = serde_json::to_string_pretty(list).map_err(|e| GitError::Failed(e.to_string()))?;
+    // write then rename, so a crash never leaves half a file
+    let tmp = dir.join("accounts.json.tmp");
+    std::fs::write(&tmp, json)?;
+    std::fs::rename(tmp, file(dir))?;
+    Ok(())
+}
+
+pub trait SecretStore: Send + Sync {
+    fn get(&self, key: &str) -> Option<Secret>;
+    fn set(&self, key: &str, secret: &Secret) -> GitResult<()>;
+    fn delete(&self, key: &str) -> GitResult<()>;
+}
+
+/// The macOS Keychain (generic passwords under service `dev.repodeck.app`).
+pub struct Keychain;
+
+impl SecretStore for Keychain {
+    fn get(&self, key: &str) -> Option<Secret> {
+        let bytes = security_framework::passwords::get_generic_password(SERVICE, key).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    fn set(&self, key: &str, secret: &Secret) -> GitResult<()> {
+        let json = serde_json::to_vec(secret).map_err(|e| GitError::Failed(e.to_string()))?;
+        security_framework::passwords::set_generic_password(SERVICE, key, &json)
+            .map_err(|e| GitError::Failed(format!("Keychain: {e}")))
+    }
+
+    fn delete(&self, key: &str) -> GitResult<()> {
+        match security_framework::passwords::delete_generic_password(SERVICE, key) {
+            Ok(()) => Ok(()),
+            // already gone is fine
+            Err(e) if e.code() == -25300 => Ok(()),
+            Err(e) => Err(GitError::Failed(format!("Keychain: {e}"))),
+        }
+    }
+}
+
+/// In-memory store for tests.
+#[derive(Default)]
+pub struct MemoryStore(Mutex<HashMap<String, Secret>>);
+
+impl SecretStore for MemoryStore {
+    fn get(&self, key: &str) -> Option<Secret> {
+        self.0.lock().unwrap().get(key).cloned()
+    }
+    fn set(&self, key: &str, secret: &Secret) -> GitResult<()> {
+        self.0.lock().unwrap().insert(key.into(), secret.clone());
+        Ok(())
+    }
+    fn delete(&self, key: &str) -> GitResult<()> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profiles::testutil::home;
+
+    fn conn(host: &str, user: &str) -> Connection {
+        Connection {
+            id: format!("{host}/{user}"),
+            provider: Provider::Github,
+            host: host.into(),
+            username: user.into(),
+            method: Method::Oauth,
+            orgs: vec![],
+            client_id: None,
+            needs_reconnect: false,
+        }
+    }
+
+    #[test]
+    fn connections_round_trip_through_accounts_json() {
+        let dir = home();
+        assert!(load(&dir).is_empty(), "missing file means no connections");
+        let list = vec![conn("github.com", "me"), conn("gitlab.com", "me2")];
+        save(&dir, &list).unwrap();
+        assert_eq!(load(&dir), list);
+        let raw = std::fs::read_to_string(dir.join("accounts.json")).unwrap();
+        assert!(!raw.contains("Token") && !raw.contains("token\""), "no secrets in the file: {raw}");
+    }
+
+    #[test]
+    fn secret_key_is_host_and_username() {
+        assert_eq!(secret_key(&conn("gitlab.com", "dev")), "gitlab.com/dev");
+    }
+
+    #[test]
+    fn memory_store_set_get_delete() {
+        let s = MemoryStore::default();
+        let secret = Secret { access_token: "t".into(), refresh_token: Some("r".into()), expires_at: Some(5) };
+        assert!(s.get("k").is_none());
+        s.set("k", &secret).unwrap();
+        assert_eq!(s.get("k"), Some(secret));
+        s.delete("k").unwrap();
+        assert!(s.get("k").is_none());
+    }
+
+    #[test]
+    fn provider_and_method_serialise_lowercase() {
+        let j = serde_json::to_string(&conn("github.com", "me")).unwrap();
+        assert!(j.contains("\"provider\":\"github\"") && j.contains("\"method\":\"oauth\""), "{j}");
+    }
+}

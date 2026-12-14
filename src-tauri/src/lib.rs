@@ -5,6 +5,7 @@ mod repo;
 pub mod status;
 mod profiles;
 mod manage;
+pub mod accounts;
 
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
