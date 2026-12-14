@@ -46,6 +46,10 @@ pub struct Connection {
     /// Set when a refresh failed; the user has to sign in again.
     #[serde(default)]
     pub needs_reconnect: bool,
+    /// Login used with the token for REST calls where it differs from `username`
+    /// (Bitbucket API tokens authenticate with the Atlassian account email).
+    #[serde(default)]
+    pub login: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -154,6 +158,7 @@ mod tests {
             orgs: vec![],
             client_id: None,
             needs_reconnect: false,
+            login: None,
         }
     }
 

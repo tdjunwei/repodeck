@@ -1,0 +1,334 @@
+//! `repo-deck credential <op>`: the git credential helper RepoDeck puts in
+//! front of the user's own helpers for its network commands.
+
+use std::io::{Read, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::accounts::{self, Connection, Keychain, Method, Provider, Secret, SecretStore};
+use crate::git::GitResult;
+
+/// The fields of a git credential request that matter here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub protocol: String,
+    pub host: String,
+    pub username: Option<String>,
+    pub path: Option<String>,
+}
+
+pub fn parse_request(input: &str) -> Request {
+    let mut r = Request { protocol: String::new(), host: String::new(), username: None, path: None };
+    for line in input.lines() {
+        let Some((k, v)) = line.split_once('=') else { continue };
+        match k {
+            "protocol" => r.protocol = v.to_string(),
+            "host" => r.host = v.to_lowercase(),
+            "username" if !v.is_empty() => r.username = Some(v.to_string()),
+            "path" if !v.is_empty() => r.path = Some(v.to_string()),
+            _ => {}
+        }
+    }
+    r
+}
+
+/// Which connection answers this request, by the rules in the design:
+/// git's username (the profile sets it) → Azure organization → the only one.
+/// Two or more candidates without a decisive hint: none, never a guess.
+pub fn choose<'a>(list: &'a [Connection], r: &Request) -> Option<&'a Connection> {
+    let mut cands: Vec<&Connection> =
+        list.iter().filter(|c| c.host.eq_ignore_ascii_case(&r.host) && !c.needs_reconnect).collect();
+
+    if r.host == "dev.azure.com" {
+        if let Some(org) = r.path.as_deref().and_then(|p| p.split('/').next()) {
+            cands.retain(|c| c.orgs.is_empty() || c.orgs.iter().any(|o| o.eq_ignore_ascii_case(org)));
+        }
+        if cands.len() == 1 {
+            return cands.pop();
+        }
+        let u = r.username.as_deref()?;
+        return cands.into_iter().find(|c| c.username.eq_ignore_ascii_case(u));
+    }
+
+    if let Some(u) = r.username.as_deref() {
+        return cands.into_iter().find(|c| c.username.eq_ignore_ascii_case(u));
+    }
+    if cands.len() == 1 { cands.pop() } else { None }
+}
+
+/// The username to send alongside the token.
+pub fn wire_username(c: &Connection) -> String {
+    match (c.provider, c.method) {
+        (Provider::Github, _) => "x-access-token".into(),
+        (Provider::Gitlab, Method::Oauth) => "oauth2".into(),
+        (Provider::Bitbucket, _) => "x-bitbucket-api-token-auth".into(),
+        _ => c.username.clone(),
+    }
+}
+
+pub trait Refresher {
+    fn refresh(&self, c: &Connection, s: &Secret) -> GitResult<Secret>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reply {
+    Nothing,
+    Credentials { username: String, password: String },
+    DelegateCli(Provider),
+    /// The connection with this id could not be refreshed.
+    Reconnect(String),
+}
+
+/// Seconds before expiry at which a token counts as expired.
+const EARLY: i64 = 60;
+
+pub fn answer(list: &[Connection], store: &dyn SecretStore, refresher: &dyn Refresher, r: &Request, now: i64) -> Reply {
+    let Some(c) = choose(list, r) else { return Reply::Nothing };
+    if c.method == Method::Cli {
+        return Reply::DelegateCli(c.provider);
+    }
+    let key = accounts::secret_key(c);
+    let Some(secret) = store.get(&key) else { return Reply::Nothing };
+    let secret = match secret.expires_at {
+        Some(exp) if exp <= now + EARLY => {
+            if secret.refresh_token.is_none() {
+                return Reply::Reconnect(c.id.clone());
+            }
+            match refresher.refresh(c, &secret) {
+                Ok(fresh) => {
+                    if store.set(&key, &fresh).is_err() {
+                        return Reply::Nothing;
+                    }
+                    fresh
+                }
+                Err(_) => return Reply::Reconnect(c.id.clone()),
+            }
+        }
+        _ => secret,
+    };
+    Reply::Credentials { username: wire_username(c), password: secret.access_token }
+}
+
+pub fn format_reply(r: &Reply) -> String {
+    match r {
+        Reply::Credentials { username, password } => format!("username={username}\npassword={password}\n"),
+        _ => String::new(),
+    }
+}
+
+pub fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// A simple cross-process lock: GitLab rotates refresh tokens, so two git
+/// processes must not refresh the same token at once.
+fn with_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    let lock = dir.join("accounts.lock");
+    let start = Instant::now();
+    let held = loop {
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&lock) {
+            Ok(_) => break true,
+            Err(_) => {
+                // a lock older than 30 s belongs to a process that died
+                let stale = std::fs::metadata(&lock)
+                    .and_then(|m| m.modified())
+                    .map(|t| t.elapsed().unwrap_or_default() > Duration::from_secs(30))
+                    .unwrap_or(true);
+                if stale {
+                    let _ = std::fs::remove_file(&lock);
+                } else if start.elapsed() > Duration::from_secs(10) {
+                    break false;
+                } else {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+    };
+    let out = f();
+    if held {
+        let _ = std::fs::remove_file(&lock);
+    }
+    out
+}
+
+fn delegate(provider: Provider, op: &str, input: &str) -> String {
+    let bin = match provider {
+        Provider::Github => crate::manage::cli_path("gh"),
+        Provider::Gitlab => crate::manage::cli_path("glab"),
+        _ => return String::new(),
+    };
+    let Ok(mut child) = Command::new(bin)
+        .args(["auth", "git-credential", op])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return String::new();
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    child.wait_with_output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+}
+
+/// Entry point for `repo-deck credential <op>`. Only `get` answers; `store`
+/// and `erase` are left to the user's own helpers.
+pub fn run(op: &str, refresher: &dyn Refresher) {
+    let mut input = String::new();
+    let _ = std::io::stdin().read_to_string(&mut input);
+    if op != "get" {
+        return;
+    }
+    let dir = accounts::default_dir();
+    let req = parse_request(&input);
+    let reply = with_lock(&dir, || {
+        let list = accounts::load(&dir);
+        let reply = answer(&list, &Keychain, refresher, &req, now());
+        if let Reply::Reconnect(id) = &reply {
+            let mut list = list;
+            if let Some(c) = list.iter_mut().find(|c| &c.id == id) {
+                c.needs_reconnect = true;
+            }
+            let _ = accounts::save(&dir, &list);
+        }
+        reply
+    });
+    let out = match &reply {
+        Reply::DelegateCli(p) => delegate(*p, op, &input),
+        r => format_reply(r),
+    };
+    let _ = std::io::stdout().write_all(out.as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounts::{Connection, MemoryStore, Method, Provider, Secret, SecretStore};
+    use crate::git::{GitError, GitResult};
+
+    fn c(provider: Provider, host: &str, user: &str, method: Method) -> Connection {
+        Connection {
+            id: format!("{host}/{user}"),
+            provider,
+            host: host.into(),
+            username: user.into(),
+            method,
+            orgs: vec![],
+            client_id: None,
+            needs_reconnect: false,
+            login: None,
+        }
+    }
+
+    fn req(host: &str, user: Option<&str>, path: Option<&str>) -> Request {
+        Request { protocol: "https".into(), host: host.into(), username: user.map(Into::into), path: path.map(Into::into) }
+    }
+
+    struct FakeRefresher(Result<Secret, String>);
+    impl Refresher for FakeRefresher {
+        fn refresh(&self, _: &Connection, _: &Secret) -> GitResult<Secret> {
+            self.0.clone().map_err(GitError::Failed)
+        }
+    }
+    const NEVER: FakeRefresher = FakeRefresher(Err(String::new()));
+
+    #[test]
+    fn parses_git_credential_request() {
+        let r = parse_request("protocol=https\nhost=GitHub.com\nusername=me\npath=org/app.git\n\n");
+        assert_eq!(r, req("github.com", Some("me"), Some("org/app.git")));
+    }
+
+    #[test]
+    fn picks_by_git_username_then_single_connection() {
+        let list = vec![
+            c(Provider::Github, "github.com", "alice", Method::Oauth),
+            c(Provider::Github, "github.com", "bob", Method::Oauth),
+            c(Provider::Gitlab, "gitlab.com", "carol", Method::Token),
+        ];
+        assert_eq!(choose(&list, &req("github.com", Some("bob"), None)).unwrap().username, "bob");
+        assert_eq!(choose(&list, &req("gitlab.com", None, None)).unwrap().username, "carol");
+        assert!(choose(&list, &req("github.com", None, None)).is_none(), "two accounts, no hint: never guess");
+        assert!(choose(&list, &req("github.com", Some("mallory"), None)).is_none());
+        assert!(choose(&list, &req("bitbucket.org", None, None)).is_none());
+    }
+
+    #[test]
+    fn azure_picks_by_organization_in_path() {
+        let mut a = c(Provider::Azure, "dev.azure.com", "me@corp", Method::Token);
+        a.orgs = vec!["contoso".into()];
+        let mut b = c(Provider::Azure, "dev.azure.com", "me@other", Method::Token);
+        b.orgs = vec!["fabrikam".into()];
+        let list = vec![a, b];
+        let got = choose(&list, &req("dev.azure.com", Some("fabrikam"), Some("fabrikam/proj/_git/app"))).unwrap();
+        assert_eq!(got.username, "me@other");
+    }
+
+    #[test]
+    fn connections_needing_reconnect_are_skipped() {
+        let mut a = c(Provider::Github, "github.com", "alice", Method::Oauth);
+        a.needs_reconnect = true;
+        assert!(choose(&[a], &req("github.com", None, None)).is_none());
+    }
+
+    #[test]
+    fn wire_usernames_per_provider() {
+        assert_eq!(wire_username(&c(Provider::Github, "github.com", "a", Method::Oauth)), "x-access-token");
+        assert_eq!(wire_username(&c(Provider::Gitlab, "gitlab.com", "a", Method::Oauth)), "oauth2");
+        assert_eq!(wire_username(&c(Provider::Gitlab, "gitlab.com", "a", Method::Token)), "a");
+        assert_eq!(wire_username(&c(Provider::Bitbucket, "bitbucket.org", "a", Method::Token)), "x-bitbucket-api-token-auth");
+        assert_eq!(wire_username(&c(Provider::Azure, "dev.azure.com", "me@corp", Method::Token)), "me@corp");
+    }
+
+    #[test]
+    fn answers_with_stored_secret() {
+        let list = vec![c(Provider::Github, "github.com", "alice", Method::Oauth)];
+        let store = MemoryStore::default();
+        store.set("github.com/alice", &Secret { access_token: "tok".into(), refresh_token: None, expires_at: None }).unwrap();
+        let reply = answer(&list, &store, &NEVER, &req("github.com", None, None), 1000);
+        assert_eq!(reply, Reply::Credentials { username: "x-access-token".into(), password: "tok".into() });
+    }
+
+    #[test]
+    fn expired_secret_is_refreshed_and_saved() {
+        let list = vec![c(Provider::Gitlab, "gitlab.com", "carol", Method::Oauth)];
+        let store = MemoryStore::default();
+        store.set("gitlab.com/carol", &Secret { access_token: "old".into(), refresh_token: Some("r1".into()), expires_at: Some(1000) }).unwrap();
+        let fresh = Secret { access_token: "new".into(), refresh_token: Some("r2".into()), expires_at: Some(9000) };
+        let reply = answer(&list, &store, &FakeRefresher(Ok(fresh.clone())), &req("gitlab.com", None, None), 990);
+        assert_eq!(reply, Reply::Credentials { username: "oauth2".into(), password: "new".into() });
+        assert_eq!(store.get("gitlab.com/carol"), Some(fresh), "rotated refresh token stored");
+    }
+
+    #[test]
+    fn failed_refresh_asks_for_reconnect() {
+        let list = vec![c(Provider::Gitlab, "gitlab.com", "carol", Method::Oauth)];
+        let store = MemoryStore::default();
+        store.set("gitlab.com/carol", &Secret { access_token: "old".into(), refresh_token: Some("r1".into()), expires_at: Some(1000) }).unwrap();
+        let reply = answer(&list, &store, &FakeRefresher(Err("revoked".into())), &req("gitlab.com", None, None), 2000);
+        assert_eq!(reply, Reply::Reconnect("gitlab.com/carol".into()));
+    }
+
+    #[test]
+    fn missing_secret_or_no_match_answers_nothing() {
+        let list = vec![c(Provider::Github, "github.com", "alice", Method::Oauth)];
+        let store = MemoryStore::default();
+        assert_eq!(answer(&list, &store, &NEVER, &req("github.com", None, None), 0), Reply::Nothing);
+        assert_eq!(answer(&list, &store, &NEVER, &req("gitlab.com", None, None), 0), Reply::Nothing);
+    }
+
+    #[test]
+    fn cli_connections_delegate() {
+        let list = vec![c(Provider::Github, "github.com", "alice", Method::Cli)];
+        let reply = answer(&list, &MemoryStore::default(), &NEVER, &req("github.com", None, None), 0);
+        assert_eq!(reply, Reply::DelegateCli(Provider::Github));
+    }
+
+    #[test]
+    fn formats_reply_for_git() {
+        let r = Reply::Credentials { username: "u".into(), password: "p".into() };
+        assert_eq!(format_reply(&r), "username=u\npassword=p\n");
+        assert_eq!(format_reply(&Reply::Nothing), "");
+    }
+}

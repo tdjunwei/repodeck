@@ -3,5 +3,7 @@
 //! macOS Keychain.
 
 pub mod store;
+pub mod helper;
+pub mod providers;
 
 pub use store::*;

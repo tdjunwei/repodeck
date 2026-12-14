@@ -94,11 +94,17 @@ pub fn parse_gh_repos(raw: &str) -> Vec<RemoteRepo> {
         .collect()
 }
 
-fn gh_binary() -> &'static str {
-    ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]
-        .into_iter()
+/// Full path of a Homebrew-installed CLI (gh, glab); GUI apps don't get the shell PATH.
+pub fn cli_path(name: &str) -> String {
+    ["/opt/homebrew/bin", "/usr/local/bin"]
+        .iter()
+        .map(|d| format!("{d}/{name}"))
         .find(|p| Path::new(p).exists())
-        .unwrap_or("gh")
+        .unwrap_or_else(|| name.to_string())
+}
+
+fn gh_binary() -> String {
+    cli_path("gh")
 }
 
 fn gh(args: &[&str]) -> GitResult<String> {

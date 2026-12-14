@@ -4,7 +4,7 @@ pub mod graph;
 mod repo;
 pub mod status;
 mod profiles;
-mod manage;
+pub mod manage;
 pub mod accounts;
 
 use std::sync::Mutex;
@@ -32,6 +32,11 @@ pub mod smoke {
     pub fn graph(path: &str, limit: usize) -> crate::git::GitResult<crate::graph::Graph> {
         crate::graph::load(path, limit)
     }
+}
+
+/// git credential helper mode (see accounts::helper).
+pub fn credential_helper(op: &str) {
+    accounts::helper::run(op, &accounts::providers::OauthRefresher);
 }
 
 struct AppState {
