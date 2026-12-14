@@ -705,24 +705,24 @@
       </button>
     {/if}
     <div class="actions">
-      <button onclick={() => app.run(path, "Fetch", "fetch")} disabled={!!busy}><Icon name="fetch" /> Fetch</button>
-      <button onclick={() => app.run(path, "Pull", "pull")} disabled={!!busy || !head}>
-        <Icon name="pull" /> Pull{#if status?.branch.behind}<span class="badge info">{status.branch.behind}</span>{/if}
+      <button onclick={() => app.run(path, "Fetch", "fetch")} disabled={!!busy} title="Fetch"><Icon name="fetch" /> <span class="lbl">Fetch</span></button>
+      <button onclick={() => app.run(path, "Pull", "pull")} disabled={!!busy || !head} title="Pull">
+        <Icon name="pull" /> <span class="lbl">Pull</span>{#if status?.branch.behind}<span class="badge info">{status.branch.behind}</span>{/if}
       </button>
-      <button onclick={() => app.run(path, "Push", "push")} disabled={!!busy || !head}>
-        <Icon name="push" /> Push{#if status?.branch.ahead}<span class="badge good">{status.branch.ahead}</span>{/if}
+      <button onclick={() => app.run(path, "Push", "push")} disabled={!!busy || !head} title="Push">
+        <Icon name="push" /> <span class="lbl">Push</span>{#if status?.branch.ahead}<span class="badge good">{status.branch.ahead}</span>{/if}
       </button>
-      <button onclick={() => newBranch(head ?? "HEAD")} disabled={!!busy}><Icon name="branch" /> Branch</button>
+      <button onclick={() => newBranch(head ?? "HEAD")} disabled={!!busy} title="New branch"><Icon name="branch" /> <span class="lbl">Branch</span></button>
       <button onclick={stashNow} disabled={!!busy || !wipCount} title="Put your uncommitted changes aside (new files too)"
-        ><Icon name="stash" /> Stash</button
+        ><Icon name="stash" /> <span class="lbl">Stash</span></button
       >
       <button onclick={popNow} disabled={!!busy || !stashCount} title="Bring back the latest stash and delete it"
-        ><Icon name="pop" /> Pop</button
+        ><Icon name="pop" /> <span class="lbl">Pop</span></button
       >
       <span class="divider"></span>
-      <button onclick={() => api.openIn("vscode", path)} title="Open in VS Code"><Icon name="code" /> VS Code</button>
-      <button onclick={() => api.openIn("terminal", path)} title="Open in Terminal"><Icon name="terminal" /> Terminal</button>
-      <button onclick={() => api.openIn("finder", path)} title={`Show in ${fileManagerName}`}><Icon name="open" /> {fileManagerName}</button>
+      <button onclick={() => api.openIn("vscode", path)} title="Open in VS Code"><Icon name="code" /> <span class="lbl">VS Code</span></button>
+      <button onclick={() => api.openIn("terminal", path)} title="Open in Terminal"><Icon name="terminal" /> <span class="lbl">Terminal</span></button>
+      <button onclick={() => api.openIn("finder", path)} title={`Show in ${fileManagerName}`}><Icon name="open" /> <span class="lbl">{fileManagerName}</span></button>
     </div>
     {#if busy}<div class="busy">{busy}…</div>{/if}
   </header>
@@ -1107,6 +1107,7 @@
     user-select: none;
   }
   .toolbar {
+    container-type: inline-size;
     display: flex;
     align-items: center;
     gap: 16px;
@@ -1116,12 +1117,24 @@
     position: relative;
   }
   .title {
-    min-width: 0;
+    min-width: 90px;
     flex: 0 1 auto;
   }
   .repo-name {
     font-weight: 700;
     font-size: 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .actions {
+    flex-shrink: 0;
+  }
+  /* not enough room: icons only (each button keeps its tooltip) */
+  @container (max-width: 980px) {
+    .actions .lbl {
+      display: none;
+    }
   }
   .repo-path {
     font-size: 11px;

@@ -5,7 +5,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 /** Text size range; the backend clamps to the same values. */
 export const UI_SCALE_MIN = 0.85;
-export const UI_SCALE_MAX = 1.3;
+export const UI_SCALE_MAX = 1.2;
 import { toSlash } from "./platform";
 import { api, errorText, type Connection, type Profile, type RepoStatus, type Settings } from "./api";
 

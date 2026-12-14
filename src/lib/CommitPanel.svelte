@@ -191,8 +191,8 @@
   {/snippet}
 
   <div class="list-head">
-    <button class="fold" onclick={() => (showUnstaged = !showUnstaged)}
-      ><span class="caret" class:open={showUnstaged}><Icon name="chevron" size={13} /></span> Unstaged files ({unstaged.length})</button
+    <div class="fold" role="button" tabindex="0" onclick={() => (showUnstaged = !showUnstaged)} onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (showUnstaged = !showUnstaged)}
+      ><span class="caret" class:open={showUnstaged}><Icon name="chevron" size={13} /></span><span class="fold-label">Unstaged files ({unstaged.length})</span></div
     >
     <button class="stage-all" disabled={!unstaged.length || !!busy} onclick={() => stage(unstaged.filter((f) => !f.conflicted).map((f) => f.path))}
       >Stage all changes</button
@@ -205,8 +205,8 @@
   {/if}
 
   <div class="list-head">
-    <button class="fold" onclick={() => (showStaged = !showStaged)}
-      ><span class="caret" class:open={showStaged}><Icon name="chevron" size={13} /></span> Staged files ({staged.length})</button
+    <div class="fold" role="button" tabindex="0" onclick={() => (showStaged = !showStaged)} onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (showStaged = !showStaged)}
+      ><span class="caret" class:open={showStaged}><Icon name="chevron" size={13} /></span><span class="fold-label">Staged files ({staged.length})</span></div
     >
     <button class="unstage-all" disabled={!staged.length || !!busy} onclick={() => unstage(staged.map((f) => f.path))}>Unstage all</button>
   </div>
@@ -280,8 +280,8 @@
     border-color: color-mix(in srgb, var(--bad) 55%, transparent);
   }
   .fold {
-    all: unset;
     display: flex;
+    min-width: 0;
     align-items: center;
     gap: 4px;
     cursor: pointer;
@@ -294,7 +294,11 @@
   }
   .caret {
     display: inline-flex;
+    flex: 0 0 auto;
     transition: transform 0.12s ease;
+  }
+  .fold-label {
+    white-space: nowrap;
   }
   .caret.open {
     transform: rotate(90deg);

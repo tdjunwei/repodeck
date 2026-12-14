@@ -46,7 +46,7 @@ pub struct Settings {
 }
 
 /// Bigger than this and the panes no longer fit a laptop screen.
-pub const UI_SCALE_MAX: f64 = 1.3;
+pub const UI_SCALE_MAX: f64 = 1.2;
 pub const UI_SCALE_MIN: f64 = 0.85;
 
 impl Settings {
