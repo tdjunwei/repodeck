@@ -35,5 +35,37 @@ The app is written to `src-tauri/target/release/bundle/macos/RepoDeck.app`.
 
 ## Settings
 
-Folders to scan, scan depth and how many commits the graph loads are set in the app (⚙).
-They are stored in `~/Library/Application Support/com.junwei.repodeck/settings.json`.
+On first run RepoDeck asks which folders to scan. Folders, scan depth and how many commits the
+graph loads can be changed later in Settings → Folders. They are stored in
+`~/Library/Application Support/dev.repodeck.app/settings.json`.
+
+## Profiles
+
+A profile decides who commits in a folder: `user.name`, `user.email`, and optionally the GitHub
+account used for HTTPS pushes. RepoDeck does not invent its own profile system: it manages git's
+own [`includeIf`](https://git-scm.com/docs/git-config#_conditional_includes) entries, so every
+profile also works in the terminal and for repos cloned later.
+
+```ini
+# ~/.gitconfig
+[includeIf "gitdir:~/code/work/"]
+    path = ~/.gitconfig-work
+
+# ~/.gitconfig-work
+[user]
+    name = Your Name
+    email = you@company.com
+[credential "https://github.com"]
+    username = your-work-github
+```
+
+In Settings → Profiles you can create, edit and remove profiles. RepoDeck:
+
+- writes only through `git config`, and copies each file to `<file>.repodeck-bak` before changing it;
+- always adds the trailing `/` that `gitdir:` needs to match a folder;
+- shows other conditions (`onbranch:`, `gitdir/i:` …) read-only;
+- never reads, stores or asks for passwords or tokens. The first HTTPS push with a new GitHub account
+  asks for a username and personal access token in Terminal; the OS keychain remembers it.
+
+Each repo in the list shows its profile, and the toolbar shows who you commit as; click it to edit
+that profile.

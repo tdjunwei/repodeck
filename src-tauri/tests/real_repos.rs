@@ -1,12 +1,16 @@
-//! Smoke test against the repos on this machine. Ignored by default:
-//!   REPO_DECK_ROOT=/Applications/www cargo test --test real_repos -- --ignored --nocapture
+//! Smoke test against the repos on this machine. Ignored by default, and it
+//! only runs when you point it at a folder of repos:
+//!   REPO_DECK_ROOT=~/code cargo test --test real_repos -- --ignored --nocapture
 
 use std::time::Instant;
 
 #[test]
 #[ignore]
 fn scan_status_and_graph_on_real_repos() {
-    let root = std::env::var("REPO_DECK_ROOT").unwrap_or_else(|_| "/Applications/www".into());
+    let Ok(root) = std::env::var("REPO_DECK_ROOT") else {
+        eprintln!("REPO_DECK_ROOT not set; skipping");
+        return;
+    };
     let t = Instant::now();
     let repos = repo_deck_lib::smoke::scan(&root, 3);
     println!("scan: {} repos in {:?}", repos.len(), t.elapsed());

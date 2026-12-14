@@ -7,6 +7,16 @@
   import SettingsDialog from "$lib/SettingsDialog.svelte";
   import Splitter from "$lib/Splitter.svelte";
   import { ui } from "$lib/ui.svelte";
+  import { open } from "@tauri-apps/plugin-dialog";
+
+  async function chooseFirstFolder() {
+    const picked = await open({ directory: true, multiple: true });
+    const list = Array.isArray(picked) ? picked : picked ? [picked] : [];
+    if (!list.length || !app.settings) return;
+    app.settings.roots = list;
+    await app.saveSettings();
+    await app.rescan();
+  }
 
   let lastFocusRefresh = 0;
 
@@ -37,7 +47,16 @@
     <Sidebar onsettings={() => app.openSettings("folders")} />
     <Splitter value={ui.layout.sidebarW} min={200} max={560} onchange={(v) => (ui.layout.sidebarW = v)} />
   {/if}
-  {#if app.selected}
+  {#if app.settings && !app.settings.roots.length}
+    <div class="empty">
+      <div class="welcome">
+        <h1>Welcome to RepoDeck</h1>
+        <p>Choose the folders that hold your git repositories. RepoDeck scans them and lists every repo it finds.</p>
+        <button class="primary" onclick={chooseFirstFolder}>Choose folders…</button>
+        <p class="hint">You can change this later in Settings → Folders.</p>
+      </div>
+    </div>
+  {:else if app.selected}
     <RepoView path={app.selected} />
   {:else}
     <div class="empty">
@@ -74,6 +93,15 @@
     place-items: center;
     color: var(--muted);
     text-align: center;
+  }
+  .welcome {
+    max-width: 420px;
+  }
+  .welcome p {
+    line-height: 1.5;
+  }
+  .hint {
+    font-size: 12px;
   }
   h1 {
     color: var(--fg);

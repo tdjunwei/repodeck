@@ -22,7 +22,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            roots: vec!["/Applications/www".into()],
+            // empty until the user picks folders on first run
+            roots: vec![],
             scan_depth: 3,
             pinned: vec![],
             last_repo: None,
