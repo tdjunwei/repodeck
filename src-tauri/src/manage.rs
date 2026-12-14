@@ -34,10 +34,56 @@ fn ok_or_fail(args: &[&str]) -> GitResult<String> {
 }
 
 /// Clone `url` into `parent/name`. Returns the new repo path.
+fn inside(path: &str, folder: &str) -> bool {
+    let f = folder.trim_end_matches('/');
+    path == f || path.starts_with(&format!("{f}/"))
+}
+
+/// An account that a profile names for this host may only clone into that
+/// profile's folders, and a folder whose profile names another account for
+/// this host refuses this one. Keeps, say, a client account's repos out of
+/// your personal folders and the other way round.
+pub fn check_clone_identity(
+    profiles: &[crate::profiles::Profile],
+    host: &str,
+    username: &str,
+    dest: &str,
+) -> Result<(), String> {
+    let same = |a: &crate::profiles::Account| a.host.eq_ignore_ascii_case(host) && a.username.eq_ignore_ascii_case(username);
+    let owner = profiles.iter().find(|p| !p.is_default && p.accounts.iter().any(same));
+    let at_dest = profiles.iter().find(|p| !p.is_default && p.folders.iter().any(|f| inside(dest, f)));
+    if let Some(o) = owner {
+        if at_dest.map(|p| &p.id) != Some(&o.id) {
+            return Err(format!(
+                "{username} belongs to profile \"{}\". Clone it into {}.",
+                o.label,
+                o.folders.join(" or ")
+            ));
+        }
+        return Ok(());
+    }
+    if let Some(p) = at_dest {
+        if let Some(pinned) = p.accounts.iter().find(|a| a.host.eq_ignore_ascii_case(host)) {
+            return Err(format!(
+                "This folder belongs to profile \"{}\", which uses {} on {host}. {username} can't clone here.",
+                p.label, pinned.username
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// `account` is the connection id to authenticate with (None: git's normal credentials).
 pub fn clone(url: &str, parent: &str, name: &str, account: Option<&str>) -> GitResult<String> {
     check_folder_name(name)?;
     let dest = Path::new(parent).join(name);
+    if let Some(id) = account {
+        let conns = crate::accounts::load_checked(&crate::accounts::default_dir())?;
+        let c = conns.iter().find(|c| c.id == id).ok_or_else(|| GitError::Failed("That account is no longer connected.".into()))?;
+        let home = crate::platform::home_dir();
+        let profiles = crate::profiles::list(&crate::profiles::global_config_path(&home), &home)?;
+        check_clone_identity(&profiles, &c.host, &c.username, &crate::platform::slash(&dest)).map_err(GitError::Failed)?;
+    }
     if dest.exists() {
         return Err(GitError::Failed(format!("{} already exists.", dest.display())));
     }
@@ -147,6 +193,56 @@ mod tests {
         };
         run(&["init", "-q", "-b", "main"]);
         run(&["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--allow-empty", "-m", "first"]);
+    }
+
+    fn prof(id: &str, folders: &[&str], accounts: &[(&str, &str)], default: bool) -> crate::profiles::Profile {
+        crate::profiles::Profile {
+            id: id.into(),
+            display_path: id.into(),
+            label: id.trim_start_matches("~/.gitconfig-").into(),
+            user_name: None,
+            user_email: None,
+            accounts: accounts
+                .iter()
+                .map(|(h, u)| crate::profiles::Account { host: h.to_string(), username: u.to_string() })
+                .collect(),
+            folders: folders.iter().map(|f| f.to_string()).collect(),
+            other_conditions: vec![],
+            writable: true,
+            is_default: default,
+        }
+    }
+
+    fn profiles() -> Vec<crate::profiles::Profile> {
+        vec![
+            prof("~/.gitconfig", &[], &[], true),
+            prof("~/.gitconfig-jesus", &["/w/JesusProject"], &[("github.com", "jesuswork95")], false),
+            prof("~/.gitconfig-zenova", &["/w/Zenova"], &[("github.com", "dev-zenova")], false),
+            prof("~/.gitconfig-revenue", &["/w/RevenueProject"], &[], false),
+        ]
+    }
+
+    #[test]
+    fn an_account_clones_only_into_its_own_profile() {
+        let p = profiles();
+        assert!(check_clone_identity(&p, "github.com", "jesuswork95", "/w/JesusProject/engine").is_ok());
+        assert!(check_clone_identity(&p, "github.com", "JesusWork95", "/w/JesusProject/a/b").is_ok(), "case-insensitive");
+        for dest in ["/w/Zenova/x", "/w/RevenueProject/x", "/w/other/x", "/w/JesusProjectX/x"] {
+            let err = check_clone_identity(&p, "github.com", "jesuswork95", dest).unwrap_err();
+            assert!(err.contains("jesus") && err.contains("/w/JesusProject"), "{dest}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_folder_pinned_to_another_account_refuses_others() {
+        let p = profiles();
+        let err = check_clone_identity(&p, "github.com", "tdjunwei", "/w/Zenova/x").unwrap_err();
+        assert!(err.contains("dev-zenova"), "{err}");
+        // no profile claims tdjunwei and the folder pins nothing for github.com
+        assert!(check_clone_identity(&p, "github.com", "tdjunwei", "/w/RevenueProject/x").is_ok());
+        assert!(check_clone_identity(&p, "github.com", "tdjunwei", "/w/other/x").is_ok());
+        // another host is unaffected by github.com pins
+        assert!(check_clone_identity(&p, "gitlab.com", "someone", "/w/Zenova/x").is_ok());
     }
 
     #[test]

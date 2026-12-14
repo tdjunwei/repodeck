@@ -4,6 +4,7 @@
   import { api, errorText, type RemoteRepo } from "./api";
   import { app } from "./store.svelte";
   import Icon from "./Icon.svelte";
+  import { cloneBlocked, ownerProfile } from "./cloneRules";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -46,8 +47,23 @@
     if (byProfile) return byProfile.id;
     return hostAccounts.length === 1 ? hostAccounts[0].id : null;
   });
-  const accountName = $derived(app.connections.find((c) => c.id === account)?.username);
-  const mismatch = $derived(!!accountName && !!pushAs && accountName !== pushAs);
+  const accountConn = $derived(app.connections.find((c) => c.id === account));
+  const accountName = $derived(accountConn?.username);
+  // an account named by a profile clones only into that profile's folders
+  const blocked = $derived(
+    accountConn && dest ? cloneBlocked(app.profiles, accountConn.host, accountConn.username, dest) : null,
+  );
+  // when the account changes, start in its profile's folder
+  let lastAccount: string | null = null;
+  $effect(() => {
+    const c = accountConn;
+    if (!c || c.id === lastAccount) return;
+    lastAccount = c.id;
+    const owner = ownerProfile(app.profiles, c.host, c.username);
+    if (owner?.folders.length && !owner.folders.some((f) => parent === f || parent.startsWith(f + "/"))) {
+      parent = owner.folders[0];
+    }
+  });
   const filtered = $derived.by(() => {
     const q = search.trim().toLowerCase();
     const list = q ? gh.repos.filter((r) => r.fullName.toLowerCase().includes(q)) : gh.repos;
@@ -206,11 +222,8 @@
               </select>
             {/if}
           </label>
-          {#if mismatch}
-            <div class="warn">
-              This folder's profile pushes to {urlHost} as <strong>{pushAs}</strong>, so later pulls and pushes will use
-              {pushAs}, not {accountName}. Pick a folder whose profile uses {accountName}, or change the profile.
-            </div>
+          {#if blocked}
+            <div class="error">{blocked}</div>
           {/if}
         {/if}
 
@@ -218,7 +231,7 @@
 
         <div class="actions">
           <button onclick={onclose} disabled={busy}>Cancel</button>
-          <button class="primary" onclick={clone} disabled={busy || !url.trim() || !parent.trim() || !name.trim()}>
+          <button class="primary" onclick={clone} disabled={busy || !!blocked || !url.trim() || !parent.trim() || !name.trim()}>
             {busy ? "Cloning…" : "Clone"}
           </button>
         </div>
@@ -397,11 +410,7 @@
     border-radius: 6px;
     padding: 6px 8px;
   }
-  .warn {
-    font-size: 12px;
-    color: var(--warn);
-    line-height: 1.5;
-  }
+
   .pad {
     padding: 12px;
   }

@@ -4,7 +4,7 @@ pub mod git;
 pub mod graph;
 mod repo;
 pub mod status;
-mod profiles;
+pub mod profiles;
 pub mod manage;
 pub mod accounts;
 
