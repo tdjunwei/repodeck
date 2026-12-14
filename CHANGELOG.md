@@ -14,7 +14,11 @@
   fetch / pull / push / clone. Tokens are stored in the Keychain only.
 
 - Windows support (Credential Manager, Explorer / Windows Terminal, NSIS installer with updates).
-- The Clone dialog chooses which connected account clones; several accounts per service.
+- Accounts belong to profiles: each profile connects its own GitHub / GitLab / Bitbucket / Azure accounts
+  (browser sign-in, gh / glab, or token). A profile switcher sits at the top of the repo list; Clone uses the
+  current profile's accounts and folders, and an account only clones into its own profile's folders.
+- Pull / push use the account of the repo's own profile. Optional: switching profile also switches gh in Terminal;
+  the repo list can show only the current profile's repos.
 
 ### Changed
 - Expand / Collapse buttons use labelled chevron icons.
