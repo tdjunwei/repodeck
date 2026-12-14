@@ -9,6 +9,7 @@ pub mod manage;
 pub mod accounts;
 pub mod pulls;
 pub mod tags;
+pub mod commit;
 
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
@@ -289,6 +290,26 @@ async fn pr_checkout(path: String, number: u64, head: String, same_repo: bool) -
 }
 
 #[tauri::command]
+async fn stage_files(path: String, files: Vec<String>) -> GitResult<()> {
+    blocking(move || commit::stage(&path, &files)).await
+}
+
+#[tauri::command]
+async fn unstage_files(path: String, files: Vec<String>) -> GitResult<()> {
+    blocking(move || commit::unstage(&path, &files)).await
+}
+
+#[tauri::command]
+async fn commit_changes(path: String, message: String, amend: bool) -> GitResult<String> {
+    blocking(move || commit::commit(&path, &message, amend)).await
+}
+
+#[tauri::command]
+async fn last_commit_message(path: String) -> GitResult<String> {
+    blocking(move || commit::last_message(&path)).await
+}
+
+#[tauri::command]
 async fn list_tags(path: String) -> GitResult<Vec<tags::Tag>> {
     blocking(move || tags::list(&path)).await
 }
@@ -426,6 +447,10 @@ pub fn run() {
             commit_avatars,
             pr_list,
             list_tags,
+            stage_files,
+            unstage_files,
+            commit_changes,
+            last_commit_message,
             list_releases,
             pr_detail,
             pr_create,

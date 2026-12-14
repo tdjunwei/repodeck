@@ -243,6 +243,11 @@ export const api = {
   connectCli: (provider: ProviderId, profile: string, username: string) =>
     invoke<Connection>("connect_cli", { provider, profile, username }),
   disconnect: (id: string) => invoke<void>("disconnect", { id }),
+  stageFiles: (path: string, files: string[]) => invoke<void>("stage_files", { path, files }),
+  unstageFiles: (path: string, files: string[]) => invoke<void>("unstage_files", { path, files }),
+  commitChanges: (path: string, message: string, amend: boolean) =>
+    invoke<string>("commit_changes", { path, message, amend }),
+  lastCommitMessage: (path: string) => invoke<string>("last_commit_message", { path }),
   listTags: (path: string) => invoke<Tag[]>("list_tags", { path }),
   listReleases: (path: string) => invoke<Release[]>("list_releases", { path }),
   prList: (path: string) => invoke<PullSummary[]>("pr_list", { path }),

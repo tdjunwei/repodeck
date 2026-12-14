@@ -28,6 +28,7 @@
   import PullDetail from "./PullDetail.svelte";
   import CreatePullDialog from "./CreatePullDialog.svelte";
   import TagsSection from "./TagsSection.svelte";
+  import CommitPanel from "./CommitPanel.svelte";
   import ReleaseDetail from "./ReleaseDetail.svelte";
   import type { Release, Tag } from "./api";
 
@@ -898,27 +899,12 @@
           onclose={() => (pullShown = null)}
         />
       {:else if selected === "WIP"}
-        <div class="d-head">
-          <div class="subject">Uncommitted changes</div>
-          <div class="muted small">
-            {status?.staged ?? 0} staged · {status?.unstaged ?? 0} modified · {status?.untracked ?? 0} untracked
-          </div>
-        </div>
-        <div class="files-head">{wipFiles.length} changed file{wipFiles.length === 1 ? "" : "s"}</div>
-        <div class="files">
-          {#each wipFiles as f (f.path)}
-            <button
-              class="file"
-              class:sel={selectedFile?.path === f.path}
-              onclick={() => showFile({ path: f.path, orig: f.orig, untracked: f.untracked })}
-            >
-              <span class="st st-{wipLetter(f)}">{wipLetter(f)}</span>
-              <span class="fname">{fileName(f.path)}</span>
-              <span class="fdir">{fileDir(f.path)}</span>
-              {#if f.index !== "." && !f.untracked}<span class="staged" title="staged">●</span>{/if}
-            </button>
-          {/each}
-        </div>
+        <CommitPanel
+          {path}
+          files={wipFiles}
+          selectedPath={selectedFile?.path ?? null}
+          onshow={(f) => showFile({ path: f.path, orig: f.orig, untracked: f.untracked })}
+        />
       {:else if detail}
         <div class="d-head">
           <div class="subject">{detail.message.split("\n")[0]}</div>
