@@ -2,7 +2,7 @@
   import { tick, untrack } from "svelte";
   import { authorsOf, emptyFilter, isActive, matcher, type HistoryFilter } from "./historyFilter";
   import { fileManagerName } from "./platform";
-  import { ask } from "@tauri-apps/plugin-dialog";
+  import { ask, save } from "@tauri-apps/plugin-dialog";
   import {
     api,
     errorText,
@@ -71,7 +71,8 @@
   let newPull = $state<{ base: string; head: string; title: string } | null>(null);
   // the detail pane's message is being edited
   let editingMessage = $state(false);
-  let newWorktree = $state(false);
+  /** Base of the worktree being created (branch or commit), or null. */
+  let newWorktree = $state<string | null>(null);
   let stashCount = $state(0);
   $effect(() => {
     const p = path;
@@ -630,9 +631,38 @@
 
   function commitMenu(e: MouseEvent, row: GraphRow) {
     e.preventDefault();
-    const sha = row.commit.sha;
+    const c = row.commit;
+    const sha = c.sha;
+    const short = sha.slice(0, 7);
+    const noHead = head ? undefined : "no branch checked out";
+    const r: Ref | null = head ? { name: head, remote: false, sha: status?.branch.oid ?? "", upstream: status?.branch.upstream ?? null } : null;
+    const resets = r ? dropOnCommit(r, sha, { head }).filter((s) => !s.header && !s.separator).map(toMenuItem) : [];
     const items: MenuItem[] = [
+      { label: "Checkout this commit", hint: "detached", run: () => app.run(path, `Checkout ${short}`, "checkoutCommit", [sha]) },
+      { separator: true },
+      { label: "Create worktree from this commit…", run: () => (newWorktree = sha) },
+      { separator: true },
       { label: "Create branch here…", run: () => newBranch(sha) },
+      {
+        label: "Cherry pick commit",
+        hint: noHead ?? (head ? `onto ${head}` : ""),
+        disabled: !head || sha === status?.branch.oid,
+        run: () => app.run(path, `Cherry-pick ${short}`, "cherryPick", [sha]),
+      },
+      {
+        label: head ? `Rebase ${head} onto this commit` : "Rebase onto this commit",
+        hint: noHead,
+        disabled: !head || sha === status?.branch.oid,
+        run: async () => {
+          const ok = await ask(`Rebase ${head} onto ${short}? Its commits after the common base are replayed on top of ${short}; pushed commits would need a force push.`, {
+            title: "RepoDeck",
+            kind: "warning",
+          });
+          if (ok) app.run(path, `Rebase ${head}`, "rebase", [head!, sha]);
+        },
+      },
+      { label: head ? `Reset ${head} to this commit` : "Reset to this commit", hint: noHead, disabled: !head, children: resets },
+      { label: "Revert commit…", run: () => revertCommit(sha, c.subject) },
       {
         label: "Edit commit message",
         run: () => {
@@ -641,19 +671,63 @@
           setTimeout(() => (editingMessage = true), 0);
         },
       },
-      { label: "Revert this commit…", run: () => revertCommit(sha, row.commit.subject) },
-      { label: "Checkout this commit (detached)", run: () => app.run(path, `Checkout ${sha.slice(0, 7)}`, "checkoutCommit", [sha]) },
-    ];
-    if (head) {
-      const r: Ref = { name: head, remote: false, sha: status?.branch.oid ?? "", upstream: status?.branch.upstream ?? null };
-      items.push({ separator: true }, ...dropOnCommit(r, sha, { head }).map(toMenuItem));
-    }
-    items.push(
       { separator: true },
       { label: "Copy commit SHA", run: () => copySha(sha) },
-      { label: "Copy commit message", run: () => navigator.clipboard.writeText(row.commit.subject) },
-    );
+      { label: "Copy commit message", run: () => navigator.clipboard.writeText(c.subject) },
+      { label: "Copy link to this commit on origin", run: () => copyLink(sha) },
+      { label: "Save as patch…", run: () => savePatch(sha, c.subject) },
+      { separator: true },
+      { label: "Create tag here…", run: () => newTag(sha, false) },
+      { label: "Create annotated tag here…", run: () => newTag(sha, true) },
+    ];
     menu = { x: e.clientX, y: e.clientY, items };
+  }
+
+  async function copyLink(sha: string) {
+    try {
+      const url = await api.commitUrl(path, sha);
+      await navigator.clipboard.writeText(url);
+      app.toast("success", "Copied the commit's link");
+    } catch (err) {
+      app.toast("error", errorText(err));
+    }
+  }
+
+  async function savePatch(sha: string, subject: string) {
+    const name = `${sha.slice(0, 7)}-${subject.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "commit"}.patch`;
+    const dest = await save({ title: "Save patch", defaultPath: name, filters: [{ name: "Patch", extensions: ["patch"] }] });
+    if (!dest) return;
+    try {
+      await api.savePatch(path, sha, dest);
+      app.toast("success", `Saved ${dest.split(/[\\/]/).pop()}`);
+    } catch (err) {
+      app.toast("error", errorText(err));
+    }
+  }
+
+  function newTag(sha: string, annotated: boolean) {
+    const short = sha.slice(0, 7);
+    input = {
+      title: `New ${annotated ? "annotated " : ""}tag at ${short}`,
+      placeholder: "v1.2.0",
+      confirm: annotated ? "Next" : "Create tag",
+      submit: (name) => {
+        if (!annotated) {
+          input = null;
+          app.run(path, `Tag ${name}`, "createTag", [name, sha]);
+          return;
+        }
+        input = {
+          title: `Message for tag ${name}`,
+          placeholder: "Release notes or a short description",
+          confirm: "Create tag",
+          submit: (msg) => {
+            input = null;
+            app.run(path, `Tag ${name}`, "createTag", [name, sha, msg]);
+          },
+        };
+      },
+    };
   }
 
   async function copySha(sha: string) {
@@ -921,7 +995,7 @@
             {path}
             filter={branchFilter}
             onmenu={(e, items) => (menu = { x: e.clientX, y: e.clientY, items })}
-            onnewworktree={() => (newWorktree = true)}
+            onnewworktree={() => (newWorktree = head ?? defaultBase())}
           />
           <TagsSection
             {path}
@@ -1253,10 +1327,10 @@
   <WorktreeDialog
     {path}
     branches={branchNames}
-    base={head ?? defaultBase()}
-    onclose={() => (newWorktree = false)}
+    base={newWorktree}
+    onclose={() => (newWorktree = null)}
     ondone={async (dir) => {
-      newWorktree = false;
+      newWorktree = null;
       app.toast("success", `Worktree created at ${dir}`);
       app.version++;
     }}

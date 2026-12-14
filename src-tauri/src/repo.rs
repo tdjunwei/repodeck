@@ -267,6 +267,35 @@ pub fn create_branch(repo: &str, name: &str, at: &str, checkout: bool) -> GitRes
     }
 }
 
+/// Apply one commit on top of the checked-out branch. A merge commit is
+/// taken against its first parent. Conflicts leave a cherry-pick in progress
+/// (the repo view offers Continue / Abort).
+pub fn cherry_pick(repo: &str, sha: &str) -> GitResult<String> {
+    let parents = git::run(repo, &["rev-list", "--parents", "-n", "1", sha])?;
+    let merge = parents.split_whitespace().count() > 2;
+    let mut args = vec!["-c", "core.editor=true", "cherry-pick"];
+    if merge {
+        args.extend(["-m", "1"]);
+    }
+    args.push(sha);
+    git::run_verbose(repo, &args)
+}
+
+/// A lightweight tag, or an annotated one when there is a message.
+pub fn create_tag(repo: &str, name: &str, sha: &str, message: &str) -> GitResult<String> {
+    if message.trim().is_empty() {
+        git::run_verbose(repo, &["tag", name, sha])
+    } else {
+        git::run_verbose(repo, &["tag", "-a", name, "-m", message, sha])
+    }
+}
+
+/// The commit as a mail-style patch (git format-patch), written to `dest`.
+pub fn save_patch(repo: &str, sha: &str, dest: &str) -> GitResult<()> {
+    let patch = git::run(repo, &["format-patch", "-1", "--stdout", sha])?;
+    std::fs::write(dest, patch).map_err(|e| GitError::Failed(format!("Saving {dest}: {e}")))
+}
+
 pub fn delete_branch(repo: &str, name: &str, force: bool) -> GitResult<String> {
     git::run_verbose(repo, &["branch", if force { "-D" } else { "-d" }, name])
 }
@@ -491,6 +520,71 @@ pub fn display_name(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn git_repo() -> (String, impl Fn(&[&str]) -> String) {
+        let d = crate::profiles::testutil::home().join("r");
+        std::fs::create_dir_all(&d).unwrap();
+        let dir = d.clone();
+        let g = move |a: &[&str]| {
+            let o = std::process::Command::new("git").arg("-C").arg(&dir).args(a).output().unwrap();
+            assert!(o.status.success(), "git {a:?}: {}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        g(&["init", "-q", "-b", "main"]);
+        g(&["config", "user.name", "T"]);
+        g(&["config", "user.email", "t@x"]);
+        g(&["config", "commit.gpgsign", "false"]);
+        g(&["config", "tag.gpgsign", "false"]);
+        g(&["commit", "-q", "--allow-empty", "-m", "first"]);
+        (d.to_string_lossy().to_string(), g)
+    }
+
+    #[test]
+    fn cherry_pick_copies_a_commit_from_another_branch() {
+        let (r, g) = git_repo();
+        g(&["switch", "-q", "-c", "feature"]);
+        std::fs::write(std::path::Path::new(&r).join("a.txt"), "fix\n").unwrap();
+        g(&["add", "a.txt"]);
+        g(&["commit", "-q", "-m", "the fix"]);
+        let fix = g(&["rev-parse", "HEAD"]);
+        g(&["switch", "-q", "main"]);
+        g(&["commit", "-q", "--allow-empty", "-m", "main moved on"]);
+        cherry_pick(&r, &fix).unwrap();
+        assert_eq!(g(&["log", "-1", "--format=%s"]), "the fix");
+        assert_ne!(g(&["rev-parse", "HEAD"]), fix, "a copy, not the same commit");
+        assert!(std::path::Path::new(&r).join("a.txt").exists());
+    }
+
+    #[test]
+    fn cherry_pick_of_a_merge_takes_the_first_parent() {
+        let (r, g) = git_repo();
+        g(&["switch", "-q", "-c", "side"]);
+        std::fs::write(std::path::Path::new(&r).join("s.txt"), "side\n").unwrap();
+        g(&["add", "s.txt"]);
+        g(&["commit", "-q", "-m", "side work"]);
+        g(&["switch", "-q", "main"]);
+        g(&["switch", "-q", "-c", "target"]);
+        g(&["switch", "-q", "main"]);
+        g(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
+        let m = g(&["rev-parse", "HEAD"]);
+        g(&["switch", "-q", "target"]);
+        cherry_pick(&r, &m).unwrap();
+        assert!(std::path::Path::new(&r).join("s.txt").exists());
+    }
+
+    #[test]
+    fn tags_light_and_annotated() {
+        let (r, g) = git_repo();
+        let head = g(&["rev-parse", "HEAD"]);
+        create_tag(&r, "v1", &head, "").unwrap();
+        create_tag(&r, "v2", &head, "Release two").unwrap();
+        assert_eq!(g(&["cat-file", "-t", "v1"]), "commit");
+        assert_eq!(g(&["cat-file", "-t", "v2"]), "tag");
+        assert_eq!(g(&["tag", "-l", "--format=%(contents:subject)", "v2"]), "Release two");
+        let dest = std::path::Path::new(&r).join("x.patch");
+        save_patch(&r, &head, dest.to_str().unwrap()).unwrap();
+        assert!(std::fs::read_to_string(&dest).unwrap().contains("Subject: [PATCH] first"));
+    }
 
     #[test]
     fn review_url_per_host() {

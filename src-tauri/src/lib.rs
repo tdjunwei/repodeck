@@ -168,6 +168,8 @@ async fn git_action(path: String, action: String, args: Vec<String>) -> GitResul
             "push" => repo::push(&path),
             "checkout" => repo::checkout(&path, a(0)?, a(1)? == "remote"),
             "checkoutCommit" => repo::checkout_commit(&path, a(0)?),
+            "cherryPick" => repo::cherry_pick(&path, a(0)?),
+            "createTag" => repo::create_tag(&path, a(0)?, a(1)?, args.get(2).map(String::as_str).unwrap_or("")),
             "createBranch" => repo::create_branch(&path, a(0)?, a(1)?, a(2)? == "checkout"),
             "deleteBranch" => repo::delete_branch(&path, a(0)?, a(1)? == "force"),
             "fastForward" => repo::fast_forward(&path, a(0)?, a(1)?),
@@ -267,6 +269,16 @@ async fn jira_my_issues(path: String) -> GitResult<jira::MyIssues> {
 #[tauri::command]
 async fn jira_issue(path: String, key: String) -> GitResult<jira::Issue> {
     blocking(move || jira::issue(&path, &key)).await
+}
+
+#[tauri::command]
+async fn commit_url(path: String, sha: String) -> GitResult<String> {
+    blocking(move || pulls::commit_url(&path, &sha)).await
+}
+
+#[tauri::command]
+async fn save_patch(path: String, sha: String, dest: String) -> GitResult<()> {
+    blocking(move || repo::save_patch(&path, &sha, &dest)).await
 }
 
 #[tauri::command]
@@ -630,6 +642,8 @@ pub fn run() {
             commit_avatars,
             pr_list,
             pr_site,
+            commit_url,
+            save_patch,
             jira_my_issues,
             jira_issue,
             list_tags,

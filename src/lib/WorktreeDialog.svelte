@@ -17,6 +17,9 @@
   let name = $state("");
   let existing = $state(untrack(() => branches.find((b) => b !== initialBase) ?? branches[0] ?? ""));
   let base = $state(untrack(() => initialBase));
+  // a commit (from the graph's menu) is offered alongside the branches
+  const baseLabel = (b: string) => (/^[0-9a-f]{40}$/.test(b) ? `commit ${b.slice(0, 7)}` : b);
+  const bases = $derived(branches.includes(initialBase) ? branches : [initialBase, ...branches]);
   let folder = $state("");
   let folderEdited = $state(false);
   let busy = $state(false);
@@ -67,7 +70,7 @@
       <div class="row">
         <label class="field grow"><span>Branch name</span><input bind:value={name} placeholder="feature/my-task" /></label>
         <label class="field"><span>from</span>
-          <select bind:value={base}>{#each branches as b (b)}<option value={b}>{b}</option>{/each}</select></label
+          <select bind:value={base}>{#each bases as b (b)}<option value={b}>{baseLabel(b)}</option>{/each}</select></label
         >
       </div>
     {:else}

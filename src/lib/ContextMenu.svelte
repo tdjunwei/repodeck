@@ -9,6 +9,8 @@
     disabled?: boolean;
     danger?: boolean;
     run?: () => unknown;
+    /** Opens a submenu to the side instead of running. */
+    children?: MenuItem[];
   }
 </script>
 
@@ -26,6 +28,22 @@
       left: Math.max(4, Math.min(x, window.innerWidth - w - 8)),
       top: Math.max(4, Math.min(y, window.innerHeight - h - 8)),
     };
+  });
+
+  // the open submenu: which item, and where
+  let sub = $state<{ i: number; left: number; top: number } | null>(null);
+  let subEl = $state<HTMLDivElement>();
+  function openSub(e: Event, i: number) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const w = subEl?.offsetWidth ?? 260;
+    const right = r.right + 4 + w < window.innerWidth;
+    sub = { i, left: right ? r.right + 4 : Math.max(4, r.left - w - 4), top: r.top - 6 };
+  }
+  $effect(() => {
+    // keep the submenu inside the window once its size is known
+    if (!sub || !subEl) return;
+    const h = subEl.offsetHeight;
+    if (sub.top + h > window.innerHeight - 8) sub.top = Math.max(4, window.innerHeight - h - 8);
   });
 
   function pick(item: MenuItem) {
@@ -48,16 +66,36 @@
       <button
         class="item"
         class:danger={item.danger}
+        class:open={sub?.i === i}
         disabled={item.disabled}
-        onclick={() => pick(item)}
+        onclick={(e) => (item.children ? openSub(e, i) : pick(item))}
+        onpointerenter={(e) => (item.children && !item.disabled ? openSub(e, i) : (sub = null))}
         role="menuitem"
+        aria-haspopup={item.children ? "menu" : undefined}
       >
         <span>{item.label}</span>
         {#if item.hint}<span class="hint">{item.hint}</span>{/if}
+        {#if item.children}<span class="arrow" aria-hidden="true">›</span>{/if}
       </button>
     {/if}
   {/each}
 </div>
+{#if sub && items[sub.i]?.children}
+  <div class="menu submenu" bind:this={subEl} style="left:{sub.left}px; top:{sub.top}px" role="menu">
+    {#each items[sub.i].children! as item, j (j)}
+      {#if item.separator}
+        <div class="sep"></div>
+      {:else if item.header}
+        <div class="header">{item.header}</div>
+      {:else}
+        <button class="item" class:danger={item.danger} disabled={item.disabled} onclick={() => pick(item)} role="menuitem">
+          <span>{item.label}</span>
+          {#if item.hint}<span class="hint">{item.hint}</span>{/if}
+        </button>
+      {/if}
+    {/each}
+  </div>
+{/if}
 
 <style>
   .backdrop {
@@ -101,6 +139,17 @@
   .item.danger:hover:not(:disabled) {
     background: var(--bad);
     color: white;
+  }
+  .submenu {
+    min-width: 240px;
+    z-index: 52;
+  }
+  .item.open:not(:disabled) {
+    background: var(--hover);
+  }
+  .arrow {
+    margin-left: auto;
+    color: var(--muted);
   }
   .hint {
     color: var(--muted);

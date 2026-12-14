@@ -201,6 +201,34 @@ pub fn api_root_for(kind: Kind, host: &str, root: Option<&str>, path: &str) -> O
     }
 }
 
+/// The page of a commit on the repo's host. `root` is a Bitbucket Data
+/// Center connection's root URL, when there is one.
+pub fn commit_web_url(kind: Kind, host: &str, path: &str, root: Option<&str>, sha: &str) -> Option<String> {
+    let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    match kind {
+        Kind::Github => (parts.len() == 2).then(|| format!("https://{host}/{path}/commit/{sha}")),
+        Kind::Gitlab => (parts.len() >= 2).then(|| format!("https://{host}/{path}/-/commit/{sha}")),
+        Kind::BitbucketCloud => (parts.len() == 2).then(|| format!("https://bitbucket.org/{path}/commits/{sha}")),
+        Kind::BitbucketServer => {
+            let api = api_root_for(kind, host, root, path)?;
+            let (base, rest) = api.split_once("/rest/api/1.0/")?;
+            Some(format!("{base}/{rest}/commits/{sha}"))
+        }
+        Kind::Azure => match parts.as_slice() {
+            [org, project, "_git", repo] => Some(format!("https://dev.azure.com/{org}/{project}/_git/{repo}/commit/{sha}")),
+            [org, "_git", repo] => Some(format!("https://dev.azure.com/{org}/_git/{repo}/commit/{sha}")),
+            _ => None,
+        },
+    }
+}
+
+/// The commit's page on origin's host.
+pub fn commit_url(repo: &str, sha: &str) -> GitResult<String> {
+    let (kind, host, path, root) = crate::accounts::service::origin_info(repo)
+        .ok_or_else(|| GitError::Failed("This repo has no origin RepoDeck understands.".into()))?;
+    commit_web_url(kind, &host, &path, root.as_deref(), sha).ok_or_else(|| GitError::Failed(format!("RepoDeck doesn't know the web address of {host}/{path}.")))
+}
+
 /// Percent-encode everything but unreserved characters ("/" too).
 pub fn encode_all(s: &str) -> String {
     s.bytes()
@@ -465,6 +493,19 @@ mod tests {
             "http://git.corp:7990/bb/rest/api/1.0/projects/proj/repos/app",
             "the connection's root wins: ssh remotes carry no port or context"
         );
+    }
+
+    #[test]
+    fn commit_pages_per_host() {
+        let sha = "abc123";
+        assert_eq!(commit_web_url(Kind::Github, "github.com", "o/r", None, sha).unwrap(), "https://github.com/o/r/commit/abc123");
+        assert_eq!(commit_web_url(Kind::Gitlab, "gitlab.com", "g/sub/app", None, sha).unwrap(), "https://gitlab.com/g/sub/app/-/commit/abc123");
+        assert_eq!(commit_web_url(Kind::BitbucketCloud, "bitbucket.org", "t/app", None, sha).unwrap(), "https://bitbucket.org/t/app/commits/abc123");
+        assert_eq!(
+            commit_web_url(Kind::BitbucketServer, "git.corp", "scm/PROJ/app", Some("https://git.corp:8443/bb"), sha).unwrap(),
+            "https://git.corp:8443/bb/projects/PROJ/repos/app/commits/abc123"
+        );
+        assert_eq!(commit_web_url(Kind::Azure, "dev.azure.com", "c/Shop/_git/web", None, sha).unwrap(), "https://dev.azure.com/c/Shop/_git/web/commit/abc123");
     }
 
     #[test]

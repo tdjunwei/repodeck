@@ -562,6 +562,16 @@ pub fn forge_for_repo(repo: &str) -> GitResult<crate::pulls::Ctx> {
     Ok(crate::pulls::Ctx { kind, auth: providers::auth_header(&c, &secret), api, slug, host: c.host })
 }
 
+/// origin as (kind, host, path, Bitbucket Data Center root): from the profile's
+/// connection when there is one, else a guess from the host name.
+pub fn origin_info(repo: &str) -> Option<(crate::pulls::Kind, String, String, Option<String>)> {
+    let (host, path) = origin_target(repo)?;
+    if let Ok((c, _)) = connection_for_repo(repo) {
+        return Some((crate::pulls::Kind::of(c.provider, &c.host), host, path, c.base_url.clone()));
+    }
+    Some((crate::pulls::Kind::guess(&host), host, path, None))
+}
+
 /// Which kind of host the repo lives on: from its connection, else a guess.
 pub fn forge_kind(repo: &str) -> crate::pulls::Kind {
     if let Ok((c, _)) = connection_for_repo(repo) {
