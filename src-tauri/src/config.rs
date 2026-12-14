@@ -17,6 +17,20 @@ pub struct Settings {
     pub last_repo: Option<String>,
     /// Commits loaded per graph.
     pub graph_limit: usize,
+    /// Repos added with Browse/Clone/Init that live outside the scanned folders.
+    pub extra_repos: Vec<String>,
+    /// How the repo list is grouped: "folder", "custom" or "profile".
+    pub group_mode: String,
+    /// User-made groups, in display order (used when group_mode is "custom").
+    pub custom_groups: Vec<CustomGroup>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CustomGroup {
+    pub id: String,
+    pub name: String,
+    pub repos: Vec<String>,
 }
 
 impl Default for Settings {
@@ -28,6 +42,9 @@ impl Default for Settings {
             pinned: vec![],
             last_repo: None,
             graph_limit: 1500,
+            extra_repos: vec![],
+            group_mode: "folder".into(),
+            custom_groups: vec![],
         }
     }
 }

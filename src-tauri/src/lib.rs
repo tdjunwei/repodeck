@@ -4,6 +4,7 @@ pub mod graph;
 mod repo;
 pub mod status;
 mod profiles;
+mod manage;
 
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
@@ -19,6 +20,9 @@ pub mod smoke {
     }
     pub fn statuses(paths: &[String]) -> Vec<crate::status::RepoStatus> {
         paths.iter().map(|p| crate::status::repo_status(p)).collect()
+    }
+    pub fn gh() -> crate::git::GitResult<crate::manage::GhRepos> {
+        crate::manage::github_repos()
     }
     pub fn profiles() -> crate::git::GitResult<Vec<crate::profiles::Profile>> {
         let home = crate::home_dir();
@@ -169,6 +173,31 @@ fn home_dir() -> std::path::PathBuf {
 }
 
 #[tauri::command]
+async fn clone_repo(url: String, parent: String, name: String) -> GitResult<String> {
+    blocking(move || manage::clone(&url, &parent, &name)).await
+}
+
+#[tauri::command]
+fn suggest_repo_name(url: String) -> Option<String> {
+    manage::repo_name_from_url(&url)
+}
+
+#[tauri::command]
+async fn init_repo(path: String) -> GitResult<String> {
+    blocking(move || manage::init(&path)).await
+}
+
+#[tauri::command]
+async fn find_repo_root(path: String) -> GitResult<Option<String>> {
+    blocking(move || Ok(manage::repo_root(&path))).await
+}
+
+#[tauri::command]
+async fn github_repos() -> GitResult<manage::GhRepos> {
+    blocking(manage::github_repos).await
+}
+
+#[tauri::command]
 async fn list_profiles() -> GitResult<Vec<profiles::Profile>> {
     blocking(|| {
         let home = home_dir();
@@ -240,6 +269,11 @@ pub fn run() {
             pull_request_url,
             repo_identity,
             list_profiles,
+            clone_repo,
+            suggest_repo_name,
+            init_repo,
+            find_repo_root,
+            github_repos,
             save_profile,
             delete_profile,
             open_in,

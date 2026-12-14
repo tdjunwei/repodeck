@@ -1,0 +1,228 @@
+//! Bringing repos into RepoDeck: clone, init, and opening an existing folder.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::git::{self, GitError, GitResult};
+
+/// "https://github.com/org/my-repo.git" -> "my-repo"
+pub fn repo_name_from_url(url: &str) -> Option<String> {
+    let last = url
+        .trim()
+        .trim_end_matches('/')
+        .rsplit(['/', ':'])
+        .next()?
+        .trim_end_matches(".git")
+        .to_string();
+    (!last.is_empty()).then_some(last)
+}
+
+fn check_folder_name(name: &str) -> GitResult<()> {
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') {
+        return Err(GitError::Failed(format!("\"{name}\" is not a valid folder name.")));
+    }
+    Ok(())
+}
+
+fn ok_or_fail(args: &[&str]) -> GitResult<String> {
+    let (code, out) = git::run_plain(args)?;
+    if code != 0 {
+        return Err(GitError::Failed(format!("git {} failed", args.first().unwrap_or(&""))));
+    }
+    Ok(out)
+}
+
+/// Clone `url` into `parent/name`. Returns the new repo path.
+pub fn clone(url: &str, parent: &str, name: &str) -> GitResult<String> {
+    check_folder_name(name)?;
+    let dest = Path::new(parent).join(name);
+    if dest.exists() {
+        return Err(GitError::Failed(format!("{} already exists.", dest.display())));
+    }
+    std::fs::create_dir_all(parent)?;
+    let d = dest.to_string_lossy();
+    ok_or_fail(&["clone", "--", url.trim(), &d])?;
+    Ok(d.into_owned())
+}
+
+/// Create a new repo at `path` (folders are created as needed).
+pub fn init(path: &str) -> GitResult<String> {
+    let p = PathBuf::from(path);
+    if p.join(".git").exists() {
+        return Err(GitError::Failed(format!("{path} is already a git repository.")));
+    }
+    std::fs::create_dir_all(&p)?;
+    ok_or_fail(&["init", "-q", "-b", "main", path])?;
+    Ok(p.to_string_lossy().into_owned())
+}
+
+/// The top folder of the repo containing `path`, if any.
+pub fn repo_root(path: &str) -> Option<String> {
+    git::run(path, &["rev-parse", "--show-toplevel"])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+// ---------------------------------------------------------------- GitHub via gh
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteRepo {
+    pub full_name: String,
+    pub owner: String,
+    pub name: String,
+    pub clone_url: String,
+    pub ssh_url: String,
+    pub private: bool,
+    pub description: Option<String>,
+    pub pushed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GhRepos {
+    pub login: String,
+    pub repos: Vec<RemoteRepo>,
+}
+
+pub fn parse_gh_repos(raw: &str) -> Vec<RemoteRepo> {
+    raw.lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+fn gh_binary() -> &'static str {
+    ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+        .unwrap_or("gh")
+}
+
+fn gh(args: &[&str]) -> GitResult<String> {
+    let out = Command::new(gh_binary())
+        .args(args)
+        .env("GH_PROMPT_DISABLED", "1")
+        .output()
+        .map_err(|_| GitError::Failed("GitHub CLI (gh) is not installed. Install it and run `gh auth login` to browse your GitHub repos.".into()))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(GitError::Failed(format!("gh: {err}\nRun `gh auth login` in Terminal if you are not signed in.")));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Repos the signed-in gh account can see (own, collaborator, organisation member).
+/// RepoDeck never handles the token; gh does.
+pub fn github_repos() -> GitResult<GhRepos> {
+    let login = gh(&["api", "user", "--jq", ".login"])?.trim().to_string();
+    let raw = gh(&[
+        "api",
+        "--paginate",
+        "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member",
+        "--jq",
+        ".[] | {fullName: .full_name, owner: .owner.login, name: .name, cloneUrl: .clone_url, sshUrl: .ssh_url, private: .private, description: .description, pushedAt: .pushed_at}",
+    ])?;
+    Ok(GhRepos { login, repos: parse_gh_repos(&raw) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profiles::testutil::home;
+    use std::process::Command;
+
+    fn make_repo(dir: &std::path::Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        let run = |args: &[&str]| {
+            assert!(Command::new("git").arg("-C").arg(dir).args(args).status().unwrap().success());
+        };
+        run(&["init", "-q", "-b", "main"]);
+        run(&["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--allow-empty", "-m", "first"]);
+    }
+
+    #[test]
+    fn repo_name_from_common_urls() {
+        assert_eq!(repo_name_from_url("https://github.com/org/my-repo.git"), Some("my-repo".into()));
+        assert_eq!(repo_name_from_url("git@github.com:org/my-repo.git"), Some("my-repo".into()));
+        assert_eq!(repo_name_from_url("ssh://git@host:2222/team/app"), Some("app".into()));
+        assert_eq!(repo_name_from_url("https://github.com/org/repo/"), Some("repo".into()));
+        assert_eq!(repo_name_from_url("/local/path/project.git"), Some("project".into()));
+        assert_eq!(repo_name_from_url("   "), None);
+    }
+
+    #[test]
+    fn clone_into_named_folder() {
+        let h = home();
+        let src = h.join("src-repo");
+        make_repo(&src);
+        let dest = clone(&src.to_string_lossy(), &h.join("work").to_string_lossy(), "copy").unwrap();
+        assert_eq!(dest, h.join("work/copy").to_string_lossy());
+        assert!(h.join("work/copy/.git").exists());
+    }
+
+    #[test]
+    fn clone_refuses_existing_destination() {
+        let h = home();
+        let src = h.join("src-repo");
+        make_repo(&src);
+        std::fs::create_dir_all(h.join("work/taken")).unwrap();
+        let err = clone(&src.to_string_lossy(), &h.join("work").to_string_lossy(), "taken").unwrap_err();
+        assert!(err.to_string().contains("already exists"), "{err}");
+    }
+
+    #[test]
+    fn clone_rejects_names_with_slashes() {
+        let h = home();
+        let err = clone("https://example.com/a.git", &h.to_string_lossy(), "../evil").unwrap_err();
+        assert!(err.to_string().contains("folder name"), "{err}");
+    }
+
+    #[test]
+    fn init_creates_repo_with_main_branch() {
+        let h = home();
+        let path = init(&h.join("new/proj").to_string_lossy()).unwrap();
+        assert!(h.join("new/proj/.git").exists());
+        let head = std::fs::read_to_string(h.join("new/proj/.git/HEAD")).unwrap();
+        assert!(head.contains("refs/heads/main"), "{head}");
+        assert_eq!(path, h.join("new/proj").to_string_lossy());
+    }
+
+    #[test]
+    fn init_refuses_an_existing_repo() {
+        let h = home();
+        make_repo(&h.join("r"));
+        let err = init(&h.join("r").to_string_lossy()).unwrap_err();
+        assert!(err.to_string().contains("already a git repository"), "{err}");
+    }
+
+    #[test]
+    fn parses_gh_repo_lines() {
+        let raw = concat!(
+            r#"{"fullName":"Org/api","owner":"Org","name":"api","cloneUrl":"https://github.com/Org/api.git","sshUrl":"git@github.com:Org/api.git","private":true,"description":"API","pushedAt":"2026-12-01T00:00:00Z"}"#,
+            "\n",
+            r#"{"fullName":"me/tool","owner":"me","name":"tool","cloneUrl":"https://github.com/me/tool.git","sshUrl":"git@github.com:me/tool.git","private":false,"description":null,"pushedAt":"2026-11-01T00:00:00Z"}"#,
+            "\n"
+        );
+        let repos = parse_gh_repos(raw);
+        assert_eq!(repos.len(), 2);
+        assert_eq!(repos[0].full_name, "Org/api");
+        assert!(repos[0].private);
+        assert_eq!(repos[1].description, None);
+    }
+
+    #[test]
+    fn repo_root_finds_toplevel_from_subfolder() {
+        let h = home();
+        make_repo(&h.join("r"));
+        std::fs::create_dir_all(h.join("r/a/b")).unwrap();
+        let root = repo_root(&h.join("r/a/b").to_string_lossy()).unwrap();
+        assert_eq!(
+            std::fs::canonicalize(root).unwrap(),
+            std::fs::canonicalize(h.join("r")).unwrap()
+        );
+        assert_eq!(repo_root(&h.join("not-a-repo").to_string_lossy()), None);
+    }
+}
