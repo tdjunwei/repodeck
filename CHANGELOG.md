@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.1 — 2026-12-15
+
+### Added
+- Agents: the branch panel shows Claude Code and Codex sessions in each worktree and what they are
+  doing (working, needs you, your turn, ended); start one or resume a session in Terminal.
+- Right-click a commit: cherry pick, rebase onto it, reset (soft / mixed / hard), create a worktree,
+  create a tag or annotated tag, save as patch, copy the commit's link on origin.
+- Click a stash to see its changes (including new files) and pop, apply or delete it there.
+- Tick files in the commit panel to stage, unstage or discard just those.
+- Typing in the branch filter offers to search the history for the same text.
+
+### Changed
+- Changes in the open repo show within a moment (the folder is watched) instead of after a refresh.
+- New files show a green +; Stage buttons are green and discard buttons red.
+- One hover card in the history (no extra tooltip); clearer close buttons in dialogs.
+
+### Fixed
+- Popping a stash that conflicts reports the conflict and keeps the stash, instead of a confusing
+  "could not write index".
+
 ## 0.4.0 — 2026-12-15
 
 ### Added
