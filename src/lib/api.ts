@@ -288,6 +288,9 @@ export const api = {
   accountProfile: (path: string) => invoke<string | null>("account_profile", { path }),
   revertCommit: (path: string, sha: string) => invoke<string>("revert_commit", { path, sha }),
   rewordCommit: (path: string, sha: string, message: string) => invoke<string>("reword_commit", { path, sha, message }),
+  rewordInfo: (path: string, sha: string) =>
+    invoke<{ after: number; pushed: boolean; blocked: string | null }>("reword_info", { path, sha }),
+  aiMessageForCommit: (path: string, sha: string) => invoke<AiDraft>("ai_message_for_commit", { path, sha }),
   commitPushed: (path: string, sha: string) => invoke<boolean>("commit_pushed", { path, sha }),
   stageFiles: (path: string, files: string[]) => invoke<void>("stage_files", { path, files }),
   unstageFiles: (path: string, files: string[]) => invoke<void>("unstage_files", { path, files }),

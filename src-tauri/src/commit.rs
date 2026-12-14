@@ -88,6 +88,38 @@ fn recommit(repo: &str, original: &str, tree: &str, parents: &[String], message:
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewordInfo {
+    /// Commits after this one that get rebuilt.
+    pub after: usize,
+    pub pushed: bool,
+    /// Why the message can't be changed here, if it can't.
+    pub blocked: Option<String>,
+}
+
+/// What changing a commit's message would do, before the user commits to it.
+pub fn reword_info(repo: &str, sha: &str) -> RewordInfo {
+    let pushed = is_pushed(repo, sha);
+    let head = git::run(repo, &["rev-parse", "HEAD"]).unwrap_or_default().trim().to_string();
+    let target = git::run(repo, &["rev-parse", sha]).unwrap_or_default().trim().to_string();
+    let blocked = |m: &str| RewordInfo { after: 0, pushed, blocked: Some(m.into()) };
+    if target == head && !head.is_empty() {
+        return RewordInfo { after: 0, pushed, blocked: None };
+    }
+    if !git::succeeds(repo, &["symbolic-ref", "-q", "HEAD"]) {
+        return blocked("Check out a branch first (HEAD is detached).");
+    }
+    if !git::succeeds(repo, &["merge-base", "--is-ancestor", &target, "HEAD"]) {
+        return blocked("Only commits on the checked-out branch can be edited.");
+    }
+    let lines = git::run(repo, &["rev-list", "--parents", &format!("{target}..HEAD")]).unwrap_or_default();
+    if lines.lines().any(|l| l.split_whitespace().count() > 2) {
+        return blocked("A merge commit comes after this one, so its message can't be changed without flattening history.");
+    }
+    RewordInfo { after: lines.lines().count(), pushed, blocked: None }
+}
+
 /// Change a commit's message. The last commit is amended (staged changes stay
 /// staged); an older one is rewritten together with the commits after it, with
 /// the same files and authors, without touching the working tree.
@@ -262,6 +294,19 @@ mod tests {
         git(&r, &["-c", "commit.gpgsign=false", "merge", "-q", "--no-edit", "side"]);
         let err = reword(&r, &one, "x").unwrap_err().to_string();
         assert!(err.contains("merge"), "{err}");
+    }
+
+    #[test]
+    fn reword_info_counts_the_commits_that_get_rebuilt() {
+        let r = repo();
+        let one = commit_file(&r, "a.txt", "1", "one");
+        commit_file(&r, "a.txt", "2", "two");
+        let three = commit_file(&r, "a.txt", "3", "three");
+        let i = reword_info(&r, &one);
+        assert_eq!((i.after, i.blocked.is_none()), (2, true));
+        assert_eq!(reword_info(&r, &three).after, 0);
+        git(&r, &["switch", "-q", "--detach", "HEAD"]);
+        assert!(reword_info(&r, &one).blocked.is_some(), "detached");
     }
 
     #[test]

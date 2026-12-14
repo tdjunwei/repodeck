@@ -29,7 +29,7 @@
   import CreatePullDialog from "./CreatePullDialog.svelte";
   import TagsSection from "./TagsSection.svelte";
   import CommitPanel from "./CommitPanel.svelte";
-  import RewordDialog from "./RewordDialog.svelte";
+  import CommitMessage from "./CommitMessage.svelte";
   import ReleaseDetail from "./ReleaseDetail.svelte";
   import type { Release, Tag } from "./api";
 
@@ -60,7 +60,12 @@
   let pullShown = $state<number | null>(null);
   let pullReload = $state(0);
   let newPull = $state<{ base: string; head: string; title: string } | null>(null);
-  let rewording = $state<{ sha: string; isHead: boolean } | null>(null);
+  // the detail pane's message is being edited
+  let editingMessage = $state(false);
+  $effect(() => {
+    void selected;
+    untrack(() => (editingMessage = false));
+  });
 
   async function revertCommit(sha: string, subject: string) {
     const pushed = await api.commitPushed(path, sha).catch(() => false);
@@ -490,8 +495,12 @@
     const items: MenuItem[] = [
       { label: "Create branch here…", run: () => newBranch(sha) },
       {
-        label: "Edit commit message…",
-        run: () => (rewording = { sha, isHead: sha === status?.branch.oid }),
+        label: "Edit commit message",
+        run: () => {
+          selected = sha;
+          // after the detail pane has switched to this commit
+          setTimeout(() => (editingMessage = true), 0);
+        },
       },
       { label: "Revert this commit…", run: () => revertCommit(sha, row.commit.subject) },
       { label: "Checkout this commit (detached)", run: () => app.run(path, `Checkout ${sha.slice(0, 7)}`, "checkoutCommit", [sha]) },
@@ -932,10 +941,16 @@
         />
       {:else if detail}
         <div class="d-head">
-          <div class="subject">{detail.message.split("\n")[0]}</div>
-          {#if detail.message.includes("\n")}
-            <pre class="body-text">{detail.message.split("\n").slice(1).join("\n").trim()}</pre>
-          {/if}
+          <CommitMessage
+            {path}
+            sha={detail.sha}
+            message={detail.message}
+            bind:editing={editingMessage}
+            ondone={async () => {
+              await app.refreshOne(path);
+              app.version++;
+            }}
+          />
           <div class="who">
             <Avatar name={detail.author} email={detail.email} picture={pictureOf(detail.email)} size={36} />
             <div>
@@ -973,21 +988,6 @@
     <div class="ghost" style="left:{drag.x + 12}px; top:{drag.y + 8}px">{drag.ref.name}</div>
   {/if}
 </section>
-
-{#if rewording}
-  <RewordDialog
-    {path}
-    sha={rewording.sha}
-    isHead={rewording.isHead}
-    onclose={() => (rewording = null)}
-    ondone={async () => {
-      rewording = null;
-      app.toast("success", "Commit message changed");
-      await app.refreshOne(path);
-      app.version++;
-    }}
-  />
-{/if}
 
 {#if newPull}
   <CreatePullDialog

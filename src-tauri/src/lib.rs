@@ -353,6 +353,17 @@ async fn reword_commit(path: String, sha: String, message: String) -> GitResult<
 }
 
 #[tauri::command]
+async fn reword_info(path: String, sha: String) -> GitResult<commit::RewordInfo> {
+    blocking(move || Ok(commit::reword_info(&path, &sha))).await
+}
+
+#[tauri::command]
+async fn ai_message_for_commit(state: State<'_, AppState>, path: String, sha: String) -> GitResult<ai::Drafted> {
+    let s = settings_now(&state);
+    blocking(move || ai::message_for_commit(&s, &path, &sha)).await
+}
+
+#[tauri::command]
 async fn commit_pushed(path: String, sha: String) -> GitResult<bool> {
     blocking(move || Ok(commit::is_pushed(&path, &sha))).await
 }
@@ -519,6 +530,8 @@ pub fn run() {
             revert_commit,
             reword_commit,
             commit_pushed,
+            reword_info,
+            ai_message_for_commit,
             ai_status,
             ai_set_key,
             ai_test,

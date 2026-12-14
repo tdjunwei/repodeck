@@ -571,6 +571,29 @@ BRANCH: {}\n\nHISTORY (newest first, separated by ---):\n{}\n\nSTAGED FILES:\n{}
     Ok(Drafted { title, body, sent: Sent::of(provider, f) })
 }
 
+/// A new message for an existing commit, from what it changed.
+pub fn message_for_commit(s: &Settings, repo: &str, sha: &str) -> GitResult<Drafted> {
+    allowed(s, repo)?;
+    let diff = git::run(repo, &["-c", "core.quotePath=false", "show", "--format=", "--no-color", "--no-ext-diff", "--first-parent", sha])?;
+    let f = filter_diff(&diff, &s.ai_excludes, DIFF_BUDGET);
+    let current = git::run(repo, &["log", "-1", "--format=%B", sha]).unwrap_or_default();
+    let stat = git::run(repo, &["show", "--format=", "--stat", "--no-color", "--first-parent", sha]).unwrap_or_default();
+    let prompt = format!(
+        "Rewrite the message of this existing git commit so it describes what the change does and why.\n\
+Match this repository's own style shown under HISTORY: its language, prefixes (e.g. feat:, fix:), tense and capitalisation.\n\
+Output only the message: a summary line under 72 characters, then, when it helps, a blank line and a short body wrapped at 72. {NO_AI_MARKS}\n\n\
+CURRENT MESSAGE:\n{}\n\nHISTORY (newest first, separated by ---):\n{}\n\nFILES:\n{}\nDIFF{}:\n{}",
+        current.trim(),
+        history(repo, 15),
+        stat,
+        if f.truncated { " (cut to fit)" } else { "" },
+        f.text
+    );
+    let (out, provider) = complete(s, &prompt)?;
+    let (title, body) = parse_message(&out);
+    Ok(Drafted { title, body, sent: Sent::of(provider, f) })
+}
+
 fn pr_template(repo: &str) -> Option<String> {
     let names = [
         ".github/pull_request_template.md",
