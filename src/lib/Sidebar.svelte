@@ -8,6 +8,7 @@
   import InputDialog from "./InputDialog.svelte";
   import CloneDialog from "./CloneDialog.svelte";
   import InitDialog from "./InitDialog.svelte";
+  import Icon from "./Icon.svelte";
 
   let { onsettings }: { onsettings: () => void } = $props();
 
@@ -264,8 +265,12 @@
     <div class="summary">
       <span class="muted small">{totals.dirty} dirty · {totals.behind} behind · {totals.ahead} ahead</span>
       <span class="spacer"></span>
-      <button class="mini" onclick={() => ui.setAll(allKeys, false)} title="Expand all groups">⊞</button>
-      <button class="mini" onclick={() => ui.setAll(allKeys, true)} title="Collapse all groups">⊟</button>
+      <button class="mini" onclick={() => ui.setAll(allKeys, false)} title="Expand all groups"
+        ><Icon name="expand" size={12} /> Expand</button
+      >
+      <button class="mini" onclick={() => ui.setAll(allKeys, true)} title="Collapse all groups"
+        ><Icon name="collapse" size={12} /> Collapse</button
+      >
     </div>
   </div>
 

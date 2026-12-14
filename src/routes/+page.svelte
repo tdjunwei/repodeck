@@ -22,6 +22,8 @@
 
   onMount(() => {
     app.init();
+    // look for a new version shortly after start, quietly
+    setTimeout(() => app.checkForUpdates(true), 5000);
   });
 
   function onFocus() {
@@ -77,6 +79,20 @@
   />
 {/if}
 
+{#if app.update}
+  <div class="update">
+    <div>
+      <strong>RepoDeck {app.update.version}</strong> is available.
+      {#if app.updateState === "downloading"}<span class="muted">Downloading… {app.updateProgress}%</span>{/if}
+      {#if app.updateState === "error" && app.updateMessage}<div class="err">{app.updateMessage}</div>{/if}
+    </div>
+    <button class="primary" onclick={() => app.installUpdate()} disabled={app.updateState === "downloading"}>
+      Install &amp; restart
+    </button>
+    <button onclick={() => (app.update = null)} title="Later">Later</button>
+  </div>
+{/if}
+
 <div class="toasts">
   {#each app.toasts as t (t.id)}
     <button class="toast {t.kind}" onclick={() => app.dismiss(t.id)}>{t.text}</button>
@@ -108,6 +124,30 @@
     color: var(--fg);
     font-weight: 700;
     margin: 0 0 6px;
+  }
+  .update {
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 18px;
+    z-index: 85;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px 10px 16px;
+    border-radius: 10px;
+    background: var(--menu-bg);
+    border: 1px solid var(--accent);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    font-size: 13px;
+  }
+  .update .muted {
+    color: var(--muted);
+    margin-left: 6px;
+  }
+  .update .err {
+    color: var(--bad);
+    font-size: 12px;
   }
   .toasts {
     position: fixed;

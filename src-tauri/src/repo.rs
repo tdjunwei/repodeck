@@ -393,6 +393,11 @@ fn web_base(url: &str) -> Option<String> {
     let url = url.trim().trim_end_matches('/').trim_end_matches(".git");
     if let Some(rest) = url.strip_prefix("git@") {
         let (host, path) = rest.split_once(':')?;
+        if host == "ssh.dev.azure.com" {
+            let mut parts = path.trim_start_matches("v3/").splitn(3, '/');
+            let (org, proj, repo) = (parts.next()?, parts.next()?, parts.next()?);
+            return Some(format!("https://dev.azure.com/{org}/{proj}/_git/{repo}"));
+        }
         return Some(format!("https://{host}/{path}"));
     }
     if let Some(rest) = url.strip_prefix("ssh://") {
@@ -410,13 +415,48 @@ fn web_base(url: &str) -> Option<String> {
     None
 }
 
-/// GitHub compare URL that opens the "new pull request" page.
+fn encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The hosting service's "new pull/merge request" page for `head` into `base`.
+/// GitHub-style compare pages also cover Gitea, Forgejo and GitHub Enterprise.
+fn review_url(web: &str, base: &str, head: &str) -> String {
+    let host = web
+        .split_once("://")
+        .map(|(_, r)| r.split('/').next().unwrap_or(""))
+        .unwrap_or("")
+        .to_lowercase();
+    if host.contains("gitlab") {
+        format!(
+            "{web}/-/merge_requests/new?merge_request%5Bsource_branch%5D={}&merge_request%5Btarget_branch%5D={}",
+            encode(head),
+            encode(base)
+        )
+    } else if host.contains("bitbucket") {
+        format!("{web}/pull-requests/new?source={}&dest={}", encode(head), encode(base))
+    } else if host == "dev.azure.com" || host.ends_with(".visualstudio.com") {
+        format!("{web}/pullrequestcreate?sourceRef={}&targetRef={}", encode(head), encode(base))
+    } else {
+        format!("{web}/compare/{base}...{head}?expand=1")
+    }
+}
+
+/// URL that opens the "new pull/merge request" page on the remote's hosting service.
 pub fn pull_request_url(repo: &str, base_ref: &str, head_ref: &str) -> GitResult<String> {
     let strip = |r: &str| r.split_once('/').map(|(_, b)| b.to_string()).unwrap_or_else(|| r.to_string());
     let remote = base_ref.split_once('/').map(|(r, _)| r).unwrap_or("origin");
     let url = git::run(repo, &["remote", "get-url", remote])?;
     let base = web_base(&url).ok_or_else(|| GitError::Failed(format!("cannot read remote URL '{}'", url.trim())))?;
-    Ok(format!("{base}/compare/{}...{}?expand=1", strip(base_ref), strip(head_ref)))
+    Ok(review_url(&base, &strip(base_ref), &strip(head_ref)))
 }
 
 // ---------------------------------------------------------------- open elsewhere
@@ -446,6 +486,48 @@ pub fn display_name(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_url_per_host() {
+        let gh = review_url("https://github.com/Org/app", "main", "feature/x");
+        assert_eq!(gh, "https://github.com/Org/app/compare/main...feature/x?expand=1");
+
+        let gl = review_url("https://gitlab.com/group/sub/app", "main", "fix");
+        assert_eq!(
+            gl,
+            "https://gitlab.com/group/sub/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=fix&merge_request%5Btarget_branch%5D=main"
+        );
+
+        let self_gl = review_url("https://gitlab.company.dev/team/app", "develop", "f");
+        assert!(self_gl.starts_with("https://gitlab.company.dev/team/app/-/merge_requests/new?"), "{self_gl}");
+
+        let bb = review_url("https://bitbucket.org/team/app", "main", "fix");
+        assert_eq!(bb, "https://bitbucket.org/team/app/pull-requests/new?source=fix&dest=main");
+
+        let az = review_url("https://dev.azure.com/org/proj/_git/app", "main", "fix");
+        assert_eq!(
+            az,
+            "https://dev.azure.com/org/proj/_git/app/pullrequestcreate?sourceRef=fix&targetRef=main"
+        );
+
+        // anything else (Gitea, Forgejo, self-hosted GitHub) uses the GitHub-style compare page
+        let gitea = review_url("https://gitea.example.com/team/app", "main", "fix");
+        assert_eq!(gitea, "https://gitea.example.com/team/app/compare/main...fix?expand=1");
+    }
+
+    #[test]
+    fn review_url_escapes_branch_names() {
+        let gl = review_url("https://gitlab.com/g/app", "main", "feat/a b#1");
+        assert!(gl.contains("source_branch%5D=feat%2Fa%20b%231"), "{gl}");
+    }
+
+    #[test]
+    fn azure_ssh_remote_maps_to_web_url() {
+        assert_eq!(
+            web_base("git@ssh.dev.azure.com:v3/org/proj/app").as_deref(),
+            Some("https://dev.azure.com/org/proj/_git/app")
+        );
+    }
 
     #[test]
     fn web_base_handles_common_remote_forms() {

@@ -587,8 +587,14 @@
       <nav class="branches" style="width:{ui.layout.branchesW}px">
         <div class="b-tools">
           <input class="b-filter" placeholder="Filter branches…" bind:value={branchFilter} />
-          <button class="mini" title="Expand all" onclick={() => ui.setAll(branchKeys, false)}>⊞</button>
-          <button class="mini" title="Collapse all" onclick={() => ui.setAll(branchKeys, true)}>⊟</button>
+          <div class="b-fold">
+            <button class="mini" title="Expand all sections" onclick={() => ui.setAll(branchKeys, false)}
+              ><Icon name="expand" size={12} /> Expand</button
+            >
+            <button class="mini" title="Collapse all sections" onclick={() => ui.setAll(branchKeys, true)}
+              ><Icon name="collapse" size={12} /> Collapse</button
+            >
+          </div>
         </div>
         <div class="b-list">
           {#each sections as sec (sec.key)}
@@ -992,12 +998,19 @@
   }
   .b-tools {
     display: flex;
-    gap: 4px;
+    flex-direction: column;
+    gap: 6px;
     padding: 8px;
     border-bottom: 1px solid var(--line);
   }
-  .b-filter {
+  .b-fold {
+    display: flex;
+    gap: 4px;
+  }
+  .b-fold .mini {
     flex: 1;
+  }
+  .b-filter {
     min-width: 0;
     padding: 4px 8px;
     font-size: 12px;

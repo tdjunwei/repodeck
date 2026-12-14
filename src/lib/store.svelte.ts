@@ -1,3 +1,5 @@
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import { api, errorText, type Profile, type RepoStatus, type Settings } from "./api";
 
 export interface Toast {
@@ -16,11 +18,16 @@ class AppStore {
   busy = $state<Record<string, string>>({}); // repo path -> what is running
   toasts = $state<Toast[]>([]);
   profiles = $state<Profile[]>([]);
+  /** A newer version found by the updater, and what the install is doing. */
+  update = $state<{ version: string; notes?: string; handle: Update } | null>(null);
+  updateState = $state<"idle" | "checking" | "downloading" | "error">("idle");
+  updateProgress = $state(0);
+  updateMessage = $state<string | null>(null);
   /** Settings dialog: which tab, and which profile to select. */
-  settingsOpen = $state<{ tab: "folders" | "profiles"; profileId?: string; origin?: string } | null>(null);
+  settingsOpen = $state<{ tab: "folders" | "profiles" | "about"; profileId?: string; origin?: string } | null>(null);
 
   /** origin: the config file a repo's identity really comes from, when it is not a profile. */
-  openSettings(tab: "folders" | "profiles", profileId?: string, origin?: string) {
+  openSettings(tab: "folders" | "profiles" | "about", profileId?: string, origin?: string) {
     this.settingsOpen = { tab, profileId, origin };
   }
   /** True while a file diff fills the centre; the repo list folds away. */
@@ -49,6 +56,42 @@ class AppStore {
       this.toast("error", errorText(e));
     } finally {
       this.scanning = false;
+    }
+  }
+
+  /** silent: on startup, stay quiet when offline or when no release exists yet. */
+  async checkForUpdates(silent = false) {
+    this.updateState = "checking";
+    this.updateMessage = null;
+    try {
+      const u = await check();
+      this.update = u ? { version: u.version, notes: u.body ?? undefined, handle: u } : null;
+      this.updateState = "idle";
+      if (!u && !silent) this.updateMessage = "You're on the latest version.";
+    } catch (e) {
+      this.updateState = silent ? "idle" : "error";
+      if (!silent) this.updateMessage = `Couldn't check for updates: ${errorText(e)}`;
+    }
+  }
+
+  async installUpdate() {
+    if (!this.update) return;
+    this.updateState = "downloading";
+    this.updateProgress = 0;
+    let total = 0;
+    let done = 0;
+    try {
+      await this.update.handle.downloadAndInstall((ev) => {
+        if (ev.event === "Started") total = ev.data.contentLength ?? 0;
+        else if (ev.event === "Progress") {
+          done += ev.data.chunkLength;
+          this.updateProgress = total ? Math.round((done / total) * 100) : 0;
+        }
+      });
+      await relaunch();
+    } catch (e) {
+      this.updateState = "error";
+      this.updateMessage = `Update failed: ${errorText(e)}`;
     }
   }
 

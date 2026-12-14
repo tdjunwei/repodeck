@@ -3,13 +3,17 @@
   import { untrack } from "svelte";
   import { app } from "./store.svelte";
   import ProfilesPanel from "./ProfilesPanel.svelte";
+  import { getVersion } from "@tauri-apps/api/app";
+
+  let version = $state("");
+  getVersion().then((v) => (version = v));
 
   let {
     tab: initialTab = "folders",
     profileId,
     origin,
     onclose,
-  }: { tab?: "folders" | "profiles"; profileId?: string; origin?: string; onclose: () => void } = $props();
+  }: { tab?: "folders" | "profiles" | "about"; profileId?: string; origin?: string; onclose: () => void } = $props();
 
   let tab = $state(untrack(() => initialTab));
   let roots = $state<string[]>([...(app.settings?.roots ?? [])]);
@@ -42,6 +46,7 @@
       <div class="tabs">
         <button class:on={tab === "folders"} onclick={() => (tab = "folders")}>Folders</button>
         <button class:on={tab === "profiles"} onclick={() => (tab = "profiles")}>Profiles</button>
+        <button class:on={tab === "about"} onclick={() => (tab = "about")}>About</button>
       </div>
       <button class="close" onclick={onclose} title="Close (Esc)">✕</button>
     </div>
@@ -72,8 +77,22 @@
         <button onclick={onclose}>Cancel</button>
         <button class="primary" onclick={save} disabled={!roots.length}>Save & rescan</button>
       </div>
-    {:else}
+    {:else if tab === "profiles"}
       <ProfilesPanel initialId={profileId} {origin} />
+    {:else}
+      <div class="about">
+        <div class="ver">RepoDeck <strong>{version}</strong></div>
+        <p class="label">Updates are checked automatically a few seconds after start.</p>
+        <div class="actions start">
+          <button onclick={() => app.checkForUpdates(false)} disabled={app.updateState === "checking"}>
+            {app.updateState === "checking" ? "Checking…" : "Check for updates"}
+          </button>
+          {#if app.update}
+            <button class="primary" onclick={() => app.installUpdate()}>Install {app.update.version} &amp; restart</button>
+          {/if}
+        </div>
+        {#if app.updateMessage}<p class="label">{app.updateMessage}</p>{/if}
+      </div>
     {/if}
   </div>
 </div>
@@ -157,5 +176,16 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
+  }
+  .actions.start {
+    justify-content: flex-start;
+  }
+  .about {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .ver {
+    font-size: 15px;
   }
 </style>
