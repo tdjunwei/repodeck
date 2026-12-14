@@ -2,11 +2,11 @@
 //! plus the identity in each included file. Everything is read and written
 //! through `git config --file`, never by editing config text.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
-use crate::git::{self, GitResult};
+use crate::git::{self, GitError, GitResult};
 
 pub const GITHUB_USER_KEY: &str = "credential.https://github.com.username";
 
@@ -136,6 +136,179 @@ pub fn list(global: &Path, home: &Path) -> GitResult<Vec<Profile>> {
     Ok(out)
 }
 
+// ---------------------------------------------------------------- writing
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileInput {
+    /// None creates a new profile; the global config path edits the Default profile.
+    pub id: Option<String>,
+    pub label: String,
+    /// Empty strings mean "unset".
+    pub user_name: String,
+    pub user_email: String,
+    pub github_user: String,
+    pub folders: Vec<String>,
+}
+
+pub fn slug(label: &str) -> String {
+    let mut out = String::new();
+    for ch in label.trim().to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+fn git_file(file: &Path, args: &[&str]) -> GitResult<()> {
+    let f = file.to_string_lossy();
+    let mut all = vec!["config", "--file", f.as_ref()];
+    all.extend_from_slice(args);
+    let (code, _) = git::run_plain(&all)?;
+    if code != 0 {
+        return Err(GitError::Failed(format!("git config {} failed", args.join(" "))));
+    }
+    Ok(())
+}
+
+fn set_or_unset(file: &Path, key: &str, value: &str) -> GitResult<()> {
+    let value = value.trim();
+    if value.is_empty() {
+        if file_get(file, key)?.is_some() {
+            git_file(file, &["--unset-all", key])?;
+        }
+        Ok(())
+    } else {
+        git_file(file, &["--replace-all", key, value])
+    }
+}
+
+fn require_writable(file: &Path, home: &Path) -> GitResult<()> {
+    if writable(file) {
+        Ok(())
+    } else {
+        Err(GitError::Failed(format!(
+            "RepoDeck can't write {}. It is probably owned by another user; run this in Terminal and try again:\n  sudo chown $(whoami) \"{}\"",
+            display(file, home),
+            file.display()
+        )))
+    }
+}
+
+fn backup(file: &Path) -> GitResult<()> {
+    if file.exists() {
+        let mut bak = file.as_os_str().to_owned();
+        bak.push(".repodeck-bak");
+        std::fs::copy(file, PathBuf::from(bak))?;
+    }
+    Ok(())
+}
+
+fn normalize_folders(folders: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for f in folders {
+        let f = f.trim().trim_end_matches('/').to_string();
+        if !f.is_empty() && !out.contains(&f) {
+            out.push(f);
+        }
+    }
+    out
+}
+
+fn include_key(folder: &str) -> String {
+    format!("includeIf.gitdir:{folder}/.path")
+}
+
+fn find(global: &Path, home: &Path, id: &str) -> GitResult<Profile> {
+    list(global, home)?
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or_else(|| GitError::Failed(format!("profile {id} not found")))
+}
+
+pub fn save(global: &Path, home: &Path, input: &ProfileInput) -> GitResult<Profile> {
+    let global_id = global.to_string_lossy().into_owned();
+
+    // Default profile: only the global identity values.
+    if input.id.as_deref() == Some(global_id.as_str()) {
+        require_writable(global, home)?;
+        backup(global)?;
+        set_or_unset(global, "user.name", &input.user_name)?;
+        set_or_unset(global, "user.email", &input.user_email)?;
+        set_or_unset(global, GITHUB_USER_KEY, &input.github_user)?;
+        return find(global, home, &global_id);
+    }
+
+    let folders = normalize_folders(&input.folders);
+    // a profile is its includeIf entries; without a folder it would apply nowhere and vanish
+    if folders.is_empty() {
+        return Err(GitError::Failed("Add at least one folder for this profile.".into()));
+    }
+    let (file, value, current) = match &input.id {
+        None => {
+            let s = slug(&input.label);
+            if s.is_empty() {
+                return Err(GitError::Failed("Give the profile a name.".into()));
+            }
+            let file = home.join(format!(".gitconfig-{s}"));
+            if file.exists() {
+                return Err(GitError::Failed(format!("{} already exists.", display(&file, home))));
+            }
+            (file, format!("~/.gitconfig-{s}"), vec![])
+        }
+        Some(id) => {
+            let file = PathBuf::from(id);
+            // keep whatever spelling the existing includeIf entries use
+            let value = includes(global)?
+                .into_iter()
+                .find(|(_, v)| expand(v, home, global) == file)
+                .map(|(_, v)| v)
+                .unwrap_or_else(|| display(&file, home));
+            let current = find(global, home, id)?.folders;
+            (file, value, current)
+        }
+    };
+
+    require_writable(&file, home)?;
+    require_writable(global, home)?;
+    backup(&file)?;
+    backup(global)?;
+
+    set_or_unset(&file, "user.name", &input.user_name)?;
+    set_or_unset(&file, "user.email", &input.user_email)?;
+    set_or_unset(&file, GITHUB_USER_KEY, &input.github_user)?;
+    if !file.exists() {
+        std::fs::write(&file, "")?;
+    }
+
+    for f in current.iter().filter(|f| !folders.contains(f)) {
+        git_file(global, &["--fixed-value", "--unset-all", &include_key(f), &value])?;
+    }
+    for f in folders.iter().filter(|f| !current.contains(f)) {
+        git_file(global, &["--add", &include_key(f), &value])?;
+    }
+    find(global, home, &file.to_string_lossy())
+}
+
+/// Remove a profile's includeIf entries. The profile file itself stays on disk.
+pub fn delete(global: &Path, home: &Path, id: &str) -> GitResult<()> {
+    if id == global.to_string_lossy() {
+        return Err(GitError::Failed("The Default profile can't be deleted.".into()));
+    }
+    require_writable(global, home)?;
+    backup(global)?;
+    let file = PathBuf::from(id);
+    for (cond, value) in includes(global)? {
+        if expand(&value, home, global) == file {
+            git_file(global, &["--fixed-value", "--unset-all", &format!("includeIf.{cond}.path"), &value])?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) mod testutil {
     use std::path::{Path, PathBuf};
@@ -253,5 +426,129 @@ mod tests {
             global_config_path_from(&h, Some("/tmp/other".into())),
             std::path::PathBuf::from("/tmp/other")
         );
+    }
+
+    fn input(id: Option<String>, label: &str, email: &str, gh: &str, folders: Vec<String>) -> ProfileInput {
+        ProfileInput {
+            id,
+            label: label.into(),
+            user_name: "Client".into(),
+            user_email: email.into(),
+            github_user: gh.into(),
+            folders,
+        }
+    }
+
+    #[test]
+    fn slug_makes_a_safe_file_suffix() {
+        assert_eq!(slug("Client A / Prod"), "client-a-prod");
+        assert_eq!(slug("  Work  "), "work");
+    }
+
+    #[test]
+    fn creates_profile_file_and_include() {
+        let h = home();
+        let global = h.join(".gitconfig");
+        let folder = h.join("clients/a");
+        let p = save(&global, &h, &input(None, "Client A", "a@x", "a-gh", vec![folder.to_string_lossy().into()])).unwrap();
+
+        let file = h.join(".gitconfig-client-a");
+        assert_eq!(p.id, file.to_string_lossy());
+        assert_eq!(get(&file, "user.email").as_deref(), Some("a@x"));
+        assert_eq!(get(&file, GITHUB_USER_KEY).as_deref(), Some("a-gh"));
+        let key = format!("includeIf.gitdir:{}/.path", folder.display());
+        assert_eq!(get(&global, &key).as_deref(), Some("~/.gitconfig-client-a"));
+        assert_eq!(list(&global, &h).unwrap()[1].folders, vec![folder.to_string_lossy().to_string()]);
+    }
+
+    #[test]
+    fn profile_needs_a_folder() {
+        let h = home();
+        let global = h.join(".gitconfig");
+        let err = save(&global, &h, &input(None, "lonely", "l@x", "", vec![])).unwrap_err();
+        assert!(err.to_string().contains("at least one folder"), "{err}");
+        assert!(!h.join(".gitconfig-lonely").exists(), "nothing is written");
+    }
+
+    #[test]
+    fn creating_over_an_existing_file_is_refused() {
+        let h = home();
+        let global = h.join(".gitconfig");
+        std::fs::write(h.join(".gitconfig-taken"), "").unwrap();
+        let dir = h.join("t").to_string_lossy().to_string();
+        let err = save(&global, &h, &input(None, "taken", "t@x", "", vec![dir])).unwrap_err();
+        assert!(err.to_string().contains("already exists"), "{err}");
+    }
+
+    #[test]
+    fn edit_moves_folders_and_unsets_empty_github_user() {
+        let h = home();
+        let global = h.join(".gitconfig");
+        let a = h.join("a").to_string_lossy().to_string();
+        let b = h.join("b").to_string_lossy().to_string();
+        let p = save(&global, &h, &input(None, "c", "c@x", "c-gh", vec![a.clone()])).unwrap();
+        let p = save(&global, &h, &input(Some(p.id), "c", "c2@x", "", vec![b.clone()])).unwrap();
+
+        assert_eq!(p.folders, vec![b.clone()]);
+        assert_eq!(p.user_email.as_deref(), Some("c2@x"));
+        assert_eq!(p.github_user, None);
+        assert_eq!(get(&global, &format!("includeIf.gitdir:{a}/.path")), None);
+        assert_eq!(get(&global, &format!("includeIf.gitdir:{b}/.path")).as_deref(), Some("~/.gitconfig-c"));
+    }
+
+    #[test]
+    fn folder_paths_always_get_a_trailing_slash() {
+        let h = home();
+        let global = h.join(".gitconfig");
+        let f = h.join("x").to_string_lossy().to_string();
+        save(&global, &h, &input(None, "x", "x@x", "", vec![format!("{f}/")])).unwrap();
+        assert!(get(&global, &format!("includeIf.gitdir:{f}/.path")).is_some());
+        assert!(get(&global, &format!("includeIf.gitdir:{f}//.path")).is_none());
+    }
+
+    #[test]
+    fn editing_default_changes_global_identity_only() {
+        let h = home();
+        let global = h.join(".gitconfig");
+        set(&global, "user.name", "Old");
+        let id = global.to_string_lossy().to_string();
+        save(&global, &h, &input(Some(id), "Default", "new@x", "me-gh", vec![])).unwrap();
+        assert_eq!(get(&global, "user.email").as_deref(), Some("new@x"));
+        assert_eq!(get(&global, GITHUB_USER_KEY).as_deref(), Some("me-gh"));
+    }
+
+    #[test]
+    fn delete_removes_includes_keeps_file() {
+        let h = home();
+        let global = h.join(".gitconfig");
+        let f = h.join("d").to_string_lossy().to_string();
+        let p = save(&global, &h, &input(None, "d", "d@x", "", vec![f.clone()])).unwrap();
+        delete(&global, &h, &p.id).unwrap();
+        assert_eq!(get(&global, &format!("includeIf.gitdir:{f}/.path")), None);
+        assert!(std::path::Path::new(&p.id).exists(), "profile file is left on disk");
+        assert_eq!(list(&global, &h).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn backup_written_before_change() {
+        let h = home();
+        let global = h.join(".gitconfig");
+        set(&global, "user.name", "Before");
+        save(&global, &h, &input(None, "e", "e@x", "", vec![h.join("e").to_string_lossy().into()])).unwrap();
+        let bak = std::fs::read_to_string(h.join(".gitconfig.repodeck-bak")).unwrap();
+        assert!(bak.contains("Before") && !bak.contains("includeIf"));
+    }
+
+    #[test]
+    fn unwritable_file_error_suggests_chown() {
+        use std::os::unix::fs::PermissionsExt;
+        let h = home();
+        let global = h.join(".gitconfig");
+        let dir = h.join("ro").to_string_lossy().to_string();
+        let p = save(&global, &h, &input(None, "ro", "r@x", "", vec![dir.clone()])).unwrap();
+        std::fs::set_permissions(&p.id, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let err = save(&global, &h, &input(Some(p.id.clone()), "ro", "r2@x", "", vec![dir])).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("sudo chown") && msg.contains(".gitconfig-ro"), "{msg}");
     }
 }

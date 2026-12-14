@@ -178,6 +178,24 @@ async fn list_profiles() -> GitResult<Vec<profiles::Profile>> {
 }
 
 #[tauri::command]
+async fn save_profile(input: profiles::ProfileInput) -> GitResult<profiles::Profile> {
+    blocking(move || {
+        let home = home_dir();
+        profiles::save(&profiles::global_config_path(&home), &home, &input)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_profile(id: String) -> GitResult<()> {
+    blocking(move || {
+        let home = home_dir();
+        profiles::delete(&profiles::global_config_path(&home), &home, &id)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn repo_identity(path: String) -> GitResult<repo::Identity> {
     blocking(move || Ok(repo::identity(&path))).await
 }
@@ -222,6 +240,8 @@ pub fn run() {
             pull_request_url,
             repo_identity,
             list_profiles,
+            save_profile,
+            delete_profile,
             open_in,
             repo_name,
         ])
