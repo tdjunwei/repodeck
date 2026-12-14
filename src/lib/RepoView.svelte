@@ -1,0 +1,1413 @@
+<script lang="ts">
+  import { untrack } from "svelte";
+  import { ask } from "@tauri-apps/plugin-dialog";
+  import { openUrl } from "@tauri-apps/plugin-opener";
+  import {
+    api,
+    errorText,
+    formatDate,
+    relativeTime,
+    type Branch,
+    type ChangedFile,
+    type CommitDetail,
+    type Graph,
+    type GraphRow,
+    type Identity,
+  } from "./api";
+  import { app } from "./store.svelte";
+  import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import DiffView from "./DiffView.svelte";
+  import InputDialog from "./InputDialog.svelte";
+  import { dropOnBranch, dropOnCommit, type ActionSpec, type Ref } from "./dropActions";
+  import { groupRefs, type RefGroup } from "./refs";
+  import { ui } from "./ui.svelte";
+  import Splitter from "./Splitter.svelte";
+  import Icon from "./Icon.svelte";
+
+  let { path }: { path: string } = $props();
+
+  const ROW = 34;
+  const LANE = 18;
+  const COLORS = ["#4fa3ff", "#f5a524", "#3ccf8e", "#e45ba8", "#9b7bff", "#2ad1d1", "#ff6b5b", "#c4d14a"];
+
+  let graph = $state<Graph | null>(null);
+  let identity = $state<Identity | null>(null);
+  let branches = $state<Branch[]>([]);
+  let loadError = $state<string | null>(null);
+  let loading = $state(false);
+
+  // selection: "WIP" or a commit sha
+  let selected = $state<string | null>(null);
+  let detail = $state<CommitDetail | null>(null);
+  let selectedFile = $state<{ path: string; orig: string | null; untracked?: boolean } | null>(null);
+  let diff = $state<string | null>(null);
+  let diffLoading = $state(false);
+
+  let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  let input = $state<{ title: string; placeholder: string; confirm: string; submit: (v: string) => void } | null>(null);
+
+  const status = $derived(app.statuses[path]);
+  const head = $derived(status?.branch.head ?? null);
+  const wipCount = $derived(status ? status.staged + status.unstaged + status.untracked + status.conflicted : 0);
+  const busy = $derived(app.busy[path]);
+
+  const localNames = $derived(new Set(branches.filter((b) => !b.remote).map((b) => b.name)));
+  const remoteNames = $derived(new Set(branches.filter((b) => b.remote).map((b) => b.name)));
+  const byName = $derived(new Map(branches.map((b) => [(b.remote ? "r:" : "l:") + b.name, b])));
+  const remoteGroups = $derived.by(() => {
+    const m = new Map<string, Branch[]>();
+    for (const b of branches.filter((b) => b.remote)) {
+      const r = b.name.split("/")[0];
+      if (!m.has(r)) m.set(r, []);
+      m.get(r)!.push(b);
+    }
+    return [...m.entries()];
+  });
+
+  // ------------------------------------------------------------ loading
+
+  async function load() {
+    loading = true;
+    loadError = null;
+    const limit = app.settings?.graphLimit ?? 1500;
+    try {
+      const [g, b, id] = await Promise.all([api.loadGraph(path, limit), api.listBranches(path), api.identity(path)]);
+      graph = g;
+      branches = b;
+      identity = id;
+      if (selected && selected !== "WIP" && !g.rows.some((r) => r.commit.sha === selected)) selected = null;
+      if (!selected) selected = wipCount ? "WIP" : (g.rows[0]?.commit.sha ?? null);
+    } catch (e) {
+      loadError = errorText(e);
+    } finally {
+      loading = false;
+    }
+  }
+
+  let lastPath = "";
+  $effect(() => {
+    // reload only when the repo changes or after a write action
+    const p = path;
+    void app.version;
+    untrack(() => {
+      if (p !== lastPath) {
+        lastPath = p;
+        selected = null;
+        detail = null;
+        selectedFile = null;
+        diff = null;
+        scrollTop = 0;
+        if (scroller) scroller.scrollTop = 0;
+      }
+      load();
+    });
+  });
+
+  $effect(() => {
+    const sel = selected;
+    selectedFile = null;
+    diff = null;
+    if (!sel || sel === "WIP") {
+      detail = null;
+      return;
+    }
+    api
+      .commitDetail(path, sel)
+      .then((d) => {
+        if (selected === sel) detail = d;
+      })
+      .catch((e) => app.toast("error", errorText(e)));
+  });
+
+  async function showFile(file: { path: string; orig: string | null; untracked?: boolean }) {
+    selectedFile = file;
+    diffLoading = true;
+    try {
+      diff =
+        selected === "WIP"
+          ? await api.worktreeFileDiff(path, file.path, !!file.untracked)
+          : await api.commitFileDiff(path, selected!, file.path, file.orig);
+    } catch (e) {
+      diff = errorText(e);
+    } finally {
+      diffLoading = false;
+    }
+  }
+
+  // ------------------------------------------------------------ virtual list
+
+  let scroller = $state<HTMLDivElement>();
+  let scrollTop = $state(0);
+  let viewHeight = $state(600);
+  const totalRows = $derived((graph?.rows.length ?? 0) + (wipCount ? 1 : 0));
+  const first = $derived(Math.max(0, Math.floor(scrollTop / ROW) - 8));
+  const last = $derived(Math.min(totalRows, Math.ceil((scrollTop + viewHeight) / ROW) + 8));
+  // the graph column is as wide as the user dragged it, but never wider than the graph needs
+  const graphWidth = $derived(Math.max(1, graph?.width ?? 1) * LANE + 14);
+  const graphCol = $derived(Math.max(48, Math.min(ui.layout.graphW, graphWidth + 8)));
+
+  function rowAt(i: number): GraphRow | "WIP" | undefined {
+    if (wipCount) return i === 0 ? "WIP" : graph?.rows[i - 1];
+    return graph?.rows[i];
+  }
+
+  function scrollToSha(sha: string) {
+    const idx = graph?.rows.findIndex((r) => r.commit.sha === sha) ?? -1;
+    if (idx < 0 || !scroller) return;
+    const i = idx + (wipCount ? 1 : 0);
+    scroller.scrollTop = Math.max(0, i * ROW - viewHeight / 3);
+    selected = sha;
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const target = e.target as HTMLElement;
+    if (target.tagName === "INPUT") return;
+    e.preventDefault();
+    const ids: string[] = [...(wipCount ? ["WIP"] : []), ...(graph?.rows.map((r) => r.commit.sha) ?? [])];
+    const cur = selected ? ids.indexOf(selected) : -1;
+    const next = Math.max(0, Math.min(ids.length - 1, cur + (e.key === "ArrowDown" ? 1 : -1)));
+    selected = ids[next];
+    if (scroller) {
+      const top = next * ROW;
+      if (top < scroller.scrollTop) scroller.scrollTop = top;
+      else if (top + ROW > scroller.scrollTop + viewHeight) scroller.scrollTop = top + ROW - viewHeight;
+    }
+  }
+
+  // ------------------------------------------------------------ graph drawing
+
+  const x = (col: number) => col * LANE + 12;
+  function seg(from: number, to: number, y1: number, y2: number) {
+    const x1 = x(from),
+      x2 = x(to);
+    if (x1 === x2) return `M${x1} ${y1} L${x2} ${y2}`;
+    const ym = (y1 + y2) / 2;
+    return `M${x1} ${y1} C${x1} ${ym} ${x2} ${ym} ${x2} ${y2}`;
+  }
+
+  // ------------------------------------------------------------ refs
+
+  function labelsFor(row: GraphRow): RefGroup[] {
+    return groupRefs(row.commit.refs, localNames, remoteNames);
+  }
+
+  /** The ref a label stands for when dragged or right-clicked: the local branch if there is one. */
+  function refForLabel(g: RefGroup, sha: string): Ref | null {
+    const name = g.local ?? g.remotes[0];
+    if (!name || g.tag) return null;
+    const remote = !g.local;
+    const b = byName.get((remote ? "r:" : "l:") + name);
+    return { name, remote, sha: b?.sha ?? sha, upstream: b?.upstream ?? null };
+  }
+
+  function labelTitle(g: RefGroup): string {
+    if (g.tag) return `tag ${g.label}`;
+    return [g.local, ...g.remotes].filter(Boolean).join("\n");
+  }
+
+  function labelsMenu(e: MouseEvent, labels: RefGroup[], sha: string) {
+    e.stopPropagation();
+    const items: MenuItem[] = [{ header: "Refs on this commit" }];
+    for (const g of labels) {
+      const ref = refForLabel(g, sha);
+      items.push({
+        label: g.tag ? `🏷 ${g.label}` : [g.local, ...g.remotes].filter(Boolean).join("  ·  "),
+        hint: g.isHead ? "checked out" : ref ? "checkout" : "",
+        disabled: !ref || g.isHead,
+        run: () => ref && app.run(path, `Checkout ${ref.name}`, "checkout", [ref.name, ref.remote ? "remote" : "local"]),
+      });
+    }
+    menu = { x: e.clientX, y: e.clientY, items };
+  }
+
+  // ------------------------------------------------------------ branch tree
+
+  let branchFilter = $state("");
+
+  // GitKraken-style: hovering the refs cell of a row unfolds every label on that commit
+  let expandedRow = $state<string | null>(null);
+
+  interface TreeItem {
+    key: string;
+    prefix: string;
+    folder?: string;
+    branches?: Branch[];
+    branch?: Branch;
+  }
+
+  /** One level of folders: "feature/a" and "feature/b" sit under "feature". */
+  function tree(list: Branch[], base: string, strip: string): TreeItem[] {
+    const items: TreeItem[] = [];
+    const folders = new Map<string, Branch[]>();
+    for (const b of list) {
+      const short = b.name.slice(strip.length);
+      const i = short.indexOf("/");
+      if (i > 0) {
+        const f = short.slice(0, i);
+        if (!folders.has(f)) {
+          folders.set(f, []);
+          items.push({ key: `${base}:dir:${f}`, prefix: strip + f + "/", folder: f });
+        }
+        folders.get(f)!.push(b);
+      } else {
+        items.push({ key: `${base}:b:${b.name}`, prefix: strip, branch: b });
+      }
+    }
+    for (const it of items) if (it.folder) it.branches = folders.get(it.folder);
+    return items;
+  }
+
+  const sections = $derived.by(() => {
+    const q = branchFilter.trim().toLowerCase();
+    const match = (b: Branch) => !q || b.name.toLowerCase().includes(q);
+    const local = branches.filter((b) => !b.remote && match(b));
+    const lk = `br:${path}:local`;
+    const out = [{ key: lk, title: "Local", count: local.length, items: tree(local, lk, "") }];
+    for (const [remote, list] of remoteGroups) {
+      const l = list.filter(match);
+      const rk = `br:${path}:remote:${remote}`;
+      out.push({ key: rk, title: remote, count: l.length, items: tree(l, rk, remote + "/") });
+    }
+    return out;
+  });
+  const branchKeys = $derived(sections.flatMap((s) => [s.key, ...s.items.filter((i) => i.folder).map((i) => i.key)]));
+
+  function refOfBranch(b: Branch): Ref {
+    return { name: b.name, remote: b.remote, sha: b.sha, upstream: b.upstream };
+  }
+
+  // ------------------------------------------------------------ drag & drop
+
+  let drag = $state<{ ref: Ref; x: number; y: number; active: boolean; startX: number; startY: number } | null>(null);
+  let hoverTarget = $state<string | null>(null);
+
+  function startDrag(e: PointerEvent, ref: Ref | null) {
+    if (!ref || e.button !== 0) return;
+    drag = { ref, x: e.clientX, y: e.clientY, active: false, startX: e.clientX, startY: e.clientY };
+  }
+
+  function dropTargetAt(px: number, py: number): { branch?: Ref; sha?: string; key: string } | null {
+    const el = document.elementFromPoint(px, py) as HTMLElement | null;
+    const chip = el?.closest<HTMLElement>("[data-ref]");
+    if (chip) {
+      const ref = JSON.parse(chip.dataset.ref!) as Ref;
+      return { branch: ref, key: (ref.remote ? "r:" : "l:") + ref.name };
+    }
+    const row = el?.closest<HTMLElement>("[data-sha]");
+    if (row) return { sha: row.dataset.sha!, key: "c:" + row.dataset.sha };
+    return null;
+  }
+
+  function onPointerMove(e: PointerEvent) {
+    if (!drag) return;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    if (!drag.active && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 5) drag.active = true;
+    if (drag.active) hoverTarget = dropTargetAt(e.clientX, e.clientY)?.key ?? null;
+  }
+
+  function onPointerUp(e: PointerEvent) {
+    const d = drag;
+    drag = null;
+    hoverTarget = null;
+    if (!d?.active) return;
+    const t = dropTargetAt(e.clientX, e.clientY);
+    if (!t) return;
+    const specs = t.branch ? dropOnBranch(d.ref, t.branch, { head }) : dropOnCommit(d.ref, t.sha!, { head });
+    if (specs.length) menu = { x: e.clientX, y: e.clientY, items: specs.map(toMenuItem) };
+  }
+
+  // ------------------------------------------------------------ running actions
+
+  function toMenuItem(s: ActionSpec): MenuItem {
+    if (s.separator) return { separator: true };
+    if (s.header) return { header: s.header };
+    return {
+      label: s.label,
+      danger: s.danger,
+      disabled: !!s.blockedBy,
+      hint: s.blockedBy,
+      run: () => runSpec(s),
+    };
+  }
+
+  async function runSpec(s: ActionSpec) {
+    if (s.confirm && !(await ask(s.confirm, { title: "RepoDeck", kind: "warning" }))) return;
+    const op = s.op!;
+    if (op.kind === "checkout") {
+      await app.run(path, `Checkout ${op.name}`, "checkout", [op.name, "local"]);
+    } else if (op.kind === "pr") {
+      try {
+        await openUrl(await api.pullRequestUrl(path, op.base, op.head));
+      } catch (e) {
+        app.toast("error", errorText(e));
+      }
+    } else {
+      await app.run(path, s.label ?? op.action, op.action, op.args);
+    }
+  }
+
+  function branchMenu(e: MouseEvent, ref: Ref) {
+    e.preventDefault();
+    const items: MenuItem[] = [];
+    const isHead = !ref.remote && ref.name === head;
+    if (!isHead) {
+      items.push({
+        label: ref.remote ? `Checkout ${ref.name} (tracking)` : `Checkout ${ref.name}`,
+        run: () => app.run(path, `Checkout ${ref.name}`, "checkout", [ref.name, ref.remote ? "remote" : "local"]),
+      });
+    }
+    if (isHead) {
+      items.push(
+        { label: "Pull", run: () => app.run(path, "Pull", "pull") },
+        { label: "Push", run: () => app.run(path, "Push", "push") },
+      );
+    }
+    items.push({
+      label: `Create branch from ${ref.name}…`,
+      run: () => newBranch(ref.name),
+    });
+    const remote = ref.remote ? ref.name : ref.upstream;
+    if (remote) {
+      items.push({
+        label: `Open pull request from ${remote}…`,
+        run: async () => {
+          const base = branches.find((b) => b.remote && /\/(main|master|staging|development)$/.test(b.name));
+          try {
+            await openUrl(await api.pullRequestUrl(path, base?.name ?? "origin/main", remote));
+          } catch (err) {
+            app.toast("error", errorText(err));
+          }
+        },
+      });
+    }
+    items.push({ separator: true }, { label: "Copy branch name", run: () => navigator.clipboard.writeText(ref.name) });
+    if (!ref.remote && !isHead) {
+      items.push({
+        label: `Delete ${ref.name}`,
+        danger: true,
+        run: async () => {
+          if (!(await ask(`Delete local branch ${ref.name}?`, { title: "RepoDeck", kind: "warning" }))) return;
+          const ok = await app.run(path, `Delete ${ref.name}`, "deleteBranch", [ref.name, "safe"]);
+          if (!ok && (await ask(`${ref.name} is not fully merged. Delete it anyway?`, { title: "RepoDeck", kind: "warning" }))) {
+            await app.run(path, `Force delete ${ref.name}`, "deleteBranch", [ref.name, "force"]);
+          }
+        },
+      });
+    }
+    menu = { x: e.clientX, y: e.clientY, items };
+  }
+
+  function commitMenu(e: MouseEvent, row: GraphRow) {
+    e.preventDefault();
+    const sha = row.commit.sha;
+    const items: MenuItem[] = [
+      { label: "Create branch here…", run: () => newBranch(sha) },
+      { label: "Checkout this commit (detached)", run: () => app.run(path, `Checkout ${sha.slice(0, 7)}`, "checkoutCommit", [sha]) },
+    ];
+    if (head) {
+      const r: Ref = { name: head, remote: false, sha: status?.branch.oid ?? "", upstream: status?.branch.upstream ?? null };
+      items.push({ separator: true }, ...dropOnCommit(r, sha, { head }).map(toMenuItem));
+    }
+    items.push(
+      { separator: true },
+      { label: "Copy commit SHA", run: () => navigator.clipboard.writeText(sha) },
+      { label: "Copy commit message", run: () => navigator.clipboard.writeText(row.commit.subject) },
+    );
+    menu = { x: e.clientX, y: e.clientY, items };
+  }
+
+  function newBranch(at: string) {
+    input = {
+      title: `New branch from ${at.length === 40 ? at.slice(0, 7) : at}`,
+      placeholder: "feature/my-branch",
+      confirm: "Create & checkout",
+      submit: (name) => {
+        input = null;
+        app.run(path, `Create ${name}`, "createBranch", [name, at, "checkout"]);
+      },
+    };
+  }
+
+  const wipFiles = $derived(status?.files ?? []);
+
+  // the list the open diff belongs to, for ‹ › stepping
+  const fileList = $derived<{ path: string; orig: string | null; untracked?: boolean; status: string }[]>(
+    selected === "WIP"
+      ? wipFiles.map((f) => ({ path: f.path, orig: f.orig, untracked: f.untracked, status: wipLetter(f) }))
+      : (detail?.files ?? []).map((f) => ({ path: f.path, orig: f.orig, status: f.status })),
+  );
+  const fileIndex = $derived(selectedFile ? fileList.findIndex((f) => f.path === selectedFile!.path) : -1);
+  const currentStatus = $derived(fileList[fileIndex]?.status ?? "");
+
+  $effect(() => {
+    app.diffOpen = !!selectedFile;
+  });
+  $effect(() => () => (app.diffOpen = false));
+
+  function stepFile(delta: number) {
+    const next = fileList[fileIndex + delta];
+    if (next) showFile(next);
+  }
+
+  function closeDiff() {
+    selectedFile = null;
+    diff = null;
+  }
+
+  function onWindowKey(e: KeyboardEvent) {
+    if (!selectedFile || menu || input) return;
+    if (e.key === "Escape") closeDiff();
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      stepFile(e.key === "ArrowDown" ? 1 : -1);
+    }
+  }
+  function wipLetter(f: { index: string; worktree: string; untracked: boolean; conflicted: boolean }) {
+    if (f.conflicted) return "U";
+    if (f.untracked) return "?";
+    return f.worktree !== "." ? f.worktree : f.index;
+  }
+  function fileName(p: string) {
+    return p.split("/").pop();
+  }
+  function fileDir(p: string) {
+    const i = p.lastIndexOf("/");
+    return i > 0 ? p.slice(0, i) : "";
+  }
+</script>
+
+{#snippet labelChip(g: RefGroup, sha: string, color: number)}
+  {@const ref = refForLabel(g, sha)}
+  <span
+    class="chip"
+    class:head={g.isHead}
+    class:tag={g.tag}
+    class:remote-only={!g.local && !g.tag && !g.detached}
+    class:drop={ref && hoverTarget === (ref.remote ? "r:" : "l:") + ref.name}
+    style="--c:{COLORS[color % COLORS.length]}"
+    data-ref={ref ? JSON.stringify(ref) : undefined}
+    role="button"
+    tabindex="-1"
+    onpointerdown={(e) => startDrag(e, ref)}
+    oncontextmenu={(e) => {
+      if (ref) {
+        e.stopPropagation();
+        branchMenu(e, ref);
+      }
+    }}
+    title={labelTitle(g)}
+  >
+    {#if g.isHead && !g.detached}<span class="check">✓</span>{/if}
+    <span class="clabel">{g.label}</span>
+    {#if g.tag}<Icon name="tag" size={12} />{/if}
+    {#if g.local}<Icon name="laptop" size={12} />{/if}
+    {#if g.remotes.length}<Icon name="cloud" size={12} />{/if}
+  </span>
+{/snippet}
+
+{#snippet branchRow(b: Branch, prefix: string, nested: boolean)}
+  {@const ref = refOfBranch(b)}
+  <div
+    class="branch"
+    class:nested
+    class:head={b.isHead}
+    class:drop={hoverTarget === (b.remote ? "r:" : "l:") + b.name}
+    data-ref={JSON.stringify(ref)}
+    role="button"
+    tabindex="0"
+    onpointerdown={(e) => startDrag(e, ref)}
+    onclick={() => scrollToSha(b.sha)}
+    ondblclick={() => !b.isHead && app.run(path, `Checkout ${b.name}`, "checkout", [b.name, b.remote ? "remote" : "local"])}
+    oncontextmenu={(e) => branchMenu(e, ref)}
+    onkeydown={(e) => e.key === "Enter" && scrollToSha(b.sha)}
+    title={`${b.name}\nClick: jump · Double-click: checkout · Drag onto another branch: merge / rebase / …`}
+  >
+    <span class="bname">{#if b.isHead}<span class="check">✓</span>{/if}{b.name.slice(prefix.length)}</span>
+    {#if b.track}<span class="track">{b.track.replace(/[[\]]/g, "").replace("ahead ", "↑").replace("behind ", "↓")}</span>{/if}
+  </div>
+{/snippet}
+
+<svelte:window onpointermove={onPointerMove} onpointerup={onPointerUp} onkeydown={onWindowKey} />
+
+<section class="repo" class:dragging={drag?.active}>
+  <!-- toolbar -->
+  <header class="toolbar">
+    <div class="title">
+      <div class="repo-name">{status?.name ?? path.split("/").pop()}</div>
+      <div class="repo-path" title={path}>{path}</div>
+    </div>
+    {#if identity}
+      <div
+        class="identity"
+        title={`Commits as ${identity.name} <${identity.email}>\nfrom ${identity.source ?? "?"}${identity.githubUser ? `\nPushes to GitHub as ${identity.githubUser}` : ""}\n\nSet per folder by includeIf in ~/.gitconfig`}
+      >
+        <span class="avatar">{(identity.name ?? "?").slice(0, 1).toUpperCase()}</span>
+        <div class="id-text">
+          <div class="id-name">{identity.name ?? "no user.name"}{#if identity.githubUser}<span class="muted"> · @{identity.githubUser}</span>{/if}</div>
+          <div class="id-src">{identity.source ?? ""}</div>
+        </div>
+      </div>
+    {/if}
+    <div class="actions">
+      <button onclick={() => app.run(path, "Fetch", "fetch")} disabled={!!busy}>⇣ Fetch</button>
+      <button onclick={() => app.run(path, "Pull", "pull")} disabled={!!busy || !head}>
+        ↓ Pull{#if status?.branch.behind}<span class="badge info">{status.branch.behind}</span>{/if}
+      </button>
+      <button onclick={() => app.run(path, "Push", "push")} disabled={!!busy || !head}>
+        ↑ Push{#if status?.branch.ahead}<span class="badge good">{status.branch.ahead}</span>{/if}
+      </button>
+      <button onclick={() => newBranch(head ?? "HEAD")} disabled={!!busy}>⑂ Branch</button>
+      <span class="divider"></span>
+      <button onclick={() => api.openIn("vscode", path)} title="Open in VS Code">VS Code</button>
+      <button onclick={() => api.openIn("terminal", path)} title="Open in Terminal">Terminal</button>
+      <button onclick={() => api.openIn("finder", path)} title="Reveal in Finder">Finder</button>
+    </div>
+    {#if busy}<div class="busy">{busy}…</div>{/if}
+  </header>
+
+  {#if status?.operation}
+    <div class="banner">
+      <strong>{status.operation} in progress</strong>
+      {#if status.conflicted}— {status.conflicted} conflicted file(s); resolve them in your editor, then continue.{/if}
+      <span class="spacer"></span>
+      <button onclick={() => app.run(path, `Continue ${status!.operation}`, "continue", [status!.operation!])}>Continue</button>
+      <button class="danger" onclick={() => app.run(path, `Abort ${status!.operation}`, "abort", [status!.operation!])}>Abort</button>
+    </div>
+  {/if}
+
+  <div class="body">
+    <!-- branches -->
+    {#if !selectedFile}
+      <nav class="branches" style="width:{ui.layout.branchesW}px">
+        <div class="b-tools">
+          <input class="b-filter" placeholder="Filter branches…" bind:value={branchFilter} />
+          <button class="mini" title="Expand all" onclick={() => ui.setAll(branchKeys, false)}>⊞</button>
+          <button class="mini" title="Collapse all" onclick={() => ui.setAll(branchKeys, true)}>⊟</button>
+        </div>
+        <div class="b-list">
+          {#each sections as sec (sec.key)}
+            {@const closed = ui.isCollapsed(sec.key) && !branchFilter}
+            <button class="section" onclick={() => ui.toggle(sec.key)}>
+              <span class="caret">{closed ? "▸" : "▾"}</span>
+              {#if sec.title === "Local"}<Icon name="laptop" />{:else}<Icon name="cloud" />{/if}
+              <span class="sname">{sec.title}</span>
+              <span class="count">{sec.count}</span>
+            </button>
+            {#if !closed}
+              {#each sec.items as item (item.key)}
+                {#if item.folder}
+                  {@const fclosed = ui.isCollapsed(item.key) && !branchFilter}
+                  <button class="folder" onclick={() => ui.toggle(item.key)}>
+                    <span class="caret">{fclosed ? "▸" : "▾"}</span>
+                    <Icon name="folder" />
+                    <span class="sname">{item.folder}</span>
+                    <span class="count">{item.branches?.length}</span>
+                  </button>
+                  {#if !fclosed}
+                    {#each item.branches ?? [] as b (b.name)}
+                      {@render branchRow(b, item.prefix, true)}
+                    {/each}
+                  {/if}
+                {:else if item.branch}
+                  {@render branchRow(item.branch, item.prefix, false)}
+                {/if}
+              {/each}
+            {/if}
+          {/each}
+        </div>
+      </nav>
+      <Splitter value={ui.layout.branchesW} min={140} max={520} onchange={(v) => (ui.layout.branchesW = v)} />
+    {/if}
+
+    <!-- diff of the selected file takes the centre; the graph stays mounted underneath -->
+    {#if selectedFile}
+      <div class="center-diff">
+        <div class="diff-head">
+          <span class="st st-{currentStatus}">{currentStatus}</span>
+          <span class="diff-path" title={selectedFile.path}>{selectedFile.path}</span>
+          <span class="muted small">{fileIndex + 1} / {fileList.length}</span>
+          <span class="spacer"></span>
+          <button onclick={() => stepFile(-1)} disabled={fileIndex <= 0} title="Previous file">‹</button>
+          <button onclick={() => stepFile(1)} disabled={fileIndex >= fileList.length - 1} title="Next file">›</button>
+          <button onclick={() => api.openIn("vscode", path + "/" + selectedFile!.path)} title="Open file in VS Code">VS Code</button>
+          <button onclick={closeDiff} title="Back to the graph (Esc)">✕</button>
+        </div>
+        <div class="diff-body"><DiffView {diff} loading={diffLoading} /></div>
+      </div>
+    {/if}
+
+    <!-- graph -->
+    <div class="graph-wrap" class:hidden={!!selectedFile}>
+      <div class="graph-head">
+        <span class="c-refs" style="width:{ui.layout.refsW}px">Branch / Tag</span>
+        <Splitter value={ui.layout.refsW} min={80} max={520} onchange={(v) => (ui.layout.refsW = v)} />
+        <span class="c-graph" style="width:{graphCol}px">Graph</span>
+        <Splitter value={graphCol} min={48} max={700} onchange={(v) => (ui.layout.graphW = v)} />
+        <span class="c-msg">Commit message</span>
+        <span class="c-author">Author</span>
+        <span class="c-date">Date</span>
+      </div>
+      {#if loadError}
+        <div class="note error">{loadError}</div>
+      {:else if loading && !graph}
+        <div class="note">Loading history…</div>
+      {/if}
+      <div
+        class="graph"
+        bind:this={scroller}
+        bind:clientHeight={viewHeight}
+        onscroll={(e) => (scrollTop = (e.currentTarget as HTMLDivElement).scrollTop)}
+        onkeydown={onKey}
+        tabindex="0"
+        role="listbox"
+      >
+        <div style="height:{totalRows * ROW}px; position:relative">
+          {#each Array.from({ length: Math.max(0, last - first) }, (_, k) => first + k) as i (i)}
+            {@const row = rowAt(i)}
+            {#if row === "WIP"}
+              <div
+                class="row wip"
+                class:sel={selected === "WIP"}
+                style="top:{i * ROW}px"
+                role="option"
+                aria-selected={selected === "WIP"}
+                tabindex="-1"
+                onclick={() => (selected = "WIP")}
+                onkeydown={() => {}}
+              >
+                <span class="c-refs" style="width:{ui.layout.refsW}px"></span>
+                <span class="c-graph" style="width:{graphCol}px">
+                  <svg width={graphWidth} height={ROW}>
+                    {#if graph?.rows.length}
+                      <path d={seg(graph.rows[0].col, graph.rows[0].col, ROW / 2, ROW)} class="dash" />
+                    {/if}
+                    <circle cx={x(graph?.rows[0]?.col ?? 0)} cy={ROW / 2} r="6" class="wip-dot" />
+                  </svg>
+                </span>
+                <span class="c-msg"><em>// WIP</em> &nbsp;<span class="muted">{wipCount} changed file(s)</span></span>
+                <span class="c-author"></span>
+                <span class="c-date"></span>
+              </div>
+            {:else if row}
+              {@const c = row.commit}
+              {@const labels = labelsFor(row)}
+              <div
+                class="row"
+                class:sel={selected === c.sha}
+                class:drop={hoverTarget === "c:" + c.sha}
+                style="top:{i * ROW}px"
+                data-sha={c.sha}
+                role="option"
+                aria-selected={selected === c.sha}
+                tabindex="-1"
+                onclick={() => (selected = c.sha)}
+                oncontextmenu={(e) => commitMenu(e, row)}
+                onkeydown={() => {}}
+              >
+                <span
+                  class="c-refs"
+                  style="width:{ui.layout.refsW}px"
+                  role="presentation"
+                  onpointerenter={() => labels.length > 1 && !drag?.active && (expandedRow = c.sha)}
+                >
+                  {#if labels.length}
+                    {@render labelChip(labels[0], c.sha, row.color)}
+                    {#if labels.length > 1}
+                      <button
+                        class="more"
+                        style="--c:{COLORS[row.color % COLORS.length]}"
+                        title={labels.slice(1).map(labelTitle).join("\n")}
+                        onclick={(e) => labelsMenu(e, labels, c.sha)}>+{labels.length - 1}</button
+                      >
+                    {/if}
+                  {/if}
+                </span>
+                {#if expandedRow === c.sha}
+                  <div
+                    class="ref-stack"
+                    style="min-width:{ui.layout.refsW}px"
+                    role="presentation"
+                    onpointerleave={() => (expandedRow = null)}
+                  >
+                    {#each labels as g (g.label + (g.tag ? ":tag" : ""))}
+                      <div class="stack-item">{@render labelChip(g, c.sha, row.color)}</div>
+                    {/each}
+                  </div>
+                {/if}
+                <span class="c-graph" style="width:{graphCol}px">
+                  <svg width={graphWidth} height={ROW}>
+                    {#each row.up as s, k (k)}
+                      <path d={seg(s.from, s.to, 0, ROW / 2)} stroke={COLORS[s.color % COLORS.length]} />
+                    {/each}
+                    {#each row.down as s, k (k)}
+                      <path d={seg(s.from, s.to, ROW / 2, ROW)} stroke={COLORS[s.color % COLORS.length]} />
+                    {/each}
+                    <circle
+                      cx={x(row.col)}
+                      cy={ROW / 2}
+                      r={c.parents.length > 1 ? 4 : 6.5}
+                      fill={c.parents.length > 1 ? COLORS[row.color % COLORS.length] : "var(--bg)"}
+                      stroke={COLORS[row.color % COLORS.length]}
+                      stroke-width="2.5"
+                    />
+                  </svg>
+                </span>
+                <span class="c-msg" title={c.subject}>{c.subject}</span>
+                <span class="c-author" title={c.email}>{c.author}</span>
+                <span class="c-date" title={formatDate(c.time)}>{relativeTime(c.time)}</span>
+              </div>
+            {/if}
+          {/each}
+        </div>
+        {#if graph?.truncated}
+          <div class="note">Showing the latest {graph.rows.length} commits.</div>
+        {/if}
+      </div>
+    </div>
+
+    <!-- detail -->
+    <Splitter value={ui.layout.detailW} min={280} max={960} invert onchange={(v) => (ui.layout.detailW = v)} />
+    <aside class="detail" style="width:{ui.layout.detailW}px">
+      {#if selected === "WIP"}
+        <div class="d-head">
+          <div class="subject">Uncommitted changes</div>
+          <div class="muted small">
+            {status?.staged ?? 0} staged · {status?.unstaged ?? 0} modified · {status?.untracked ?? 0} untracked
+          </div>
+        </div>
+        <div class="files-head">{wipFiles.length} changed file{wipFiles.length === 1 ? "" : "s"}</div>
+        <div class="files">
+          {#each wipFiles as f (f.path)}
+            <button
+              class="file"
+              class:sel={selectedFile?.path === f.path}
+              onclick={() => showFile({ path: f.path, orig: f.orig, untracked: f.untracked })}
+            >
+              <span class="st st-{wipLetter(f)}">{wipLetter(f)}</span>
+              <span class="fname">{fileName(f.path)}</span>
+              <span class="fdir">{fileDir(f.path)}</span>
+              {#if f.index !== "." && !f.untracked}<span class="staged" title="staged">●</span>{/if}
+            </button>
+          {/each}
+        </div>
+      {:else if detail}
+        <div class="d-head">
+          <div class="subject">{detail.message.split("\n")[0]}</div>
+          {#if detail.message.includes("\n")}
+            <pre class="body-text">{detail.message.split("\n").slice(1).join("\n").trim()}</pre>
+          {/if}
+          <div class="muted small">
+            {detail.author} · {formatDate(detail.time)}
+          </div>
+          <div class="small">
+            <button class="link" onclick={() => navigator.clipboard.writeText(detail!.sha)} title="Copy SHA">
+              {detail.sha.slice(0, 10)}
+            </button>
+            {#each detail.parents as p (p)}
+              <span class="muted"> ← </span><button class="link" onclick={() => scrollToSha(p)}>{p.slice(0, 7)}</button>
+            {/each}
+          </div>
+        </div>
+        <div class="files-head">{detail.files.length} changed file{detail.files.length === 1 ? "" : "s"}</div>
+        <div class="files">
+          {#each detail.files as f (f.path)}
+            <button class="file" class:sel={selectedFile?.path === f.path} onclick={() => showFile(f as ChangedFile)}>
+              <span class="st st-{f.status}">{f.status}</span>
+              <span class="fname">{fileName(f.path)}</span>
+              <span class="fdir">{f.orig ? `${f.orig} → ` : ""}{fileDir(f.path)}</span>
+            </button>
+          {/each}
+          {#if !detail.files.length}<div class="note">No file changes.</div>{/if}
+        </div>
+      {:else}
+        <div class="note">Select a commit.</div>
+      {/if}
+    </aside>
+  </div>
+
+  {#if drag?.active}
+    <div class="ghost" style="left:{drag.x + 12}px; top:{drag.y + 8}px">{drag.ref.name}</div>
+  {/if}
+</section>
+
+{#if menu}
+  <ContextMenu items={menu.items} x={menu.x} y={menu.y} onclose={() => (menu = null)} />
+{/if}
+{#if input}
+  <InputDialog
+    title={input.title}
+    placeholder={input.placeholder}
+    confirmLabel={input.confirm}
+    onsubmit={input.submit}
+    oncancel={() => (input = null)}
+  />
+{/if}
+
+<style>
+  .repo {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .repo.dragging {
+    cursor: grabbing;
+    user-select: none;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+    position: relative;
+  }
+  .title {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  .repo-name {
+    font-weight: 700;
+    font-size: 15px;
+  }
+  .repo-path {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 360px;
+  }
+  .identity {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px 4px 4px;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    min-width: 0;
+  }
+  .avatar {
+    width: 26px;
+    height: 26px;
+    flex: 0 0 26px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    background: var(--accent);
+    color: white;
+  }
+  .id-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .id-src {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 220px;
+  }
+  .actions {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin-left: auto;
+  }
+  .divider {
+    width: 1px;
+    height: 20px;
+    background: var(--line);
+    margin: 0 4px;
+  }
+  .badge {
+    margin-left: 5px;
+    padding: 0 5px;
+    border-radius: 8px;
+    font-size: 11px;
+    color: white;
+  }
+  .badge.info {
+    background: var(--info);
+  }
+  .badge.good {
+    background: var(--good);
+  }
+  .busy {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    font-size: 0;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    background-size: 50% 100%;
+    animation: slide 1s linear infinite;
+  }
+  @keyframes slide {
+    from {
+      background-position: -50% 0;
+    }
+    to {
+      background-position: 150% 0;
+    }
+  }
+  .banner {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 8px 12px;
+    background: var(--warn-bg);
+    border-bottom: 1px solid var(--line);
+  }
+  .spacer {
+    flex: 1;
+  }
+  .body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+  }
+  .branches {
+    flex: 0 1 auto;
+    min-width: 140px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    font-size: 13px;
+    background: var(--panel);
+  }
+  .b-tools {
+    display: flex;
+    gap: 4px;
+    padding: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  .b-filter {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+  .mini {
+    padding: 2px 7px;
+    font-size: 12px;
+  }
+  .b-list {
+    flex: 1;
+    overflow-y: auto;
+    padding-bottom: 24px;
+  }
+  .section,
+  .folder {
+    all: unset;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: calc(100% - 24px);
+    padding: 9px 12px 5px;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .section {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .folder {
+    padding: 5px 12px 5px 24px;
+    width: calc(100% - 36px);
+    font-size: 12.5px;
+  }
+  .section:hover,
+  .folder:hover {
+    color: var(--fg);
+  }
+  .caret {
+    width: 10px;
+    flex: 0 0 10px;
+    font-size: 10px;
+  }
+  .sname {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .count {
+    font-size: 11px;
+    font-weight: 400;
+    background: var(--hover);
+    border-radius: 8px;
+    padding: 0 7px;
+    text-transform: none;
+  }
+  .branch {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px 5px 30px;
+    cursor: grab;
+    white-space: nowrap;
+  }
+  .branch.nested {
+    padding-left: 44px;
+  }
+  .branch:hover {
+    background: var(--hover);
+  }
+  .branch.head {
+    font-weight: 700;
+    color: var(--accent);
+  }
+  .check {
+    margin-right: 5px;
+  }
+  .branch.drop,
+  .chip.drop,
+  .row.drop {
+    outline: 2px dashed var(--accent);
+    outline-offset: -2px;
+  }
+  .bname {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .track {
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .graph-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 380px;
+  }
+  .graph-wrap {
+    container-type: inline-size;
+  }
+  /* narrow window: drop the author and date columns before squeezing the message */
+  @container (max-width: 720px) {
+    .c-author,
+    .c-date {
+      display: none;
+    }
+  }
+  .graph-head {
+    display: flex;
+    font-size: 11px;
+    color: var(--muted);
+    padding: 4px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .graph {
+    flex: 1;
+    overflow: auto;
+    outline: none;
+  }
+  .row {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    cursor: default;
+    font-size: 13.5px;
+  }
+  .row:hover {
+    background: var(--hover);
+  }
+  .row.sel {
+    background: var(--selected);
+  }
+  .c-refs {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    justify-content: flex-end;
+    overflow: hidden;
+    padding: 0 8px;
+    min-width: 0;
+  }
+  .graph-head .c-refs {
+    justify-content: flex-start;
+    padding-left: 12px;
+  }
+  .c-graph {
+    flex: 0 0 auto;
+    height: 34px;
+    overflow: hidden;
+  }
+  .graph-head .c-graph {
+    height: auto;
+    padding-left: 8px;
+  }
+  .c-msg {
+    flex: 1;
+    min-width: 120px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-left: 10px;
+  }
+  .c-author {
+    flex: 0 0 120px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .c-date {
+    flex: 0 0 64px;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: right;
+    padding-right: 12px;
+  }
+  svg path {
+    fill: none;
+    stroke-width: 2.2;
+  }
+  svg path.dash {
+    stroke: var(--muted);
+    stroke-dasharray: 3 3;
+  }
+  .wip-dot {
+    fill: none;
+    stroke: var(--muted);
+    stroke-width: 2;
+    stroke-dasharray: 3 2;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    min-width: 0;
+    padding: 0 8px;
+    border-radius: 5px;
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    color: #0d1117;
+    background: var(--c);
+    cursor: grab;
+  }
+  .chip.remote-only {
+    color: var(--fg);
+    background: color-mix(in srgb, var(--c) 22%, transparent);
+    border: 1px dashed var(--c);
+  }
+  .chip.head {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 45%, transparent);
+  }
+  .chip.tag {
+    color: var(--fg);
+    background: transparent;
+    border: 1px solid var(--muted);
+    cursor: default;
+  }
+  .clabel {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  .ref-stack {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+    padding: 5px 8px 8px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 0 0 8px 0;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  }
+  .stack-item {
+    display: flex;
+  }
+  /* unfolded labels show their full names */
+  .stack-item :global(.clabel) {
+    overflow: visible;
+  }
+  .more {
+    flex: 0 0 auto;
+    height: 24px;
+    padding: 0 7px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    border: 1px solid var(--c);
+    background: color-mix(in srgb, var(--c) 15%, transparent);
+  }
+  .detail {
+    flex: 0 1 auto;
+    min-width: 260px;
+    border-left: none;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .d-head {
+    padding: 12px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .subject {
+    font-weight: 600;
+  }
+  .body-text {
+    margin: 0;
+    white-space: pre-wrap;
+    font-family: var(--sans);
+    font-size: 12px;
+    color: var(--muted);
+    max-height: 120px;
+    overflow: auto;
+  }
+  .small {
+    font-size: 12px;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  .link {
+    all: unset;
+    font-family: var(--mono);
+    color: var(--accent);
+    cursor: pointer;
+  }
+  .files-head {
+    padding: 8px 12px 4px;
+    font-size: 11px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .files {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 0 16px;
+  }
+  .hidden {
+    display: none !important;
+  }
+  .center-diff {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .diff-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .diff-path {
+    font-family: var(--mono);
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  .diff-body {
+    flex: 1;
+    min-height: 0;
+  }
+  .file {
+    all: unset;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    width: calc(100% - 24px);
+    padding: 3px 12px;
+    font-size: 12.5px;
+    cursor: default;
+    white-space: nowrap;
+  }
+  .file:hover {
+    background: var(--hover);
+  }
+  .file.sel {
+    background: var(--selected);
+  }
+  .fname {
+    font-weight: 500;
+  }
+  .fdir {
+    color: var(--muted);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .staged {
+    color: var(--good);
+    font-size: 9px;
+    margin-left: auto;
+  }
+  .st {
+    width: 14px;
+    flex: 0 0 14px;
+    text-align: center;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--warn);
+  }
+  .st-A,
+  .st-\? {
+    color: var(--good);
+  }
+  .st-D {
+    color: var(--bad);
+  }
+  .st-R {
+    color: var(--info);
+  }
+  .st-U {
+    color: var(--bad);
+  }
+  .note {
+    padding: 14px;
+    color: var(--muted);
+  }
+  .note.error {
+    color: var(--bad);
+    white-space: pre-wrap;
+  }
+  .ghost {
+    position: fixed;
+    z-index: 70;
+    pointer-events: none;
+    padding: 3px 8px;
+    border-radius: 5px;
+    background: var(--accent);
+    color: white;
+    font-size: 12px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  }
+  button.danger {
+    color: var(--bad);
+  }
+</style>

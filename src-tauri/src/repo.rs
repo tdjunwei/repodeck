@@ -1,0 +1,485 @@
+//! Repo discovery, branches, diffs and the operations the UI can trigger.
+
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::git::{self, GitError, GitResult};
+
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const MAX_DIFF_BYTES: usize = 1_500_000;
+const SKIP_DIRS: &[&str] = &["node_modules", "vendor", "target", "dist", "build", "Library"];
+
+// ---------------------------------------------------------------- discovery
+
+/// Find git repos under `root`, at most `max_depth` levels down.
+/// Hidden folders (including `.claude/worktrees`) are skipped, and we do not
+/// descend into a repo once found.
+pub fn scan(root: &str, max_depth: usize) -> Vec<String> {
+    let mut found = Vec::new();
+    walk(Path::new(root), 0, max_depth, &mut found);
+    found.sort_by_key(|p| p.to_lowercase());
+    found
+}
+
+fn walk(dir: &Path, depth: usize, max_depth: usize, found: &mut Vec<String>) {
+    if dir.join(".git").exists() {
+        found.push(dir.to_string_lossy().into_owned());
+        return;
+    }
+    if depth >= max_depth {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        if !ft.is_dir() {
+            continue; // symlinks are skipped too, avoiding loops
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') || SKIP_DIRS.contains(&name.as_ref()) {
+            continue;
+        }
+        walk(&entry.path(), depth + 1, max_depth, found);
+    }
+}
+
+// ---------------------------------------------------------------- branches
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Branch {
+    /// Short name: "development" or "origin/development".
+    pub name: String,
+    pub remote: bool,
+    pub sha: String,
+    pub upstream: Option<String>,
+    pub is_head: bool,
+    /// e.g. "[ahead 1, behind 2]" or "[gone]".
+    pub track: String,
+}
+
+pub fn branches(repo: &str) -> GitResult<Vec<Branch>> {
+    let out = git::run(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname)%1f%(objectname)%1f%(upstream:short)%1f%(HEAD)%1f%(upstream:track)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    )?;
+    Ok(parse_branches(&out))
+}
+
+fn parse_branches(out: &str) -> Vec<Branch> {
+    out.lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split('\u{1f}').collect();
+            if f.len() < 5 {
+                return None;
+            }
+            let (name, remote) = if let Some(n) = f[0].strip_prefix("refs/heads/") {
+                (n.to_string(), false)
+            } else if let Some(n) = f[0].strip_prefix("refs/remotes/") {
+                if n.ends_with("/HEAD") {
+                    return None;
+                }
+                (n.to_string(), true)
+            } else {
+                return None;
+            };
+            Some(Branch {
+                name,
+                remote,
+                sha: f[1].to_string(),
+                upstream: (!f[2].is_empty()).then(|| f[2].to_string()),
+                is_head: f[3] == "*",
+                track: f[4].to_string(),
+            })
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------- diffs
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFile {
+    pub status: String,
+    pub path: String,
+    pub orig: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitDetail {
+    pub sha: String,
+    pub parents: Vec<String>,
+    pub author: String,
+    pub email: String,
+    pub time: i64,
+    pub message: String,
+    pub files: Vec<ChangedFile>,
+}
+
+fn base_of(repo: &str, sha: &str) -> String {
+    let first_parent = format!("{sha}^1");
+    if git::succeeds(repo, &["rev-parse", "--verify", "--quiet", &first_parent]) {
+        first_parent
+    } else {
+        EMPTY_TREE.to_string()
+    }
+}
+
+pub fn commit_detail(repo: &str, sha: &str) -> GitResult<CommitDetail> {
+    let meta = git::run(repo, &["show", "-s", "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%B", sha])?;
+    let f: Vec<&str> = meta.splitn(6, '\u{1f}').collect();
+    if f.len() < 6 {
+        return Err(GitError::Failed(format!("unexpected output for {sha}")));
+    }
+    let base = base_of(repo, sha);
+    let names = git::run(repo, &["diff", "--name-status", "-z", "-M", &base, sha])?;
+    Ok(CommitDetail {
+        sha: f[0].to_string(),
+        parents: f[1].split_whitespace().map(str::to_string).collect(),
+        author: f[2].to_string(),
+        email: f[3].to_string(),
+        time: f[4].trim().parse().unwrap_or(0),
+        message: f[5].trim_end().to_string(),
+        files: parse_name_status(&names),
+    })
+}
+
+fn parse_name_status(raw: &str) -> Vec<ChangedFile> {
+    let mut out = Vec::new();
+    let mut t = raw.split('\0').filter(|s| !s.is_empty());
+    while let Some(status) = t.next() {
+        if status.starts_with('R') || status.starts_with('C') {
+            let orig = t.next().map(str::to_string);
+            if let Some(path) = t.next() {
+                out.push(ChangedFile { status: status[..1].to_string(), path: path.into(), orig });
+            }
+        } else if let Some(path) = t.next() {
+            out.push(ChangedFile { status: status.to_string(), path: path.into(), orig: None });
+        }
+    }
+    out
+}
+
+fn cap(mut s: String) -> String {
+    if s.len() > MAX_DIFF_BYTES {
+        let mut cut = MAX_DIFF_BYTES;
+        while !s.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        s.truncate(cut);
+        s.push_str("\n\n… diff truncated (too large to show)\n");
+    }
+    s
+}
+
+/// Unified diff of one file in a commit (first-parent diff for merges).
+pub fn commit_file_diff(repo: &str, sha: &str, path: &str, orig: Option<&str>) -> GitResult<String> {
+    let base = base_of(repo, sha);
+    let mut args = vec!["diff", "-M", &base, sha, "--"];
+    if let Some(o) = orig {
+        args.push(o);
+    }
+    args.push(path);
+    git::run(repo, &args).map(cap)
+}
+
+/// Diff of an uncommitted file against HEAD (staged + unstaged together).
+pub fn worktree_file_diff(repo: &str, path: &str, untracked: bool) -> GitResult<String> {
+    if untracked {
+        // --no-index exits 1 when the files differ, which is the normal case here.
+        let out = git::run_verbose(repo, &["diff", "--no-index", "--", "/dev/null", path]);
+        return Ok(cap(match out {
+            Ok(s) => s,
+            Err(GitError::Failed(msg)) => msg
+                .split_once("failed: ")
+                .map(|(_, d)| d.to_string())
+                .unwrap_or(msg),
+            Err(e) => return Err(e),
+        }));
+    }
+    let has_head = git::succeeds(repo, &["rev-parse", "--verify", "--quiet", "HEAD"]);
+    let base = if has_head { "HEAD" } else { EMPTY_TREE };
+    git::run(repo, &["diff", base, "--", path]).map(cap)
+}
+
+// ---------------------------------------------------------------- operations
+
+pub fn fetch(repo: &str) -> GitResult<String> {
+    git::run_verbose(repo, &["fetch", "--all", "--prune"])
+}
+
+pub fn pull(repo: &str) -> GitResult<String> {
+    git::run_verbose(repo, &["pull", "--no-edit"])
+}
+
+pub fn push(repo: &str) -> GitResult<String> {
+    let has_upstream = git::succeeds(repo, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
+    if has_upstream {
+        git::run_verbose(repo, &["push"])
+    } else {
+        git::run_verbose(repo, &["push", "-u", "origin", "HEAD"])
+    }
+}
+
+fn local_exists(repo: &str, name: &str) -> bool {
+    git::succeeds(repo, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{name}")])
+}
+
+pub fn current_branch(repo: &str) -> Option<String> {
+    git::run(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Check out a branch. For "origin/x" switch to local "x", creating a
+/// tracking branch when it does not exist yet.
+pub fn checkout(repo: &str, name: &str, remote: bool) -> GitResult<String> {
+    if remote {
+        let local = name.split_once('/').map(|(_, b)| b).unwrap_or(name);
+        if local_exists(repo, local) {
+            git::run_verbose(repo, &["switch", local])
+        } else {
+            git::run_verbose(repo, &["switch", "--track", name])
+        }
+    } else {
+        git::run_verbose(repo, &["switch", name])
+    }
+}
+
+pub fn checkout_commit(repo: &str, sha: &str) -> GitResult<String> {
+    git::run_verbose(repo, &["switch", "--detach", sha])
+}
+
+pub fn create_branch(repo: &str, name: &str, at: &str, checkout: bool) -> GitResult<String> {
+    if checkout {
+        git::run_verbose(repo, &["switch", "-c", name, at])
+    } else {
+        git::run_verbose(repo, &["branch", name, at])
+    }
+}
+
+pub fn delete_branch(repo: &str, name: &str, force: bool) -> GitResult<String> {
+    git::run_verbose(repo, &["branch", if force { "-D" } else { "-d" }, name])
+}
+
+fn require_head(repo: &str, branch: &str) -> GitResult<()> {
+    if current_branch(repo).as_deref() == Some(branch) {
+        Ok(())
+    } else {
+        Err(GitError::Failed(format!("Check out '{branch}' first.")))
+    }
+}
+
+/// Move `branch` forward to `to` without a merge commit.
+pub fn fast_forward(repo: &str, branch: &str, to: &str) -> GitResult<String> {
+    if current_branch(repo).as_deref() == Some(branch) {
+        git::run_verbose(repo, &["merge", "--ff-only", to])
+    } else {
+        // Updates a branch that is not checked out; refuses anything but a fast-forward.
+        let spec = format!("{to}:refs/heads/{branch}");
+        git::run_verbose(repo, &["fetch", ".", &spec])
+    }
+}
+
+/// Merge `from` into `into` (which must be checked out).
+pub fn merge(repo: &str, into: &str, from: &str) -> GitResult<String> {
+    require_head(repo, into)?;
+    git::run_verbose(repo, &["merge", "--no-edit", from])
+}
+
+/// Rebase `branch` (checked out) onto `onto`.
+pub fn rebase(repo: &str, branch: &str, onto: &str) -> GitResult<String> {
+    require_head(repo, branch)?;
+    git::run_verbose(repo, &["rebase", onto])
+}
+
+/// Push local `branch` to `remote_ref` ("origin/staging").
+pub fn push_to(repo: &str, branch: &str, remote_ref: &str) -> GitResult<String> {
+    let (remote, target) = remote_ref
+        .split_once('/')
+        .ok_or_else(|| GitError::Failed(format!("'{remote_ref}' is not a remote branch")))?;
+    let spec = format!("refs/heads/{branch}:refs/heads/{target}");
+    git::run_verbose(repo, &["push", remote, &spec])
+}
+
+/// Reset the checked-out `branch` to `to`. mode: soft | mixed | hard.
+pub fn reset(repo: &str, branch: &str, to: &str, mode: &str) -> GitResult<String> {
+    require_head(repo, branch)?;
+    let flag = match mode {
+        "soft" => "--soft",
+        "hard" => "--hard",
+        _ => "--mixed",
+    };
+    git::run_verbose(repo, &["reset", flag, to])
+}
+
+pub fn abort_operation(repo: &str, op: &str) -> GitResult<String> {
+    match op {
+        "merge" => git::run_verbose(repo, &["merge", "--abort"]),
+        "rebase" => git::run_verbose(repo, &["rebase", "--abort"]),
+        "cherry-pick" => git::run_verbose(repo, &["cherry-pick", "--abort"]),
+        "revert" => git::run_verbose(repo, &["revert", "--abort"]),
+        _ => Err(GitError::Failed(format!("unknown operation '{op}'"))),
+    }
+}
+
+pub fn continue_operation(repo: &str, op: &str) -> GitResult<String> {
+    let editor = ["-c", "core.editor=true"];
+    let tail: &[&str] = match op {
+        "merge" => &["commit", "--no-edit"],
+        "rebase" => &["rebase", "--continue"],
+        "cherry-pick" => &["cherry-pick", "--continue"],
+        "revert" => &["revert", "--continue"],
+        _ => return Err(GitError::Failed(format!("unknown operation '{op}'"))),
+    };
+    let args: Vec<&str> = editor.iter().chain(tail.iter()).copied().collect();
+    git::run_verbose(repo, &args)
+}
+
+// ---------------------------------------------------------------- identity
+
+/// Who commits in this repo, and where that came from. The "profile" is
+/// whichever includeIf file supplied user.email for this folder.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Identity {
+    pub name: Option<String>,
+    pub email: Option<String>,
+    /// Config file that set user.email, with $HOME shortened to "~".
+    pub source: Option<String>,
+    /// GitHub account used for HTTPS pushes, when a profile pins one.
+    pub github_user: Option<String>,
+}
+
+fn config_value(repo: &str, key: &str) -> Option<String> {
+    git::run(repo, &["config", "--get", key])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn identity(repo: &str) -> Identity {
+    let source = git::run(repo, &["config", "--show-origin", "--get", "user.email"])
+        .ok()
+        .and_then(|s| s.split('\t').next().map(str::to_string))
+        .map(|origin| {
+            let file = origin.trim_start_matches("file:").to_string();
+            match std::env::var("HOME") {
+                Ok(home) if file.starts_with(&home) => format!("~{}", &file[home.len()..]),
+                _ => file,
+            }
+        });
+    Identity {
+        name: config_value(repo, "user.name"),
+        email: config_value(repo, "user.email"),
+        source,
+        github_user: config_value(repo, "credential.https://github.com.username"),
+    }
+}
+
+// ---------------------------------------------------------------- pull requests
+
+/// Turn a remote URL into "https://host/owner/repo".
+fn web_base(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/').trim_end_matches(".git");
+    if let Some(rest) = url.strip_prefix("git@") {
+        let (host, path) = rest.split_once(':')?;
+        return Some(format!("https://{host}/{path}"));
+    }
+    if let Some(rest) = url.strip_prefix("ssh://") {
+        let rest = rest.split_once('@').map(|(_, r)| r).unwrap_or(rest);
+        let (host, path) = rest.split_once('/')?;
+        let host = host.split(':').next()?;
+        return Some(format!("https://{host}/{path}"));
+    }
+    if url.starts_with("https://") || url.starts_with("http://") {
+        // drop any user:token@ part so it never reaches the browser
+        let (scheme, rest) = url.split_once("://")?;
+        let rest = rest.split_once('@').map(|(_, r)| r).unwrap_or(rest);
+        return Some(format!("{scheme}://{rest}"));
+    }
+    None
+}
+
+/// GitHub compare URL that opens the "new pull request" page.
+pub fn pull_request_url(repo: &str, base_ref: &str, head_ref: &str) -> GitResult<String> {
+    let strip = |r: &str| r.split_once('/').map(|(_, b)| b.to_string()).unwrap_or_else(|| r.to_string());
+    let remote = base_ref.split_once('/').map(|(r, _)| r).unwrap_or("origin");
+    let url = git::run(repo, &["remote", "get-url", remote])?;
+    let base = web_base(&url).ok_or_else(|| GitError::Failed(format!("cannot read remote URL '{}'", url.trim())))?;
+    Ok(format!("{base}/compare/{}...{}?expand=1", strip(base_ref), strip(head_ref)))
+}
+
+// ---------------------------------------------------------------- open elsewhere
+
+pub fn open_in(app: &str, path: &str) -> GitResult<()> {
+    let mut cmd = std::process::Command::new("/usr/bin/open");
+    match app {
+        "vscode" => cmd.args(["-a", "Visual Studio Code", path]),
+        "terminal" => cmd.args(["-a", "Terminal", path]),
+        _ => cmd.arg(path), // Finder
+    };
+    let status = cmd.status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(GitError::Failed(format!("could not open {path}")))
+    }
+}
+
+pub fn display_name(path: &str) -> String {
+    PathBuf::from(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn web_base_handles_common_remote_forms() {
+        assert_eq!(web_base("git@github.com:Org/repo.git").as_deref(), Some("https://github.com/Org/repo"));
+        assert_eq!(web_base("https://github.com/Org/repo.git").as_deref(), Some("https://github.com/Org/repo"));
+        assert_eq!(
+            web_base("https://user:ghp_secret@github.com/Org/repo.git").as_deref(),
+            Some("https://github.com/Org/repo"),
+            "credentials in the URL must be dropped"
+        );
+        assert_eq!(web_base("ssh://git@gitea:2222/Mosaic/api.git").as_deref(), Some("https://gitea/Mosaic/api"));
+    }
+
+    #[test]
+    fn parses_branches_and_skips_remote_head() {
+        let out = "refs/heads/development\u{1f}aaa\u{1f}origin/development\u{1f}*\u{1f}[ahead 1]\n\
+                   refs/remotes/origin/HEAD\u{1f}bbb\u{1f}\u{1f} \u{1f}\n\
+                   refs/remotes/origin/staging\u{1f}ccc\u{1f}\u{1f} \u{1f}\n";
+        let b = parse_branches(out);
+        assert_eq!(b.len(), 2);
+        assert!(b[0].is_head && !b[0].remote);
+        assert_eq!(b[0].upstream.as_deref(), Some("origin/development"));
+        assert_eq!(b[1].name, "origin/staging");
+        assert!(b[1].remote);
+    }
+
+    #[test]
+    fn parses_name_status_with_renames() {
+        let raw = "M\0a.txt\0R100\0old.txt\0new.txt\0D\0gone.txt\0";
+        let f = parse_name_status(raw);
+        assert_eq!(f.len(), 3);
+        assert_eq!(f[1].status, "R");
+        assert_eq!(f[1].orig.as_deref(), Some("old.txt"));
+        assert_eq!(f[1].path, "new.txt");
+        assert_eq!(f[2].status, "D");
+    }
+}

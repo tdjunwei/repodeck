@@ -1,0 +1,146 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export interface Settings {
+  roots: string[];
+  scanDepth: number;
+  pinned: string[];
+  lastRepo: string | null;
+  graphLimit: number;
+}
+
+export interface FileChange {
+  path: string;
+  orig: string | null;
+  index: string;
+  worktree: string;
+  conflicted: boolean;
+  untracked: boolean;
+}
+
+export interface BranchInfo {
+  head: string | null;
+  oid: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+}
+
+export interface RepoStatus {
+  path: string;
+  name: string;
+  branch: BranchInfo;
+  staged: number;
+  unstaged: number;
+  untracked: number;
+  conflicted: number;
+  operation: string | null;
+  lastCommitTime: number | null;
+  files: FileChange[];
+  error: string | null;
+}
+
+export interface Commit {
+  sha: string;
+  parents: string[];
+  author: string;
+  email: string;
+  time: number;
+  subject: string;
+  refs: string[];
+}
+
+export interface Segment {
+  from: number;
+  to: number;
+  color: number;
+}
+
+export interface GraphRow {
+  commit: Commit;
+  col: number;
+  color: number;
+  up: Segment[];
+  down: Segment[];
+}
+
+export interface Graph {
+  rows: GraphRow[];
+  width: number;
+  truncated: boolean;
+}
+
+export interface Branch {
+  name: string;
+  remote: boolean;
+  sha: string;
+  upstream: string | null;
+  isHead: boolean;
+  track: string;
+}
+
+export interface ChangedFile {
+  status: string;
+  path: string;
+  orig: string | null;
+}
+
+export interface CommitDetail {
+  sha: string;
+  parents: string[];
+  author: string;
+  email: string;
+  time: number;
+  message: string;
+  files: ChangedFile[];
+}
+
+export interface Identity {
+  name: string | null;
+  email: string | null;
+  source: string | null;
+  githubUser: string | null;
+}
+
+export const api = {
+  getSettings: () => invoke<Settings>("get_settings"),
+  saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
+  scanRepos: (roots: string[], depth: number) => invoke<string[]>("scan_repos", { roots, depth }),
+  repoStatuses: (paths: string[]) => invoke<RepoStatus[]>("repo_statuses", { paths }),
+  repoStatus: (path: string) => invoke<RepoStatus>("repo_status", { path }),
+  loadGraph: (path: string, limit: number) => invoke<Graph>("load_graph", { path, limit }),
+  listBranches: (path: string) => invoke<Branch[]>("list_branches", { path }),
+  commitDetail: (path: string, sha: string) => invoke<CommitDetail>("commit_detail", { path, sha }),
+  commitFileDiff: (path: string, sha: string, file: string, orig: string | null) =>
+    invoke<string>("commit_file_diff", { path, sha, file, orig }),
+  worktreeFileDiff: (path: string, file: string, untracked: boolean) =>
+    invoke<string>("worktree_file_diff", { path, file, untracked }),
+  action: (path: string, action: string, args: string[] = []) =>
+    invoke<string>("git_action", { path, action, args }),
+  identity: (path: string) => invoke<Identity>("repo_identity", { path }),
+  pullRequestUrl: (path: string, base: string, head: string) =>
+    invoke<string>("pull_request_url", { path, base, head }),
+  openIn: (app: "vscode" | "terminal" | "finder", path: string) => invoke<void>("open_in", { app, path }),
+};
+
+export function errorText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return JSON.stringify(e);
+}
+
+export function relativeTime(epochSeconds: number | null): string {
+  if (!epochSeconds) return "";
+  const diff = Date.now() / 1000 - epochSeconds;
+  if (diff < 60) return "now";
+  if (diff < 3600) return `${Math.floor(diff / 60)}m`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
+  if (diff < 86400 * 30) return `${Math.floor(diff / 86400)}d`;
+  if (diff < 86400 * 365) return `${Math.floor(diff / (86400 * 30))}mo`;
+  return `${Math.floor(diff / (86400 * 365))}y`;
+}
+
+export function formatDate(epochSeconds: number): string {
+  const d = new Date(epochSeconds * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}

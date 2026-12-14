@@ -1,0 +1,211 @@
+mod config;
+pub mod git;
+pub mod graph;
+mod repo;
+pub mod status;
+
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager, State};
+
+use config::Settings;
+use git::{GitError, GitResult};
+
+/// Entry points for the real-repo smoke test in `tests/`.
+#[doc(hidden)]
+pub mod smoke {
+    pub fn scan(root: &str, depth: usize) -> Vec<String> {
+        crate::repo::scan(root, depth)
+    }
+    pub fn statuses(paths: &[String]) -> Vec<crate::status::RepoStatus> {
+        paths.iter().map(|p| crate::status::repo_status(p)).collect()
+    }
+    pub fn graph(path: &str, limit: usize) -> crate::git::GitResult<crate::graph::Graph> {
+        crate::graph::load(path, limit)
+    }
+}
+
+struct AppState {
+    settings: Mutex<Settings>,
+}
+
+fn config_dir(app: &AppHandle) -> std::path::PathBuf {
+    app.path()
+        .app_config_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("repo-deck"))
+}
+
+/// Run blocking git work off the main thread.
+async fn blocking<T, F>(f: F) -> GitResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> GitResult<T> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| GitError::Failed(format!("background task failed: {e}")))?
+}
+
+// ---------------------------------------------------------------- settings
+
+#[tauri::command]
+fn get_settings(state: State<'_, AppState>) -> Settings {
+    state.settings.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> GitResult<Settings> {
+    config::save(config_dir(&app), &settings)?;
+    *state.settings.lock().unwrap() = settings.clone();
+    Ok(settings)
+}
+
+// ---------------------------------------------------------------- overview
+
+#[tauri::command]
+async fn scan_repos(roots: Vec<String>, depth: usize) -> GitResult<Vec<String>> {
+    blocking(move || {
+        let mut all: Vec<String> = roots.iter().flat_map(|r| repo::scan(r, depth)).collect();
+        all.sort();
+        all.dedup();
+        Ok(all)
+    })
+    .await
+}
+
+/// Status of many repos at once, 8 at a time.
+#[tauri::command]
+async fn repo_statuses(paths: Vec<String>) -> GitResult<Vec<status::RepoStatus>> {
+    blocking(move || {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results = Mutex::new(Vec::with_capacity(paths.len()));
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(p) = paths.get(i) else { break };
+                    let st = status::repo_status(p);
+                    results.lock().unwrap().push((i, st));
+                });
+            }
+        });
+        let mut r = results.into_inner().unwrap();
+        r.sort_by_key(|(i, _)| *i);
+        Ok(r.into_iter().map(|(_, s)| s).collect())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn repo_status(path: String) -> GitResult<status::RepoStatus> {
+    blocking(move || Ok(status::repo_status(&path))).await
+}
+
+// ---------------------------------------------------------------- one repo
+
+#[tauri::command]
+async fn load_graph(path: String, limit: usize) -> GitResult<graph::Graph> {
+    blocking(move || graph::load(&path, limit)).await
+}
+
+#[tauri::command]
+async fn list_branches(path: String) -> GitResult<Vec<repo::Branch>> {
+    blocking(move || repo::branches(&path)).await
+}
+
+#[tauri::command]
+async fn commit_detail(path: String, sha: String) -> GitResult<repo::CommitDetail> {
+    blocking(move || repo::commit_detail(&path, &sha)).await
+}
+
+#[tauri::command]
+async fn commit_file_diff(path: String, sha: String, file: String, orig: Option<String>) -> GitResult<String> {
+    blocking(move || repo::commit_file_diff(&path, &sha, &file, orig.as_deref())).await
+}
+
+#[tauri::command]
+async fn worktree_file_diff(path: String, file: String, untracked: bool) -> GitResult<String> {
+    blocking(move || repo::worktree_file_diff(&path, &file, untracked)).await
+}
+
+// ---------------------------------------------------------------- operations
+
+/// One entry point for every write operation, so the UI handles them uniformly.
+#[tauri::command]
+async fn git_action(path: String, action: String, args: Vec<String>) -> GitResult<String> {
+    blocking(move || {
+        let a = |i: usize| -> GitResult<&str> {
+            args.get(i)
+                .map(String::as_str)
+                .ok_or_else(|| GitError::Failed(format!("{action}: missing argument {i}")))
+        };
+        match action.as_str() {
+            "fetch" => repo::fetch(&path),
+            "pull" => repo::pull(&path),
+            "push" => repo::push(&path),
+            "checkout" => repo::checkout(&path, a(0)?, a(1)? == "remote"),
+            "checkoutCommit" => repo::checkout_commit(&path, a(0)?),
+            "createBranch" => repo::create_branch(&path, a(0)?, a(1)?, a(2)? == "checkout"),
+            "deleteBranch" => repo::delete_branch(&path, a(0)?, a(1)? == "force"),
+            "fastForward" => repo::fast_forward(&path, a(0)?, a(1)?),
+            "merge" => repo::merge(&path, a(0)?, a(1)?),
+            "rebase" => repo::rebase(&path, a(0)?, a(1)?),
+            "pushTo" => repo::push_to(&path, a(0)?, a(1)?),
+            "reset" => repo::reset(&path, a(0)?, a(1)?, a(2)?),
+            "abort" => repo::abort_operation(&path, a(0)?),
+            "continue" => repo::continue_operation(&path, a(0)?),
+            other => Err(GitError::Failed(format!("unknown action '{other}'"))),
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+async fn repo_identity(path: String) -> GitResult<repo::Identity> {
+    blocking(move || Ok(repo::identity(&path))).await
+}
+
+#[tauri::command]
+async fn pull_request_url(path: String, base: String, head: String) -> GitResult<String> {
+    blocking(move || repo::pull_request_url(&path, &base, &head)).await
+}
+
+#[tauri::command]
+fn open_in(app: String, path: String) -> GitResult<()> {
+    repo::open_in(&app, &path)
+}
+
+#[tauri::command]
+fn repo_name(path: String) -> String {
+    repo::display_name(&path)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let settings = config::load(config_dir(app.handle()));
+            app.manage(AppState { settings: Mutex::new(settings) });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_settings,
+            save_settings,
+            scan_repos,
+            repo_statuses,
+            repo_status,
+            load_graph,
+            list_branches,
+            commit_detail,
+            commit_file_diff,
+            worktree_file_diff,
+            git_action,
+            pull_request_url,
+            repo_identity,
+            open_in,
+            repo_name,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

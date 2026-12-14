@@ -1,0 +1,247 @@
+//! Working-tree status for one repo, parsed from
+//! `git status --porcelain=v2 --branch -z`.
+
+use serde::Serialize;
+use std::path::Path;
+
+use crate::git::{self, GitResult};
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChange {
+    pub path: String,
+    /// Original path for renames/copies.
+    pub orig: Option<String>,
+    /// Status letter in the index (staged side); '.' when unchanged.
+    pub index: char,
+    /// Status letter in the working tree; '.' when unchanged.
+    pub worktree: char,
+    pub conflicted: bool,
+    pub untracked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchInfo {
+    /// None when HEAD is detached or the repo has no commits yet.
+    pub head: Option<String>,
+    pub oid: Option<String>,
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoStatus {
+    pub path: String,
+    pub name: String,
+    pub branch: BranchInfo,
+    pub staged: u32,
+    pub unstaged: u32,
+    pub untracked: u32,
+    pub conflicted: u32,
+    /// "merge", "rebase", "cherry-pick", "revert" while one is in progress.
+    pub operation: Option<String>,
+    pub last_commit_time: Option<i64>,
+    pub files: Vec<FileChange>,
+    pub error: Option<String>,
+}
+
+/// Parse the NUL-separated output of `git status --porcelain=v2 --branch -z`.
+pub fn parse_porcelain_v2(raw: &str) -> (BranchInfo, Vec<FileChange>) {
+    let mut branch = BranchInfo::default();
+    let mut files = Vec::new();
+    let mut tokens = raw.split('\0').filter(|t| !t.is_empty());
+
+    while let Some(entry) = tokens.next() {
+        if let Some(rest) = entry.strip_prefix("# ") {
+            let (key, value) = rest.split_once(' ').unwrap_or((rest, ""));
+            match key {
+                "branch.oid" if value != "(initial)" => branch.oid = Some(value.to_string()),
+                "branch.head" if value != "(detached)" => branch.head = Some(value.to_string()),
+                "branch.upstream" => branch.upstream = Some(value.to_string()),
+                "branch.ab" => {
+                    for part in value.split_whitespace() {
+                        if let Some(n) = part.strip_prefix('+') {
+                            branch.ahead = n.parse().unwrap_or(0);
+                        } else if let Some(n) = part.strip_prefix('-') {
+                            branch.behind = n.parse().unwrap_or(0);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+
+        let kind = entry.chars().next().unwrap_or(' ');
+        match kind {
+            '1' => {
+                let f: Vec<&str> = entry.splitn(9, ' ').collect();
+                if f.len() == 9 {
+                    files.push(change(f[1], f[8], None, false));
+                }
+            }
+            '2' => {
+                let f: Vec<&str> = entry.splitn(10, ' ').collect();
+                if f.len() == 10 {
+                    let orig = tokens.next().map(str::to_string);
+                    files.push(change(f[1], f[9], orig, false));
+                }
+            }
+            'u' => {
+                let f: Vec<&str> = entry.splitn(11, ' ').collect();
+                if f.len() == 11 {
+                    files.push(change(f[1], f[10], None, true));
+                }
+            }
+            '?' => files.push(FileChange {
+                path: entry[2..].to_string(),
+                orig: None,
+                index: '.',
+                worktree: '?',
+                conflicted: false,
+                untracked: true,
+            }),
+            _ => {} // '!' ignored files and anything unknown
+        }
+    }
+    (branch, files)
+}
+
+fn change(xy: &str, path: &str, orig: Option<String>, conflicted: bool) -> FileChange {
+    let mut c = xy.chars();
+    FileChange {
+        path: path.to_string(),
+        orig,
+        index: c.next().unwrap_or('.'),
+        worktree: c.next().unwrap_or('.'),
+        conflicted,
+        untracked: false,
+    }
+}
+
+fn operation_in_progress(repo: &str) -> Option<String> {
+    let git_dir = git::run(repo, &["rev-parse", "--absolute-git-dir"]).ok()?;
+    let dir = Path::new(git_dir.trim());
+    if dir.join("rebase-merge").exists() || dir.join("rebase-apply").exists() {
+        Some("rebase".into())
+    } else if dir.join("MERGE_HEAD").exists() {
+        Some("merge".into())
+    } else if dir.join("CHERRY_PICK_HEAD").exists() {
+        Some("cherry-pick".into())
+    } else if dir.join("REVERT_HEAD").exists() {
+        Some("revert".into())
+    } else {
+        None
+    }
+}
+
+pub fn repo_status(repo: &str) -> RepoStatus {
+    let name = Path::new(repo)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| repo.to_string());
+    match collect(repo) {
+        Ok((branch, files, operation, last)) => {
+            let staged = files
+                .iter()
+                .filter(|f| !f.untracked && !f.conflicted && f.index != '.')
+                .count() as u32;
+            let unstaged = files
+                .iter()
+                .filter(|f| !f.untracked && !f.conflicted && f.worktree != '.')
+                .count() as u32;
+            let untracked = files.iter().filter(|f| f.untracked).count() as u32;
+            let conflicted = files.iter().filter(|f| f.conflicted).count() as u32;
+            RepoStatus {
+                path: repo.to_string(),
+                name,
+                branch,
+                staged,
+                unstaged,
+                untracked,
+                conflicted,
+                operation,
+                last_commit_time: last,
+                files,
+                error: None,
+            }
+        }
+        Err(e) => RepoStatus {
+            path: repo.to_string(),
+            name,
+            branch: BranchInfo::default(),
+            staged: 0,
+            unstaged: 0,
+            untracked: 0,
+            conflicted: 0,
+            operation: None,
+            last_commit_time: None,
+            files: vec![],
+            error: Some(e.to_string()),
+        },
+    }
+}
+
+type Collected = (BranchInfo, Vec<FileChange>, Option<String>, Option<i64>);
+
+fn collect(repo: &str) -> GitResult<Collected> {
+    let raw = git::run(
+        repo,
+        &["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"],
+    )?;
+    let (branch, files) = parse_porcelain_v2(&raw);
+    let last = git::run(repo, &["log", "-1", "--format=%ct"])
+        .ok()
+        .and_then(|s| s.trim().parse().ok());
+    Ok((branch, files, operation_in_progress(repo), last))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_branch_header_with_upstream() {
+        let raw = "# branch.oid abc123\0# branch.head development\0# branch.upstream origin/development\0# branch.ab +2 -5\0";
+        let (b, files) = parse_porcelain_v2(raw);
+        assert_eq!(b.head.as_deref(), Some("development"));
+        assert_eq!(b.oid.as_deref(), Some("abc123"));
+        assert_eq!(b.upstream.as_deref(), Some("origin/development"));
+        assert_eq!((b.ahead, b.behind), (2, 5));
+        assert!(files.is_empty());
+    }
+
+    #[test]
+    fn detached_and_initial_heads_are_none() {
+        let (b, _) = parse_porcelain_v2("# branch.oid (initial)\0# branch.head (detached)\0");
+        assert_eq!(b.head, None);
+        assert_eq!(b.oid, None);
+    }
+
+    #[test]
+    fn parses_modified_rename_conflict_and_untracked_entries() {
+        let raw = concat!(
+            "# branch.head main\0",
+            "1 .M N... 100644 100644 100644 aaa bbb app/My File.php\0",
+            "1 A. N... 000000 100644 100644 000 ccc new.txt\0",
+            "2 R. N... 100644 100644 100644 ddd eee R100 renamed.txt\0old name.txt\0",
+            "u UU N... 100644 100644 100644 100644 f1 f2 f3 conflict.php\0",
+            "? notes/todo.md\0",
+            "! ignored.log\0",
+        );
+        let (_, files) = parse_porcelain_v2(raw);
+        assert_eq!(files.len(), 5);
+        assert_eq!(files[0].path, "app/My File.php");
+        assert_eq!((files[0].index, files[0].worktree), ('.', 'M'));
+        assert_eq!((files[1].index, files[1].worktree), ('A', '.'));
+        assert_eq!(files[2].path, "renamed.txt");
+        assert_eq!(files[2].orig.as_deref(), Some("old name.txt"));
+        assert!(files[3].conflicted);
+        assert_eq!(files[3].path, "conflict.php");
+        assert!(files[4].untracked);
+        assert_eq!(files[4].path, "notes/todo.md");
+    }
+}
