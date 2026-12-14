@@ -214,6 +214,11 @@ fn git_file(file: &Path, args: &[&str]) -> GitResult<()> {
     Ok(())
 }
 
+/// Set the HTTPS push username for one host in a profile file.
+pub fn set_account(file: &Path, host: &str, username: &str) -> GitResult<()> {
+    set_or_unset(file, &account_key(host), username)
+}
+
 fn set_or_unset(file: &Path, key: &str, value: &str) -> GitResult<()> {
     let value = value.trim();
     if value.is_empty() {

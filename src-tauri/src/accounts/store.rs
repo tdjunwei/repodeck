@@ -50,6 +50,10 @@ pub struct Connection {
     /// (Bitbucket API tokens authenticate with the Atlassian account email).
     #[serde(default)]
     pub login: Option<String>,
+    /// The profile this connection belongs to: its config file path
+    /// (the global config for Default).
+    #[serde(default)]
+    pub profile: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -204,6 +208,7 @@ mod tests {
             client_id: None,
             needs_reconnect: false,
             login: None,
+            profile: String::new(),
         }
     }
 

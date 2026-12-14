@@ -122,29 +122,33 @@ pub fn remote_host_path(url: &str) -> Option<(String, String)> {
 /// The options for a network command, or none (git behaves as in Terminal)
 /// when no connected account should answer for this URL.
 fn network_options(repo: Option<&str>, url: &str, account_id: Option<&str>) -> Vec<String> {
+    network_options_inner(repo, url, account_id).unwrap_or_default()
+}
+
+fn network_options_inner(repo: Option<&str>, url: &str, account_id: Option<&str>) -> Option<Vec<String>> {
     use crate::accounts::{self, helper};
     let list = accounts::load(&accounts::default_dir());
     if list.is_empty() {
-        return vec![];
+        return None;
     }
-    let Some((host, path)) = remote_host_path(url) else { return vec![] };
+    let (host, path) = remote_host_path(url)?;
     let chosen = match account_id {
         // the user picked the account (Clone dialog)
         Some(id) => list.iter().find(|c| c.id == id && !c.needs_reconnect),
+        // the repo's own profile decides, whatever profile is current in the UI
         None => {
-            // the profile's username for this host, as git itself would send it
-            let username = repo.and_then(|r| {
-                run(r, &["config", "--get", &format!("credential.https://{host}.username")])
-                    .ok()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-            });
-            let req = helper::Request { protocol: "https".into(), host: host.clone(), username, path: Some(path) };
-            helper::choose(&list, &req)
+            let r = repo?;
+            let profile = crate::status::profile_origin(r)?;
+            let username = run(r, &["config", "--get", &format!("credential.https://{host}.username")])
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            helper::choose_for_profile(&list, &profile, &host, &path, username.as_deref())
         }
     };
-    let (Some(c), Ok(exe)) = (chosen, std::env::current_exe()) else { return vec![] };
-    credential_args(&crate::platform::slash(&exe), &c.username, host == "dev.azure.com")
+    let c = chosen?;
+    let exe = std::env::current_exe().ok()?;
+    Some(credential_args(&crate::platform::slash(&exe), &c.username, host == "dev.azure.com"))
 }
 
 /// fetch / pull / push in a repo against `remote`, with RepoDeck's account when it has one.

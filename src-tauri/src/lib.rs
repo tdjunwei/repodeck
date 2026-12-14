@@ -215,8 +215,13 @@ fn list_connections() -> Vec<Connection> {
 }
 
 #[tauri::command]
-async fn cli_status(provider: Provider) -> GitResult<Option<String>> {
-    blocking(move || Ok(acct::cli_status(provider))).await
+async fn cli_accounts(provider: Provider) -> GitResult<Vec<String>> {
+    blocking(move || Ok(acct::cli_accounts(provider))).await
+}
+
+#[tauri::command]
+async fn gh_switch(username: String) -> GitResult<()> {
+    blocking(move || acct::gh_switch(&username)).await
 }
 
 #[tauri::command]
@@ -225,18 +230,18 @@ async fn device_start(provider: Provider, host: String, client_id: Option<String
 }
 
 #[tauri::command]
-async fn device_poll(provider: Provider, host: String, client_id: String, device_code: String, custom: bool) -> GitResult<acct::PollView> {
-    blocking(move || acct::device_poll(provider, &host, &client_id, &device_code, custom)).await
+async fn device_poll(provider: Provider, host: String, client_id: String, device_code: String, custom: bool, profile: String) -> GitResult<acct::PollView> {
+    blocking(move || acct::device_poll(provider, &host, &client_id, &device_code, custom, &profile)).await
 }
 
 #[tauri::command]
-async fn connect_token(provider: Provider, host: String, token: String, login: Option<String>, orgs: Vec<String>) -> GitResult<Connection> {
-    blocking(move || acct::connect_token(provider, &host, &token, login.as_deref(), orgs)).await
+async fn connect_token(provider: Provider, host: String, token: String, login: Option<String>, orgs: Vec<String>, profile: String) -> GitResult<Connection> {
+    blocking(move || acct::connect_token(provider, &host, &token, login.as_deref(), orgs, &profile)).await
 }
 
 #[tauri::command]
-async fn connect_cli(provider: Provider) -> GitResult<Connection> {
-    blocking(move || acct::connect_cli(provider)).await
+async fn connect_cli(provider: Provider, profile: String, username: String) -> GitResult<Connection> {
+    blocking(move || acct::connect_cli(provider, &profile, &username)).await
 }
 
 #[tauri::command]
@@ -324,7 +329,8 @@ pub fn run() {
             repo_identity,
             list_profiles,
             list_connections,
-            cli_status,
+            cli_accounts,
+            gh_switch,
             device_start,
             device_poll,
             connect_token,

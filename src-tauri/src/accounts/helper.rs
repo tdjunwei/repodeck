@@ -42,6 +42,22 @@ pub fn choose<'a>(list: &'a [Connection], r: &Request) -> Option<&'a Connection>
     (!picked.needs_reconnect).then_some(picked)
 }
 
+/// The account RepoDeck uses for a repo: the one its profile (the config file
+/// git's includeIf gives it) connected for this host. None when the profile has
+/// none, or several and the profile's push username does not name one.
+pub fn choose_for_profile<'a>(
+    list: &'a [Connection],
+    profile: &str,
+    host: &str,
+    path: &str,
+    username: Option<&str>,
+) -> Option<&'a Connection> {
+    let own: Vec<Connection> = list.iter().filter(|c| c.profile == profile).cloned().collect();
+    let req = Request { protocol: "https".into(), host: host.into(), username: username.map(str::to_string), path: Some(path.into()) };
+    let id = choose(&own, &req)?.id.clone();
+    list.iter().find(|c| c.id == id)
+}
+
 fn pick<'a>(list: &'a [Connection], r: &Request) -> Option<&'a Connection> {
     let mut cands: Vec<&Connection> = list.iter().filter(|c| c.host.eq_ignore_ascii_case(&r.host)).collect();
 
@@ -215,6 +231,7 @@ mod tests {
             client_id: None,
             needs_reconnect: false,
             login: None,
+            profile: String::new(),
         }
     }
 
@@ -248,6 +265,33 @@ mod tests {
         assert!(choose(&list, &req("github.com", None, None)).is_none(), "two accounts, no hint: never guess");
         assert!(choose(&list, &req("github.com", Some("mallory"), None)).is_none());
         assert!(choose(&list, &req("bitbucket.org", None, None)).is_none());
+    }
+
+    fn inp(profile: &str, user: &str) -> Connection {
+        let mut x = c(Provider::Github, "github.com", user, Method::Oauth);
+        x.profile = profile.into();
+        x.id = format!("{profile}|github.com/{user}");
+        x
+    }
+
+    #[test]
+    fn the_repos_profile_decides_the_account() {
+        let list = vec![inp("/h/.gitconfig", "tdjunwei"), inp("/h/.gitconfig-jesus", "jesuswork95"), inp("/h/.gitconfig-zenova", "dev-zenova")];
+        let pick = |p: &str| choose_for_profile(&list, p, "github.com", "org/app.git", None).map(|c| c.username.clone());
+        assert_eq!(pick("/h/.gitconfig-jesus").as_deref(), Some("jesuswork95"));
+        assert_eq!(pick("/h/.gitconfig").as_deref(), Some("tdjunwei"));
+        assert_eq!(pick("/w/repo/.git/config"), None, "repo-local identity: RepoDeck adds nothing");
+        assert!(choose_for_profile(&list, "/h/.gitconfig-jesus", "gitlab.com", "a/b", None).is_none());
+    }
+
+    #[test]
+    fn several_accounts_in_one_profile_need_the_profiles_username() {
+        let list = vec![inp("/h/p", "a"), inp("/h/p", "b")];
+        assert!(choose_for_profile(&list, "/h/p", "github.com", "x/y", None).is_none(), "never guess");
+        assert_eq!(choose_for_profile(&list, "/h/p", "github.com", "x/y", Some("B")).unwrap().username, "b");
+        let mut flagged = vec![inp("/h/p", "a")];
+        flagged[0].needs_reconnect = true;
+        assert!(choose_for_profile(&flagged, "/h/p", "github.com", "x/y", None).is_none());
     }
 
     #[test]
