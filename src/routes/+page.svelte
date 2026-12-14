@@ -9,6 +9,7 @@
   import { ui } from "$lib/ui.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { toSlash } from "$lib/platform";
+  import { listen } from "@tauri-apps/api/event";
 
   async function chooseFirstFolder() {
     const picked = await open({ directory: true, multiple: true });
@@ -25,6 +26,17 @@
     app.init();
     // look for a new version shortly after start, quietly
     setTimeout(() => app.checkForUpdates(true), 5000);
+    // app menu (macOS): Settings… and Check for Updates…
+    const off = listen<string>("menu", (e) => {
+      if (e.payload === "settings") app.openSettings("folders");
+      if (e.payload === "updates") {
+        app.openSettings("about");
+        app.checkForUpdates(false);
+      }
+    });
+    return () => {
+      off.then((f) => f());
+    };
   });
 
   function onFocus() {
@@ -36,6 +48,12 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    // Ctrl+, on Windows (macOS gets ⌘, from the menu bar)
+    if (e.ctrlKey && !e.metaKey && e.key === ",") {
+      e.preventDefault();
+      app.openSettings("folders");
+      return;
+    }
     if (e.metaKey && e.key.toLowerCase() === "r") {
       e.preventDefault();
       app.refreshAll().then(() => app.version++);

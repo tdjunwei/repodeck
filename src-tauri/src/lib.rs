@@ -307,6 +307,42 @@ fn repo_name(path: String) -> String {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// The macOS menu bar: Settings… (⌘,) and Check for Updates… in the app menu,
+/// plus the standard Edit menu so copy and paste work in text fields.
+#[cfg(target_os = "macos")]
+fn app_menu(app: &mut tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+    use tauri::Emitter;
+    let settings = MenuItemBuilder::with_id("settings", "Settings…").accelerator("CmdOrCtrl+,").build(app)?;
+    let updates = MenuItemBuilder::with_id("updates", "Check for Updates…").build(app)?;
+    let app_sub = SubmenuBuilder::new(app, "RepoDeck")
+        .about(None)
+        .item(&updates)
+        .separator()
+        .item(&settings)
+        .separator()
+        .services()
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .quit()
+        .build()?;
+    let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
+    let view = SubmenuBuilder::new(app, "View").fullscreen().build()?;
+    let window = SubmenuBuilder::new(app, "Window").minimize().maximize().separator().close_window().build()?;
+    let menu = MenuBuilder::new(app).items(&[&app_sub, &edit, &view, &window]).build()?;
+    app.set_menu(menu)?;
+    app.on_menu_event(|app, event| {
+        let id = event.id().0.as_str();
+        if id == "settings" || id == "updates" {
+            let _ = app.emit("menu", id);
+        }
+    });
+    Ok(())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -316,6 +352,8 @@ pub fn run() {
         .setup(|app| {
             let settings = config::load(config_dir(app.handle()));
             app.manage(AppState { settings: Mutex::new(settings) });
+            #[cfg(target_os = "macos")]
+            app_menu(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
