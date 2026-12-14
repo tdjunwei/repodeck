@@ -224,7 +224,7 @@
         >
       </button>
       {#if side === "worktree"}
-        <button class="act" title="Discard changes to this file" disabled={!!busy} onclick={() => discard([f])}><Icon name="trash" size={13} /></button>
+        <button class="act discard" title="Discard changes to this file" disabled={!!busy} onclick={() => discard([f])}><Icon name="trash" size={13} /></button>
         {#if f.conflicted}
           <span class="hint" title="Resolve the conflict in an editor, then stage it">conflict</span>
         {:else}
@@ -408,8 +408,17 @@
     letter-spacing: 0;
   }
   .stage-all {
-    border-color: color-mix(in srgb, var(--good) 60%, transparent);
-    color: var(--good);
+    border-color: transparent;
+    background: var(--good);
+    color: #0b1f16;
+    font-weight: 600;
+  }
+  .stage-all:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--good) 80%, #fff);
+  }
+  .stage-all:disabled {
+    background: color-mix(in srgb, var(--good) 25%, transparent);
+    color: var(--muted);
   }
   .fpath {
     min-width: 0;
@@ -559,6 +568,29 @@
   .file:hover .act,
   .act:focus {
     opacity: 1;
+  }
+  /* stage reads as "go" (green), discard as "lose" (red) */
+  .act.stage {
+    color: #0b1f16;
+    background: var(--good);
+    border-color: transparent;
+    font-weight: 600;
+  }
+  .act.stage:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--good) 80%, #fff);
+  }
+  .act.discard {
+    display: inline-flex;
+    align-items: center;
+    margin-right: 6px;
+    color: var(--bad);
+    background: color-mix(in srgb, var(--bad) 12%, transparent);
+    border-color: color-mix(in srgb, var(--bad) 45%, var(--line));
+  }
+  .act.discard:hover:not(:disabled) {
+    color: #fff;
+    background: var(--bad);
+    border-color: transparent;
   }
   .hint {
     font-size: 10.5px;
