@@ -18,6 +18,7 @@ export interface Settings {
   aiExcludes: string[];
   aiOffProfiles: string[];
   uiScale: number;
+  experimental: boolean;
 }
 
 export interface RemoteRepo {

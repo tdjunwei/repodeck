@@ -457,8 +457,7 @@ pub fn ssh_add_to_account(id: &str, title: &str) -> GitResult<AddKey> {
     let manual = crate::ssh::manual_url(provider, &c.host);
     let title = if title.trim().is_empty() { format!("RepoDeck ({})", c.username) } else { title.trim().to_string() };
     let url = match c.provider {
-        Provider::Github if c.host == "github.com" => "https://api.github.com/user/keys".to_string(),
-        Provider::Github => format!("https://{}/api/v3/user/keys", c.host),
+        Provider::Github => format!("{}/user/keys", providers::github_api(&c.host)),
         _ => format!("https://{}/api/v4/user/keys", c.host),
     };
     let fallback = |why: String| AddKey { added: false, message: why, manual_url: manual.clone(), public_key: public.clone() };
@@ -483,30 +482,38 @@ pub fn ssh_add_to_account(id: &str, title: &str) -> GitResult<AddKey> {
 
 /// The Authorization header and "owner/name" for a GitHub repo, with the
 /// account of the repo's own profile.
-pub fn github_for_repo(repo: &str) -> GitResult<(String, String)> {
+/// A GitHub repo (github.com or GitHub Enterprise Server) and how to call its API.
+pub struct GithubRepo {
+    pub auth: String,
+    pub slug: String,
+    /// e.g. https://api.github.com/repos/owner/name
+    pub base: String,
+}
+
+/// The repo's origin on a GitHub host, with the account of the repo's own profile.
+pub fn github_for_repo(repo: &str) -> GitResult<GithubRepo> {
     let url = crate::git::run(repo, &["remote", "get-url", "origin"]).unwrap_or_default();
-    let slug = providers::github_slug(&url)
-        .ok_or_else(|| GitError::Failed("Pull requests work for repos whose origin is on github.com.".into()))?;
+    let (host, slug) = providers::repo_target(&url).ok_or_else(|| GitError::Failed("This repo has no origin RepoDeck understands.".into()))?;
     let profile = crate::status::account_profile(repo)
         .ok_or_else(|| GitError::Failed("This repo has no commit identity, so RepoDeck can't tell its profile.".into()))?;
     let d = dir();
-    let list = accounts::load(&d);
-    let c = helper::choose_for_profile(&list, &profile, "github.com", &slug, None).cloned().ok_or_else(|| {
-        GitError::Failed("Connect a GitHub account to this repo's profile (Settings → Profiles) to use pull requests.".into())
+    let list: Vec<Connection> = accounts::load(&d).into_iter().filter(|c| c.provider == Provider::Github).collect();
+    let c = helper::choose_for_profile(&list, &profile, &host, &slug, None).cloned().ok_or_else(|| {
+        GitError::Failed(format!("Connect a GitHub account for {host} to this repo's profile (Settings → Profiles) to use pull requests."))
     })?;
     let secret = secret_for(&d, &c)?;
-    Ok((providers::auth_header(&c, &secret), slug))
+    Ok(GithubRepo { auth: providers::auth_header(&c, &secret), base: format!("{}/repos/{slug}", providers::github_api(&host)), slug })
 }
 
 /// email -> picture for a GitHub repo's recent commit authors, asked with the
 /// account of the repo's own profile. Empty when there is none.
 pub fn commit_avatars(repo: &str) -> GitResult<std::collections::HashMap<String, String>> {
     let url = crate::git::run(repo, &["remote", "get-url", "origin"]).unwrap_or_default();
-    let Some(slug) = providers::github_slug(&url) else { return Ok(Default::default()) };
+    let Some((host, slug)) = providers::repo_target(&url) else { return Ok(Default::default()) };
     let Some(profile) = crate::status::account_profile(repo) else { return Ok(Default::default()) };
     let d = dir();
-    let list = accounts::load(&d);
-    let Some(c) = helper::choose_for_profile(&list, &profile, "github.com", &slug, None).cloned() else {
+    let list: Vec<Connection> = accounts::load(&d).into_iter().filter(|c| c.provider == Provider::Github).collect();
+    let Some(c) = helper::choose_for_profile(&list, &profile, &host, &slug, None).cloned() else {
         return Ok(Default::default());
     };
     let secret = secret_for(&d, &c)?;

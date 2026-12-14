@@ -6,7 +6,6 @@ use crate::git::{self, GitError, GitResult};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-const API: &str = "https://api.github.com";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -193,19 +192,19 @@ pub fn branch_name(b: &str) -> &str {
     b.strip_prefix("origin/").unwrap_or(b)
 }
 
-fn gh(repo: &str) -> GitResult<(String, String)> {
-    crate::accounts::service::github_for_repo(repo)
+fn gh(repo: &str) -> GitResult<(String, String, String)> {
+    let g = crate::accounts::service::github_for_repo(repo)?;
+    Ok((g.auth, g.slug, g.base))
 }
 
 pub fn list(repo: &str) -> GitResult<Vec<PullSummary>> {
-    let (auth, slug) = gh(repo)?;
-    let (s, v) = get_json(&format!("{API}/repos/{slug}/pulls?state=open&per_page=100"), &auth)?;
+    let (auth, slug, base) = gh(repo)?;
+    let (s, v) = get_json(&format!("{base}/pulls?state=open&per_page=100"), &auth)?;
     Ok(parse_pulls(&ok(s, v, "Listing pull requests")?, &slug))
 }
 
 pub fn detail(repo: &str, number: u64) -> GitResult<PullDetail> {
-    let (auth, slug) = gh(repo)?;
-    let base = format!("{API}/repos/{slug}");
+    let (auth, slug, base) = gh(repo)?;
     let (s, p) = get_json(&format!("{base}/pulls/{number}"), &auth)?;
     let p = ok(s, p, "Reading the pull request")?;
     let summary = summary(&p, &slug).ok_or_else(|| GitError::Failed("Unexpected answer from GitHub.".into()))?;
@@ -248,25 +247,25 @@ pub fn create(repo: &str, base: &str, head: &str, title: &str, body: &str, draft
     if title.trim().is_empty() {
         return Err(GitError::Failed("A pull request needs a title.".into()));
     }
-    let (auth, slug) = gh(repo)?;
+    let (auth, slug, api) = gh(repo)?;
     if !git::succeeds(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{head}")]) {
         git::run_network(repo, "origin", &["push", "-u", "origin", head])?;
     }
     let body = json!({ "title": title.trim(), "head": head, "base": base, "body": body, "draft": draft });
-    let (s, v) = send_json("POST", &format!("{API}/repos/{slug}/pulls"), &auth, &body)?;
+    let (s, v) = send_json("POST", &format!("{api}/pulls"), &auth, &body)?;
     let v = ok(s, v, "Creating the pull request")?;
     summary(&v, &slug).ok_or_else(|| GitError::Failed("Unexpected answer from GitHub.".into()))
 }
 
 pub fn merge(repo: &str, number: u64, method: &str) -> GitResult<()> {
-    let (auth, slug) = gh(repo)?;
-    let (s, v) = send_json("PUT", &format!("{API}/repos/{slug}/pulls/{number}/merge"), &auth, &json!({ "merge_method": method }))?;
+    let (auth, _, base) = gh(repo)?;
+    let (s, v) = send_json("PUT", &format!("{base}/pulls/{number}/merge"), &auth, &json!({ "merge_method": method }))?;
     ok(s, v, "Merging").map(|_| ())
 }
 
 pub fn close(repo: &str, number: u64) -> GitResult<()> {
-    let (auth, slug) = gh(repo)?;
-    let (s, v) = send_json("PATCH", &format!("{API}/repos/{slug}/pulls/{number}"), &auth, &json!({ "state": "closed" }))?;
+    let (auth, _, base) = gh(repo)?;
+    let (s, v) = send_json("PATCH", &format!("{base}/pulls/{number}"), &auth, &json!({ "state": "closed" }))?;
     ok(s, v, "Closing").map(|_| ())
 }
 
@@ -274,8 +273,8 @@ pub fn comment(repo: &str, number: u64, body: &str) -> GitResult<()> {
     if body.trim().is_empty() {
         return Err(GitError::Failed("Write something first.".into()));
     }
-    let (auth, slug) = gh(repo)?;
-    let (s, v) = send_json("POST", &format!("{API}/repos/{slug}/issues/{number}/comments"), &auth, &json!({ "body": body }))?;
+    let (auth, _, base) = gh(repo)?;
+    let (s, v) = send_json("POST", &format!("{base}/issues/{number}/comments"), &auth, &json!({ "body": body }))?;
     ok(s, v, "Commenting").map(|_| ())
 }
 

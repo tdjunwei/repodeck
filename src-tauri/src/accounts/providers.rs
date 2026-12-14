@@ -115,6 +115,22 @@ pub fn parse_commit_avatars(v: &Value) -> std::collections::HashMap<String, Stri
     out
 }
 
+/// REST API root for a GitHub host (github.com or GitHub Enterprise Server).
+pub fn github_api(host: &str) -> String {
+    if host.eq_ignore_ascii_case("github.com") {
+        "https://api.github.com".into()
+    } else {
+        format!("https://{}/api/v3", host.to_lowercase())
+    }
+}
+
+/// (host, "owner/name") of a remote on any host, HTTPS or SSH.
+pub fn repo_target(url: &str) -> Option<(String, String)> {
+    let (host, path) = crate::git::remote_host_path(url).or_else(|| crate::ssh::ssh_host_path(url))?;
+    let slug = path.trim_matches('/').trim_end_matches(".git").to_string();
+    (slug.contains('/') && !host.is_empty()).then_some((host, slug))
+}
+
 /// "owner/name" of a github.com remote (HTTPS or SSH).
 pub fn github_slug(url: &str) -> Option<String> {
     let u = url.trim();
@@ -156,7 +172,7 @@ pub fn commit_avatars(
     let last = queries.len() - 1;
     for (qi, q) in queries.iter().enumerate() {
         for page in 1..=2 {
-            let url = format!("https://api.github.com/repos/{slug}/commits?{q}per_page=100&page={page}");
+            let url = format!("{}/repos/{slug}/commits?{q}per_page=100&page={page}", github_api(&c.host));
             let (st, v) = get_json(&url, &auth)?;
             // a branch that was never pushed: go on with the default branch
             if qi < last && (st == 404 || st == 422) {
@@ -405,7 +421,7 @@ pub fn client_id_for(p: Provider, host: &str, custom: Option<&str>) -> Option<St
 
 pub fn device_start(p: Provider, host: &str, client_id: &str) -> GitResult<DeviceStart> {
     let (status, v) = match p {
-        Provider::Github => post_form("https://github.com/login/device/code", &[("client_id", client_id), ("scope", GITHUB_SCOPES)])?,
+        Provider::Github => post_form(&format!("https://{host}/login/device/code"), &[("client_id", client_id), ("scope", GITHUB_SCOPES)])?,
         Provider::Gitlab => post_form(
             &format!("https://{host}/oauth/authorize_device"),
             &[("client_id", client_id), ("scope", GITLAB_SCOPES)],
@@ -419,7 +435,7 @@ pub fn device_start(p: Provider, host: &str, client_id: &str) -> GitResult<Devic
 pub fn device_poll(p: Provider, host: &str, client_id: &str, device_code: &str) -> GitResult<DevicePoll> {
     let grant = "urn:ietf:params:oauth:grant-type:device_code";
     let url = match p {
-        Provider::Github => "https://github.com/login/oauth/access_token".to_string(),
+        Provider::Github => format!("https://{host}/login/oauth/access_token"),
         Provider::Gitlab => format!("https://{host}/oauth/token"),
         _ => return Err(GitError::Failed("Browser sign-in is not available for this service.".into())),
     };
@@ -430,7 +446,7 @@ pub fn device_poll(p: Provider, host: &str, client_id: &str, device_code: &str) 
 /// The account name a token belongs to.
 pub fn whoami(p: Provider, host: &str, auth: &str) -> GitResult<String> {
     let url = match p {
-        Provider::Github => "https://api.github.com/user".to_string(),
+        Provider::Github => format!("{}/user", github_api(host)),
         Provider::Gitlab => format!("https://{host}/api/v4/user"),
         Provider::Bitbucket => "https://api.bitbucket.org/2.0/user".to_string(),
         Provider::Azure => "https://app.vssps.visualstudio.com/_apis/profile/profiles/me?api-version=7.1".to_string(),
@@ -446,7 +462,7 @@ pub fn list_repos(c: &Connection, secret: &Secret) -> GitResult<Vec<RemoteRepo>>
     match c.provider {
         Provider::Github => {
             for page in 1..=20 {
-                let url = format!("https://api.github.com/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member&page={page}");
+                let url = format!("{}/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member&page={page}", github_api(&c.host));
                 let (st, v) = get_json(&url, &auth)?;
                 let batch = parse_github_repos(&ok(st, v, "Listing repositories")?);
                 let n = batch.len();
@@ -518,6 +534,22 @@ impl Refresher for OauthRefresher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn github_api_base_follows_the_host() {
+        assert_eq!(github_api("github.com"), "https://api.github.com");
+        assert_eq!(github_api("GitHub.com"), "https://api.github.com");
+        assert_eq!(github_api("ghe.corp.com"), "https://ghe.corp.com/api/v3");
+    }
+
+    #[test]
+    fn repo_target_reads_host_and_owner_name_from_any_remote() {
+        assert_eq!(repo_target("https://ghe.corp.com/team/app.git"), Some(("ghe.corp.com".into(), "team/app".into())));
+        assert_eq!(repo_target("git@ghe.corp.com:team/app.git"), Some(("ghe.corp.com".into(), "team/app".into())));
+        assert_eq!(repo_target("https://x@github.com/o/r"), Some(("github.com".into(), "o/r".into())));
+        assert_eq!(repo_target("https://gitlab.com/group/sub/r.git"), Some(("gitlab.com".into(), "group/sub/r".into())));
+        assert_eq!(repo_target("/local"), None);
+    }
 
     #[test]
     fn commit_list_maps_author_emails_to_pictures() {

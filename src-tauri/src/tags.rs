@@ -89,8 +89,8 @@ pub fn parse_releases(v: &Value) -> Vec<Release> {
 
 /// GitHub releases, newest first; errors say why (not on GitHub, no account).
 pub fn releases(repo: &str) -> GitResult<Vec<Release>> {
-    let (auth, slug) = crate::accounts::service::github_for_repo(repo)?;
-    let (st, v) = get_json(&format!("https://api.github.com/repos/{slug}/releases?per_page=100"), &auth)?;
+    let g = crate::accounts::service::github_for_repo(repo)?;
+    let (st, v) = get_json(&format!("{}/releases?per_page=100", g.base), &g.auth)?;
     Ok(parse_releases(&ok(st, v, "Listing releases")?))
 }
 

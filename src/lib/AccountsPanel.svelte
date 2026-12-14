@@ -61,6 +61,9 @@
     },
   ];
 
+  // unannounced hosts and services show only with Settings → About → experimental
+  const experimental = $derived(app.settings?.experimental ?? false);
+
   // which provider card has its connect form open, and in which mode
   let open = $state<{ id: ProviderId; mode: "browser" | "token" | "cli" } | null>(null);
   let host = $state("");
@@ -210,7 +213,7 @@
     window.
   </p>
 
-  {#each PROVIDERS as p (p.id)}
+  {#each PROVIDERS.filter((x) => experimental || x.id === "github" || x.id === "gitlab") as p (p.id)}
     {@const list = byProvider(p.id)}
     <section class="card">
       <div class="head">
@@ -247,12 +250,17 @@
       {#if open?.id === p.id}
         <div class="form">
           {#if open.mode === "browser"}
-            {#if p.id === "gitlab"}
-              <label>Server <input bind:value={host} placeholder="gitlab.com" /></label>
-              {#if host.trim().toLowerCase() !== "gitlab.com"}
+            {#if experimental && (p.id === "gitlab" || p.id === "github")}
+              <label
+                >Server <em>{p.id === "github" ? "github.com or a GitHub Enterprise Server" : "gitlab.com or a self-managed GitLab"}</em>
+                <input bind:value={host} placeholder={p.defaultHost} /></label
+              >
+              {#if host.trim().toLowerCase() !== p.defaultHost}
                 <label
-                  >Client ID of an application on this server <em>non-confidential, device grant allowed</em>
-                  <input bind:value={clientId} placeholder="application id" /></label
+                  >Client ID of an OAuth app on this server <em
+                    >{p.id === "github" ? "device flow enabled" : "non-confidential, device grant allowed"}</em
+                  >
+                  <input bind:value={clientId} placeholder="client id" /></label
                 >
               {/if}
             {/if}
@@ -295,8 +303,8 @@
               </div>
             {/if}
           {:else}
-            {#if p.id === "gitlab"}
-              <label>Server <input bind:value={host} placeholder="gitlab.com" /></label>
+            {#if experimental && (p.id === "gitlab" || p.id === "github")}
+              <label>Server <input bind:value={host} placeholder={p.defaultHost} /></label>
             {/if}
             {#if p.id === "bitbucket"}
               <label>Atlassian account email <input bind:value={login} placeholder="you@example.com" /></label>

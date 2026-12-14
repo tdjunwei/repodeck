@@ -34,6 +34,20 @@
   $effect(() => {
     app.applyScale(scale);
   });
+  // five clicks on the version switch the unannounced integrations
+  let clicks = 0;
+  let clickTimer: ReturnType<typeof setTimeout> | undefined;
+  async function versionClick() {
+    clicks++;
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(() => (clicks = 0), 1500);
+    if (clicks < 5 || !app.settings) return;
+    clicks = 0;
+    app.settings.experimental = !app.settings.experimental;
+    await app.saveSettings();
+    app.toast("info", app.settings.experimental ? "Experimental integrations on" : "Experimental integrations off");
+  }
+
   function cancel() {
     app.applyScale(app.settings?.uiScale ?? 1);
     onclose();
@@ -141,7 +155,7 @@
       <AiPanel />
     {:else}
       <div class="about">
-        <div class="ver">RepoDeck <strong>{version}</strong></div>
+        <div class="ver" role="presentation" onclick={versionClick}>RepoDeck <strong>{version}</strong>{#if app.settings?.experimental}<span class="exp">experimental</span>{/if}</div>
         <p class="label">Updates are checked automatically a few seconds after start.</p>
         <div class="actions start">
           <button onclick={() => app.checkForUpdates(false)} disabled={app.updateState === "checking"}>
@@ -276,5 +290,12 @@
   .mini {
     padding: 2px 9px;
     font-size: 12px;
+  }
+  .exp {
+    margin-left: 8px;
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 6px;
+    background: color-mix(in srgb, #9b7bff 30%, transparent);
   }
 </style>

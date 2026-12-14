@@ -43,6 +43,9 @@ pub struct Settings {
     pub ai_off_profiles: Vec<String>,
     /// Text and UI size, 1.0 = 100%. Kept between UI_SCALE_MIN and UI_SCALE_MAX.
     pub ui_scale: f64,
+    /// Unannounced integrations (GitHub Enterprise Server, GitLab Self-Managed,
+    /// Bitbucket, Azure DevOps, Jira). Switched in Settings → About.
+    pub experimental: bool,
 }
 
 /// Bigger than this and the panes no longer fit a laptop screen.
@@ -89,6 +92,7 @@ impl Default for Settings {
             ai_excludes: vec![],
             ai_off_profiles: vec![],
             ui_scale: 1.0,
+            experimental: false,
         }
     }
 }
