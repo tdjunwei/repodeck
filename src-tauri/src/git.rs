@@ -211,6 +211,7 @@ mod credential_tests {
             login: None,
             profile: "/h/p".into(),
             ssh_key: Some("/h/.ssh/k".into()),
+            base_url: None,
         };
         assert_eq!(
             options_for(&c, "git@github.com:o/r.git", "/x/repo-deck"),

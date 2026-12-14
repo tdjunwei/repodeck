@@ -119,6 +119,15 @@ fn disconnect_in(d: &Path, store: &dyn SecretStore, id: &str) -> GitResult<()> {
     })?
 }
 
+fn default_host(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Github => "github.com",
+        Provider::Gitlab => "gitlab.com",
+        Provider::Bitbucket => "bitbucket.org",
+        Provider::Azure => "dev.azure.com",
+    }
+}
+
 fn blank(provider: Provider, host: &str, method: Method) -> Connection {
     Connection {
         id: String::new(),
@@ -132,6 +141,7 @@ fn blank(provider: Provider, host: &str, method: Method) -> Connection {
         login: None,
         profile: String::new(),
         ssh_key: None,
+        base_url: None,
     }
 }
 
@@ -189,7 +199,13 @@ pub fn connect_token(provider: Provider, host: &str, token: &str, login: Option<
         return Err(GitError::Failed("Paste the token first.".into()));
     }
     known_profile(profile)?;
+    let host = if host.trim().is_empty() { default_host(provider) } else { host.trim() };
     let mut c = blank(provider, host, Method::Token);
+    if provider == Provider::Bitbucket && !host.eq_ignore_ascii_case("bitbucket.org") {
+        let (name, root) = providers::parse_server(host).ok_or_else(|| GitError::Failed("Enter the server as git.example.com or https://git.example.com:7990/context.".into()))?;
+        c.host = name;
+        c.base_url = Some(root);
+    }
     c.profile = profile.to_string();
     c.login = login.map(|l| l.trim().to_string()).filter(|l| !l.is_empty());
     c.orgs = orgs.into_iter().map(|o| o.trim().to_string()).filter(|o| !o.is_empty()).collect();
@@ -200,7 +216,8 @@ pub fn connect_token(provider: Provider, host: &str, token: &str, login: Option<
         return Err(GitError::Failed("Add at least one Azure DevOps organization.".into()));
     }
     let secret = Secret { access_token: token.to_string(), refresh_token: None, expires_at: None };
-    c.username = providers::whoami(provider, &c.host, &providers::auth_header(&c, &secret))?;
+    let who = if providers::is_bitbucket_server(&c) { providers::server_root(&c) } else { c.host.clone() };
+    c.username = providers::whoami(provider, &who, &providers::auth_header(&c, &secret))?;
     add(&dir(), &Keychain, c, Some(&secret), &global_id())
 }
 
@@ -529,7 +546,7 @@ fn connection_for_repo(repo: &str) -> GitResult<(Connection, String)> {
 pub fn forge_for_repo(repo: &str) -> GitResult<crate::pulls::Ctx> {
     let (c, path) = connection_for_repo(repo)?;
     let kind = crate::pulls::Kind::of(c.provider, &c.host);
-    let api = crate::pulls::api_root(kind, &c.host, &path)
+    let api = crate::pulls::api_root_for(kind, &c.host, c.base_url.as_deref(), &path)
         .ok_or_else(|| GitError::Failed(format!("RepoDeck doesn't understand this {} remote: {path}", kind.site().name)))?;
     let secret = secret_for(&dir(), &c)?;
     let slug = if kind == crate::pulls::Kind::BitbucketServer { path.trim_start_matches("scm/").to_string() } else { path };

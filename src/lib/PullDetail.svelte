@@ -8,6 +8,7 @@
   import AiFindings from "./AiFindings.svelte";
   import { reviewComment } from "./aiFormat";
   import type { AiReview } from "./api";
+  import { cap, methodLabel, refOf, siteOf } from "./site.svelte";
 
   let {
     path,
@@ -17,6 +18,8 @@
   }: { path: string; number: number; onchanged: () => void; onclose: () => void } = $props();
 
   let pr = $state<PullDetail | null>(null);
+  const site = $derived(siteOf(path));
+  const ref = $derived(refOf(site, number));
   let error = $state<string | null>(null);
   let busy = $state<string | null>(null);
   let method = $state("merge");
@@ -40,7 +43,7 @@
   async function postReview() {
     if (!review || review.number !== number) return;
     const text = reviewComment(review.findings);
-    const ok = await ask(`Post these ${review.findings.length} findings as one comment on #${number}? Everyone on the pull request will see it.`, {
+    const ok = await ask(`Post these ${review.findings.length} findings as one comment on ${ref}? Everyone on the ${site.noun} will see it.`, {
       title: "RepoDeck",
       kind: "info",
     });
@@ -82,21 +85,22 @@
 
   async function merge() {
     if (!pr) return;
-    const how = { merge: "a merge commit", squash: "one squashed commit", rebase: "rebased commits" }[method] ?? method;
-    const ok = await ask(`Merge #${pr.summary.number} into ${pr.summary.base} as ${how}? This happens on GitHub right away.`, {
+    const how = { merge: "a merge commit", squash: "one squashed commit", rebase: "rebased commits", fast_forward: "a fast-forward" }[method] ?? method;
+    const as = pr.mergeMethods.length > 1 ? ` as ${how}` : "";
+    const ok = await ask(`Merge ${ref} into ${pr.summary.base}${as}? This happens on ${site.name} right away.`, {
       title: "RepoDeck",
       kind: "warning",
     });
-    if (ok) await act("merge", () => api.prMerge(path, number, method), `Merged #${number}`);
+    if (ok) await act("merge", () => api.prMerge(path, number, method), `Merged ${ref}`);
   }
 
   async function close() {
     if (!pr) return;
-    const ok = await ask(`Close #${pr.summary.number} without merging? You can reopen it on GitHub.`, {
+    const ok = await ask(`Close ${ref} without merging?${site.kind.startsWith("bitbucket") ? " Bitbucket can't reopen a declined pull request." : ` You can reopen it on ${site.name}.`}`, {
       title: "RepoDeck",
       kind: "warning",
     });
-    if (ok) await act("close", () => api.prClose(path, number), `Closed #${number}`);
+    if (ok) await act("close", () => api.prClose(path, number), `Closed ${ref}`);
   }
 
   async function checkout() {
@@ -109,7 +113,7 @@
         app.version++;
         return b;
       },
-      `Checked out #${number}`,
+      `Checked out ${ref}`,
     );
   }
 
@@ -133,9 +137,9 @@
 
 <div class="pr">
   <div class="top">
-    <span class="muted small">Pull request #{number}</span>
+    <span class="muted small">{cap(site.noun)} {ref}</span>
     <span class="spacer"></span>
-    {#if pr}<button class="mini" onclick={() => openUrl(pr!.summary.url)}>Open on GitHub</button>{/if}
+    {#if pr}<button class="mini" onclick={() => openUrl(pr!.summary.url)}>Open on {site.name}</button>{/if}
     <button class="mini" onclick={onclose} title="Back to commit details">✕</button>
   </div>
 
@@ -166,7 +170,7 @@
         <button onclick={checkout} disabled={!!busy}>{busy === "checkout" ? "Checking out…" : "Check out"}</button>
         <span class="spacer"></span>
         <select bind:value={method} disabled={!!busy}>
-          {#each pr.mergeMethods as m (m)}<option value={m}>{m === "merge" ? "Merge commit" : m === "squash" ? "Squash" : "Rebase"}</option>{/each}
+          {#each pr.mergeMethods as m (m)}<option value={m}>{methodLabel[m] ?? m}</option>{/each}
         </select>
         <button class="primary" onclick={merge} disabled={!!busy || s.draft || pr.mergeable === false}
           >{busy === "merge" ? "Merging…" : "Merge"}</button
@@ -174,9 +178,9 @@
         <button class="danger" onclick={close} disabled={!!busy}>Close</button>
       </div>
       {#if pr.mergeable === false}
-        <div class="warn small">GitHub can't merge this automatically ({pr.mergeableState}). Resolve the conflicts first.</div>
+        <div class="warn small">{site.name} can't merge this yet{pr.mergeableState ? ` (${pr.mergeableState})` : ""}.</div>
       {:else if s.draft}
-        <div class="muted small">Draft pull requests can't be merged. Mark it ready on GitHub.</div>
+        <div class="muted small">Drafts can't be merged. Mark it ready on {site.name}.</div>
       {/if}
     {/if}
 

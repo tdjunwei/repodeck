@@ -9,6 +9,8 @@
   posted as a comment). Secrets files are never sent; AI can be turned off per profile.
 - Pull requests in the app: list, details (checks, files, conversation), create, merge, close, comment,
   check out.
+- GitLab merge requests (gitlab.com and self-managed) in the same panel. Creating and merging needs
+  the `api` scope: reconnect GitLab accounts made before this version.
 - Tags and GitHub releases in the branch panel; jump to a tag's commit; release notes.
 - Settings… and Check for Updates… in the app menu.
 

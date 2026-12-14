@@ -57,6 +57,10 @@ pub struct Connection {
     /// Private SSH key git uses for this account's SSH remotes.
     #[serde(default)]
     pub ssh_key: Option<String>,
+    /// Bitbucket Data Center: the server's root URL with scheme, port and
+    /// context path ("https://git.corp:8443/bitbucket"); `host` is its name only.
+    #[serde(default)]
+    pub base_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -213,6 +217,7 @@ mod tests {
             login: None,
             profile: String::new(),
             ssh_key: None,
+            base_url: None,
         }
     }
 

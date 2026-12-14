@@ -18,3 +18,14 @@ and GitLab (gitlab.com or a self-managed host); experimental connections already
    Center, Azure DevOps: list, details, create, merge, close, comment.
 3. Jira Cloud and Jira Data Center: connect with an API token / PAT, list issues assigned to me,
    create a branch from an issue (key in the branch name), show the issue for a branch.
+
+## Phase 2 as built
+- `src-tauri/src/pulls/`: one module per host (github, gitlab, bitbucket for Cloud and Data Center,
+  azure) behind one set of commands; the UI is unchanged apart from names ("merge request", "!12").
+- The host comes from the repo's own profile connection (`accounts::service::forge_for_repo`), so a
+  Bitbucket connection on another host than bitbucket.org is Data Center (bearer HTTP access token).
+- Not every host gives everything: Bitbucket Data Center and Azure give no line counts; Bitbucket
+  Data Center merges with the repo's default strategy; Bitbucket Cloud and Azure keep no ref for
+  pull requests from forks, so those can't be checked out; Azure's AI review diff is computed by git.
+- GitLab merge requests are public with GitLab; Bitbucket and Azure stay behind the experimental switch
+  (their accounts can only be added with it on).

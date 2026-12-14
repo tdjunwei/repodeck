@@ -83,7 +83,7 @@ pub fn wire_username(c: &Connection) -> String {
     match (c.provider, c.method) {
         (Provider::Github, _) => "x-access-token".into(),
         (Provider::Gitlab, Method::Oauth) => "oauth2".into(),
-        (Provider::Bitbucket, _) => "x-bitbucket-api-token-auth".into(),
+        (Provider::Bitbucket, _) if c.host.eq_ignore_ascii_case("bitbucket.org") => "x-bitbucket-api-token-auth".into(),
         _ => c.username.clone(),
     }
 }
@@ -279,6 +279,7 @@ mod tests {
             login: None,
             profile: String::new(),
             ssh_key: None,
+            base_url: None,
         }
     }
 

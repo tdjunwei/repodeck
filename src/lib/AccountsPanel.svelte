@@ -37,7 +37,7 @@
       browser: true,
       cli: "glab",
       tokenName: "Personal access token",
-      tokenHelp: "Scopes: read_user, read_api, read_repository, write_repository.",
+      tokenHelp: "Scope: api (merge requests need it), or read_api and write_repository to only clone and push.",
       tokenUrl: (h) => `https://${h}/-/user_settings/personal_access_tokens`,
     },
     {
@@ -47,7 +47,7 @@
       browser: false,
       tokenName: "API token",
       tokenHelp:
-        "Create an API token with scopes read:user:bitbucket, read:repository:bitbucket, write:repository:bitbucket. Bitbucket Cloud has no secret-free browser sign-in.",
+        "Create an API token with scopes read:user:bitbucket, read:repository:bitbucket, write:repository:bitbucket, read:pullrequest:bitbucket, write:pullrequest:bitbucket. Bitbucket Cloud has no secret-free browser sign-in.",
       tokenUrl: () => "https://id.atlassian.com/manage-profile/security/api-tokens",
     },
     {
@@ -60,6 +60,8 @@
       tokenUrl: (_h, org) => `https://dev.azure.com/${org || "<organization>"}/_usersSettings/tokens`,
     },
   ];
+
+  const isCloud = (h: string) => !h.trim() || h.trim().toLowerCase() === "bitbucket.org";
 
   // unannounced hosts and services show only with Settings → About → experimental
   const experimental = $derived(app.settings?.experimental ?? false);
@@ -108,7 +110,7 @@
     error = null;
     try {
       const list = orgs.split(/[,\s]+/).filter(Boolean);
-      await done(await api.connectToken(p.id, host.trim(), token, login || null, list, profile.id));
+      await done(await api.connectToken(p.id, host.trim() || p.defaultHost, token, login || null, list, profile.id));
     } catch (e) {
       error = errorText(e);
     } finally {
@@ -307,15 +309,20 @@
               <label>Server <input bind:value={host} placeholder={p.defaultHost} /></label>
             {/if}
             {#if p.id === "bitbucket"}
-              <label>Atlassian account email <input bind:value={login} placeholder="you@example.com" /></label>
+              <label>Server <em>bitbucket.org, or a Data Center such as git.corp or https://git.corp:7990/bitbucket</em> <input bind:value={host} placeholder={p.defaultHost} /></label>
+              {#if isCloud(host)}
+                <label>Atlassian account email <input bind:value={login} placeholder="you@example.com" /></label>
+              {/if}
             {/if}
             {#if p.id === "azure"}
               <label>Organizations <em>comma separated</em> <input bind:value={orgs} placeholder="contoso, fabrikam" /></label>
             {/if}
             <label>{p.tokenName} <input type="password" bind:value={token} autocomplete="off" /></label>
             <div class="muted small">
-              {p.tokenHelp}
-              <button class="link" onclick={() => openUrl(p.tokenUrl(host.trim(), orgs.split(/[,\s]+/)[0] ?? ""))}
+              {p.id === "bitbucket" && !isCloud(host)
+                ? "An HTTP access token from your profile (Manage account → HTTP access tokens) with Repository write permission."
+                : p.tokenHelp}
+              <button class="link" onclick={() => openUrl(p.id === "bitbucket" && !isCloud(host) ? `${host.includes("://") ? host.trim().replace(/\/+$/, "") : `https://${host.trim()}`}/plugins/servlet/access-tokens/manage` : p.tokenUrl(host.trim(), orgs.split(/[,\s]+/)[0] ?? ""))}
                 >Create one…</button
               >
             </div>

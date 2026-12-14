@@ -10,6 +10,7 @@
   import Icon from "./Icon.svelte";
   import { ui } from "./ui.svelte";
   import { app } from "./store.svelte";
+  import { cap, refOf, siteOf } from "./site.svelte";
 
   let {
     path,
@@ -68,6 +69,7 @@
     const q = filter.trim().toLowerCase();
     return q ? list.filter((p) => `#${p.number} ${p.title} ${p.head} ${p.author}`.toLowerCase().includes(q)) : list;
   });
+  const site = $derived(siteOf(path));
   const closed = $derived(ui.isCollapsed("pulls") && !filter);
 </script>
 
@@ -75,10 +77,10 @@
   <button class="section" onclick={() => ui.toggle("pulls")}>
     <span class="caret" class:open={!closed}><Icon name="chevron" size={13} /></span>
     <Icon name="pr" size={13} />
-    <span class="sname">Pull requests</span>
+    <span class="sname">{cap(site.noun)}s</span>
     <span class="count">{loaded ? list.length : ""}</span>
   </button>
-  <button class="mini new" title="Create a pull request" onclick={oncreate}>＋</button>
+  <button class="mini new" title={`Create a ${site.noun}`} onclick={oncreate}>＋</button>
 </div>
 {#if !closed}
   <div class="sec-body">
@@ -86,14 +88,14 @@
     <div class="note">{error}</div>
   {:else if !shown.length}
     <!-- same height while loading and when empty, so nothing below jumps -->
-    <div class="note">{loaded ? (filter ? "No matching pull requests." : "No open pull requests.") : "Loading pull requests…"}</div>
+    <div class="note">{loaded ? (filter ? `No matching ${site.noun}s.` : `No open ${site.noun}s.`) : `Loading ${site.noun}s…`}</div>
   {/if}
   {#each shown as pr (pr.number)}
     <button class="pr" class:sel={selected === pr.number} onclick={() => onselect(pr)} title={`${pr.title}\n${pr.head} → ${pr.base}`}>
       <Avatar name={pr.author} email={pr.author} picture={pr.authorAvatar} size={18} />
       <span class="t">
         <span class="title">{pr.title}</span>
-        <span class="sub">#{pr.number} · {pr.head}{pr.draft ? " · draft" : ""}</span>
+        <span class="sub">{refOf(site, pr.number)} · {pr.head}{pr.draft ? " · draft" : ""}</span>
       </span>
     </button>
   {/each}

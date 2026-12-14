@@ -1,5 +1,6 @@
 <script lang="ts">
-  // Create a GitHub pull request; a branch that was never pushed is pushed first.
+  import { refOf, siteOf } from "./site.svelte";
+  // Create a pull request (merge request on GitLab); a branch that was never pushed is pushed first.
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { ask } from "@tauri-apps/plugin-dialog";
   import { api, errorText, type PullSummary } from "./api";
@@ -59,7 +60,7 @@
     error = null;
     try {
       const pr = await api.prCreate(path, base, head, title, body, draft);
-      app.toast("success", `Opened pull request #${pr.number}`);
+      app.toast("success", `Opened ${site.noun} ${refOf(site, pr.number)}`);
       oncreated(pr);
     } catch (e) {
       error = errorText(e);
@@ -75,13 +76,14 @@
       error = errorText(e);
     }
   }
+  const site = $derived(siteOf(path));
 </script>
 
 <svelte:window onkeydown={(e) => e.key === "Escape" && !busy && onclose()} />
 
 <div class="overlay" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && !busy && onclose()}>
   <div class="dialog">
-    <h2>New pull request</h2>
+    <h2>New {site.noun}</h2>
     <div class="row">
       <label class="field">
         <span>Merge</span>
@@ -114,7 +116,7 @@
       <span class="spacer"></span>
       <button onclick={onclose} disabled={busy}>Cancel</button>
       <button class="primary" onclick={create} disabled={busy || !title.trim() || head === base}>
-        {busy ? "Creating…" : "Create pull request"}
+        {busy ? "Creating…" : `Create ${site.noun}`}
       </button>
     </div>
   </div>

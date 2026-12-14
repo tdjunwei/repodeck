@@ -11,7 +11,7 @@ use crate::manage::RemoteRepo;
 pub const GITHUB_CLIENT_ID: &str = "Ov23li70MqTcK8uvZLX5";
 pub const GITLAB_COM_CLIENT_ID: &str = "c72c9bd25542b6f11ce59044027690a699125c0436028f9362b23b927ac3a765";
 const GITHUB_SCOPES: &str = "repo read:user read:org write:public_key";
-const GITLAB_SCOPES: &str = "read_user read_api read_repository write_repository";
+const GITLAB_SCOPES: &str = "api read_user read_repository write_repository";
 
 // ---------------------------------------------------------------- pure parts
 
@@ -254,6 +254,63 @@ pub fn parse_bitbucket_page(v: &Value) -> (Vec<RemoteRepo>, Option<String>) {
     (repos, s(v, "next"))
 }
 
+/// Bitbucket Data Center: a page of /rest/api/1.0/repos and the next start, if any.
+pub fn parse_bitbucket_server_page(v: &Value) -> (Vec<RemoteRepo>, Option<u64>) {
+    let repos = v
+        .get("values")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let clone = r.pointer("/links/clone")?.as_array()?;
+            let link = |kind: &str| clone.iter().find(|c| s(c, "name").as_deref() == Some(kind)).and_then(|c| s(c, "href"));
+            let key = r.pointer("/project/key").and_then(Value::as_str)?.to_string();
+            let slug = s(r, "slug")?;
+            Some(repo(
+                format!("{key}/{slug}"),
+                key,
+                s(r, "name").unwrap_or(slug),
+                strip_userinfo(&link("http")?),
+                link("ssh").unwrap_or_default(),
+                !r.get("public").and_then(Value::as_bool).unwrap_or(false),
+                s(r, "description"),
+                None,
+            ))
+        })
+        .collect();
+    let last = v.get("isLastPage").and_then(Value::as_bool).unwrap_or(true);
+    (repos, if last { None } else { v.get("nextPageStart").and_then(Value::as_u64) })
+}
+
+/// What the user typed for a Bitbucket server -> (host name, root URL).
+/// "git.corp" -> ("git.corp", "https://git.corp"); "http://git.corp:7990/bb/" -> ("git.corp", "http://git.corp:7990/bb").
+pub fn parse_server(input: &str) -> Option<(String, String)> {
+    let t = input.trim().trim_end_matches('/');
+    let (scheme, rest) = match t.split_once("://") {
+        Some((s, r)) if s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https") => (s.to_lowercase(), r),
+        Some(_) => return None,
+        None => ("https".to_string(), t),
+    };
+    let (auth, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
+    let name = auth.split(':').next()?.to_lowercase();
+    if name.is_empty() || name.contains('@') || name.contains(' ') {
+        return None;
+    }
+    let path = path.trim_matches('/');
+    let root = if path.is_empty() { format!("{scheme}://{}", auth.to_lowercase()) } else { format!("{scheme}://{}/{path}", auth.to_lowercase()) };
+    Some((name, root))
+}
+
+/// A Bitbucket Data Center connection's root URL.
+pub fn server_root(c: &Connection) -> String {
+    c.base_url.clone().unwrap_or_else(|| format!("https://{}", c.host))
+}
+
+/// Bitbucket Data Center / Server: any Bitbucket host but bitbucket.org.
+pub fn is_bitbucket_server(c: &Connection) -> bool {
+    c.provider == Provider::Bitbucket && !c.host.eq_ignore_ascii_case("bitbucket.org")
+}
+
 pub fn parse_azure_repos(org: &str, v: &Value) -> Vec<RemoteRepo> {
     v.get("value")
         .and_then(Value::as_array)
@@ -301,6 +358,8 @@ fn agent() -> ureq::Agent {
         .http_status_as_error(false)
         .timeout_global(Some(std::time::Duration::from_secs(30)))
         .user_agent("RepoDeck")
+        // Bitbucket answers diffs with a redirect on the same host
+        .redirect_auth_headers(ureq::config::RedirectAuthHeaders::SameHost)
         .build()
         .into()
 }
@@ -330,7 +389,7 @@ pub(crate) fn send_json(method: &str, url: &str, auth: &str, body: &Value) -> Gi
         _ => a.post(url),
     };
     let resp = req
-        .header("Accept", "application/vnd.github+json")
+        .header("Accept", if url.contains("api.github.com") || url.contains("/api/v3/") { "application/vnd.github+json" } else { "application/json" })
         .header("Authorization", auth)
         .send_json(body)
         .map_err(|e| GitError::Failed(format!("{url}: {e}")))?;
@@ -366,6 +425,19 @@ pub(crate) fn get_text(url: &str, auth: &str, accept: &str) -> GitResult<(u16, S
     Ok((status, text))
 }
 
+/// GET JSON and one response header.
+pub(crate) fn get_json_with_header(url: &str, auth: &str, header: &str) -> GitResult<(u16, Value, Option<String>)> {
+    let resp = agent()
+        .get(url)
+        .header("Accept", "application/json")
+        .header("Authorization", auth)
+        .call()
+        .map_err(|e| GitError::Failed(format!("{url}: {e}")))?;
+    let h = resp.headers().get(header).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let (s, v) = read(resp)?;
+    Ok((s, v, h))
+}
+
 pub(crate) fn get_json(url: &str, auth: &str) -> GitResult<(u16, Value)> {
     let resp = agent()
         .get(url)
@@ -385,6 +457,11 @@ pub(crate) fn ok(status: u16, v: Value, what: &str) -> GitResult<Value> {
             "{what}: the service refused RepoDeck's client ID. On GitLab the application must not be Confidential and must allow the device authorization grant."
         )));
     }
+    if s(&v, "error").as_deref() == Some("insufficient_scope") {
+        return Err(GitError::Failed(format!(
+            "{what}: this sign-in doesn't allow it. Disconnect and connect the account again (GitLab needs the api scope)."
+        )));
+    }
     if let Some(desc) = s(&v, "error_description").or_else(|| s(&v, "message")) {
         return Err(GitError::Failed(format!("{what}: {desc}")));
     }
@@ -402,6 +479,8 @@ fn now() -> i64 {
 /// Header for REST calls with a connection's secret.
 pub fn auth_header(c: &Connection, secret: &Secret) -> String {
     match c.provider {
+        // Data Center HTTP access tokens are bearer tokens
+        Provider::Bitbucket if is_bitbucket_server(c) => format!("Bearer {}", secret.access_token),
         Provider::Bitbucket => basic(c.login.as_deref().unwrap_or(&c.username), &secret.access_token),
         Provider::Azure => basic("", &secret.access_token),
         _ => format!("Bearer {}", secret.access_token),
@@ -445,6 +524,15 @@ pub fn device_poll(p: Provider, host: &str, client_id: &str, device_code: &str) 
 
 /// The account name a token belongs to.
 pub fn whoami(p: Provider, host: &str, auth: &str) -> GitResult<String> {
+    if p == Provider::Bitbucket && !host.eq_ignore_ascii_case("bitbucket.org") {
+        // Data Center has no "me" endpoint; every REST answer names the user in X-AUSERNAME.
+        // `host` is the server's root URL here.
+        let (status, v, user) = get_json_with_header(&format!("{host}/rest/api/1.0/repos?limit=1"), auth, "X-AUSERNAME")?;
+        ok(status, v, "Checking the account")?;
+        return user.filter(|u| !u.trim().is_empty()).map(|u| u.trim().to_string()).ok_or_else(|| {
+            GitError::Failed("This token belongs to a project or repository, not a person. Use a personal HTTP access token.".into())
+        });
+    }
     let url = match p {
         Provider::Github => format!("{}/user", github_api(host)),
         Provider::Gitlab => format!("https://{host}/api/v4/user"),
@@ -484,6 +572,20 @@ pub fn list_repos(c: &Connection, secret: &Secret) -> GitResult<Vec<RemoteRepo>>
                 out.extend(batch);
                 if n < 100 {
                     break;
+                }
+            }
+        }
+        Provider::Bitbucket if is_bitbucket_server(c) => {
+            let mut start = Some(0u64);
+            let mut pages = 0;
+            while let Some(st) = start.take() {
+                let url = format!("{}/rest/api/1.0/repos?limit=100&start={st}", server_root(c));
+                let (code, v) = get_json(&url, &auth)?;
+                let (batch, next) = parse_bitbucket_server_page(&ok(code, v, "Listing repositories")?);
+                out.extend(batch);
+                pages += 1;
+                if pages < 20 {
+                    start = next;
                 }
             }
         }
@@ -654,5 +756,26 @@ mod tests {
     fn basic_auth_header() {
         assert_eq!(basic("me@x.com", "tok"), "Basic bWVAeC5jb206dG9r");
         assert_eq!(basic("", "pat"), "Basic OnBhdA==");
+    }
+
+    #[test]
+    fn parses_bitbucket_server_repos() {
+        let v = serde_json::json!({"isLastPage": false, "nextPageStart": 100, "values": [{
+            "slug": "app", "name": "App", "public": false, "project": {"key": "PROJ"},
+            "links": {"clone": [{"name": "http", "href": "https://me@git.corp/scm/proj/app.git"}, {"name": "ssh", "href": "ssh://git@git.corp:7999/proj/app.git"}]}
+        }]});
+        let (r, next) = parse_bitbucket_server_page(&v);
+        assert_eq!(next, Some(100));
+        assert_eq!((r[0].full_name.as_str(), r[0].clone_url.as_str()), ("PROJ/app", "https://git.corp/scm/proj/app.git"));
+        assert!(r[0].private);
+    }
+
+    #[test]
+    fn bitbucket_server_addresses() {
+        assert_eq!(parse_server("git.corp"), Some(("git.corp".into(), "https://git.corp".into())));
+        assert_eq!(parse_server("http://Git.Corp:7990/bitbucket/"), Some(("git.corp".into(), "http://git.corp:7990/bitbucket".into())));
+        assert_eq!(parse_server("https://git.corp:8443"), Some(("git.corp".into(), "https://git.corp:8443".into())));
+        assert_eq!(parse_server("ssh://git.corp"), None);
+        assert_eq!(parse_server(""), None);
     }
 }

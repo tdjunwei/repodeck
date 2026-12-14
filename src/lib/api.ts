@@ -170,6 +170,12 @@ export interface PullSummary {
   updatedAt: string;
 }
 
+export interface Site {
+  kind: "github" | "gitlab" | "bitbucketCloud" | "bitbucketServer" | "azure";
+  name: string;
+  noun: string;
+}
+
 export interface PullDetail {
   summary: PullSummary;
   body: string;
@@ -342,6 +348,7 @@ export const api = {
   lastCommitMessage: (path: string) => invoke<string>("last_commit_message", { path }),
   listTags: (path: string) => invoke<Tag[]>("list_tags", { path }),
   listReleases: (path: string) => invoke<Release[]>("list_releases", { path }),
+  prSite: (path: string) => invoke<Site>("pr_site", { path }),
   prList: (path: string) => invoke<PullSummary[]>("pr_list", { path }),
   prDetail: (path: string, number: number) => invoke<PullDetail>("pr_detail", { path, number }),
   prCreate: (path: string, base: string, head: string, title: string, body: string, draft: boolean) =>

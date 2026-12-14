@@ -259,6 +259,11 @@ async fn disconnect(id: String) -> GitResult<()> {
 // ---------------------------------------------------------------- pull requests
 
 #[tauri::command]
+async fn pr_site(path: String) -> GitResult<pulls::Site> {
+    blocking(move || Ok(pulls::site(&path))).await
+}
+
+#[tauri::command]
 async fn pr_list(path: String) -> GitResult<Vec<pulls::PullSummary>> {
     blocking(move || pulls::list(&path)).await
 }
@@ -611,6 +616,7 @@ pub fn run() {
             gh_switch,
             commit_avatars,
             pr_list,
+            pr_site,
             list_tags,
             stage_files,
             layout_report,

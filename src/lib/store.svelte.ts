@@ -7,6 +7,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 export const UI_SCALE_MIN = 0.85;
 export const UI_SCALE_MAX = 1.2;
 import { toSlash } from "./platform";
+import { forgetSites } from "./site.svelte";
 import { api, errorText, type Connection, type Profile, type RepoStatus, type Settings } from "./api";
 
 export interface Toast {
@@ -117,6 +118,7 @@ class AppStore {
   async loadConnections() {
     try {
       this.connections = await api.listConnections();
+      forgetSites(); // a new or removed account can change what a repo's host is
     } catch (e) {
       this.toast("error", errorText(e));
     }
