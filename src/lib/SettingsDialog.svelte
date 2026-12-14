@@ -3,6 +3,7 @@
   import { untrack } from "svelte";
   import { app } from "./store.svelte";
   import ProfilesPanel from "./ProfilesPanel.svelte";
+  import AccountsPanel from "./AccountsPanel.svelte";
   import { getVersion } from "@tauri-apps/api/app";
 
   let version = $state("");
@@ -13,7 +14,12 @@
     profileId,
     origin,
     onclose,
-  }: { tab?: "folders" | "profiles" | "about"; profileId?: string; origin?: string; onclose: () => void } = $props();
+  }: {
+    tab?: "folders" | "profiles" | "accounts" | "about";
+    profileId?: string;
+    origin?: string;
+    onclose: () => void;
+  } = $props();
 
   let tab = $state(untrack(() => initialTab));
   let roots = $state<string[]>([...(app.settings?.roots ?? [])]);
@@ -40,12 +46,13 @@
 <svelte:window onkeydown={(e) => e.key === "Escape" && onclose()} />
 
 <div class="overlay" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && onclose()}>
-  <div class="dialog" class:wide={tab === "profiles"}>
+  <div class="dialog" class:wide={tab === "profiles" || tab === "accounts"}>
     <div class="top">
       <h2>Settings</h2>
       <div class="tabs">
         <button class:on={tab === "folders"} onclick={() => (tab = "folders")}>Folders</button>
         <button class:on={tab === "profiles"} onclick={() => (tab = "profiles")}>Profiles</button>
+        <button class:on={tab === "accounts"} onclick={() => (tab = "accounts")}>Accounts</button>
         <button class:on={tab === "about"} onclick={() => (tab = "about")}>About</button>
       </div>
       <button class="close" onclick={onclose} title="Close (Esc)">✕</button>
@@ -79,6 +86,8 @@
       </div>
     {:else if tab === "profiles"}
       <ProfilesPanel initialId={profileId} {origin} />
+    {:else if tab === "accounts"}
+      <AccountsPanel />
     {:else}
       <div class="about">
         <div class="ver">RepoDeck <strong>{version}</strong></div>

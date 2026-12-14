@@ -6,7 +6,13 @@
 
   let { onclose }: { onclose: () => void } = $props();
 
-  let tab = $state<"url" | "github">("github");
+  // a source is "url", a connection id, or "gh" (local gh without a connection)
+  const sources = $derived.by(() => {
+    const list = app.connections.map((c) => ({ id: c.id, label: `${c.username}`, sub: c.host }));
+    if (!app.connections.some((c) => c.provider === "github")) list.push({ id: "gh", label: "GitHub (gh)", sub: "local CLI" });
+    return list;
+  });
+  let tab = $state<string>(app.connections[0]?.id ?? "gh");
   let parent = $state(app.settings?.roots[0] ?? "");
   let url = $state("");
   let name = $state("");
@@ -14,10 +20,8 @@
   let busy = $state(false);
   let error = $state<string | null>(null);
 
-  let gh = $state<{ loading: boolean; login?: string; repos: RemoteRepo[]; error?: string }>({
-    loading: false,
-    repos: [],
-  });
+  let cache = $state<Record<string, { loading: boolean; login?: string; repos: RemoteRepo[]; error?: string }>>({});
+  const gh = $derived(cache[tab] ?? { loading: false, repos: [] });
   let search = $state("");
   let picked = $state<RemoteRepo | null>(null);
 
@@ -42,16 +46,22 @@
   });
 
   $effect(() => {
-    if (tab === "github" && !gh.loading && !gh.login && !gh.error) loadGithub();
+    const t = tab;
+    if (t !== "url" && !cache[t]) load(t);
   });
 
-  async function loadGithub() {
-    gh = { loading: true, repos: [] };
+  async function load(source: string) {
+    cache[source] = { loading: true, repos: [] };
     try {
-      const r = await api.githubRepos();
-      gh = { loading: false, login: r.login, repos: r.repos };
+      if (source === "gh") {
+        const r = await api.githubRepos();
+        cache[source] = { loading: false, login: r.login, repos: r.repos };
+      } else {
+        const c = app.connections.find((x) => x.id === source);
+        cache[source] = { loading: false, login: c?.username, repos: await api.connectionRepos(source) };
+      }
     } catch (e) {
-      gh = { loading: false, repos: [], error: errorText(e) };
+      cache[source] = { loading: false, repos: [], error: errorText(e) };
     }
   }
 
@@ -97,8 +107,13 @@
     </div>
     <div class="body">
       <nav class="side">
-        <button class:on={tab === "github"} onclick={() => (tab = "github")}>GitHub</button>
+        {#each sources as src (src.id)}
+          <button class:on={tab === src.id} onclick={() => (tab = src.id)}>
+            <span>{src.label}</span><span class="sub">{src.sub}</span>
+          </button>
+        {/each}
         <button class:on={tab === "url"} onclick={() => (tab = "url")}>Clone with URL</button>
+        <button class="connect" onclick={() => (onclose(), app.openSettings("accounts"))}>＋ Connect account…</button>
       </nav>
 
       <div class="main">
@@ -119,7 +134,7 @@
           <div class="field">
             <span>
               Repository
-              {#if gh.login}<em>signed in to gh as {gh.login} · {gh.repos.length} repos</em>{/if}
+              {#if gh.login}<em>{gh.login} · {gh.repos.length} repos</em>{/if}
             </span>
             <input bind:value={search} placeholder="Search repositories…" />
             <div class="list">
@@ -229,6 +244,18 @@
   }
   .side button.on {
     background: var(--selected);
+  }
+  .side button {
+    display: flex;
+    flex-direction: column;
+  }
+  .side .sub {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .side .connect {
+    color: var(--accent);
+    margin-top: 8px;
   }
   .main {
     flex: 1;

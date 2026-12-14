@@ -10,6 +10,24 @@ A lightweight GitKraken-style desktop app for managing many local git repos.
 Built with Tauri 2 (Rust) and Svelte 5. Git work is done by the system `git` binary, so
 `includeIf` identities, Keychain credentials, hooks and LFS behave exactly as in the terminal.
 
+## Accounts
+
+Settings → Accounts connects GitHub, GitLab (gitlab.com or your own server), Bitbucket and Azure
+DevOps. Choose per account:
+
+- **Sign in with browser** (GitHub, GitLab): OAuth device flow. RepoDeck shows a short code, you
+  approve it on the real site. No client secret is shipped; the public client IDs are in
+  `src-tauri/src/accounts/providers.rs`.
+- **Use gh / glab**: RepoDeck asks your already signed-in CLI for credentials and never sees a token.
+- **Use token**: Bitbucket API token (Bitbucket Cloud has no secret-free browser sign-in), Azure DevOps
+  PAT, or a GitHub/GitLab token.
+
+Tokens live only in the macOS Keychain. Connected accounts are used to list repositories in the Clone
+dialog and for RepoDeck's own fetch, pull, push and clone: RepoDeck runs those commands with its own
+credential helper first and your usual helpers after it. Git in Terminal is unchanged. When several
+accounts are connected for one host, the repo's profile decides which one is used (Settings → Profiles,
+push accounts); without that RepoDeck falls back to your normal git credentials rather than guess.
+
 ## Hosting services
 
 Cloning, fetching, pulling and pushing work with any git remote. "Open pull request" opens the right

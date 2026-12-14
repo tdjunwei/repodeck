@@ -9,6 +9,9 @@
 - Automatic updates from GitHub Releases, plus Settings → About → Check for updates.
 - "Open pull request" works for GitLab, Bitbucket, Azure DevOps and Gitea-style hosts.
 - Profiles can set a push username per hosting service, not only GitHub.
+- Settings → Accounts: connect GitHub, GitLab, Bitbucket and Azure DevOps with browser sign-in
+  (device flow), the local `gh` / `glab`, or a token. Used for the Clone dialog and for RepoDeck's own
+  fetch / pull / push / clone. Tokens are stored in the Keychain only.
 
 ### Changed
 - Expand / Collapse buttons use labelled chevron icons.

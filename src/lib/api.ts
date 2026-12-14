@@ -145,7 +145,47 @@ export interface ProfileInput {
   folders: string[];
 }
 
+export type ProviderId = "github" | "gitlab" | "bitbucket" | "azure";
+
+export interface Connection {
+  id: string;
+  provider: ProviderId;
+  host: string;
+  username: string;
+  method: "oauth" | "token" | "cli";
+  orgs: string[];
+  clientId: string | null;
+  needsReconnect: boolean;
+  login: string | null;
+}
+
+export interface DeviceStart {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  interval: number;
+  expiresIn: number;
+  clientId: string;
+}
+
+export type PollResult =
+  | { status: "Pending" }
+  | { status: "SlowDown" }
+  | { status: "Done"; connection: Connection }
+  | { status: "Denied"; message: string };
+
 export const api = {
+  listConnections: () => invoke<Connection[]>("list_connections"),
+  cliStatus: (provider: ProviderId) => invoke<string | null>("cli_status", { provider }),
+  deviceStart: (provider: ProviderId, host: string, clientId: string | null) =>
+    invoke<DeviceStart>("device_start", { provider, host, clientId }),
+  devicePoll: (provider: ProviderId, host: string, clientId: string, deviceCode: string, custom: boolean) =>
+    invoke<PollResult>("device_poll", { provider, host, clientId, deviceCode, custom }),
+  connectToken: (provider: ProviderId, host: string, token: string, login: string | null, orgs: string[]) =>
+    invoke<Connection>("connect_token", { provider, host, token, login, orgs }),
+  connectCli: (provider: ProviderId) => invoke<Connection>("connect_cli", { provider }),
+  disconnect: (id: string) => invoke<void>("disconnect", { id }),
+  connectionRepos: (id: string) => invoke<RemoteRepo[]>("connection_repos", { id }),
   cloneRepo: (url: string, parent: string, name: string) => invoke<string>("clone_repo", { url, parent, name }),
   suggestRepoName: (url: string) => invoke<string | null>("suggest_repo_name", { url }),
   initRepo: (path: string) => invoke<string>("init_repo", { path }),

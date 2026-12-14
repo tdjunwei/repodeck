@@ -176,11 +176,19 @@
         {#each draft.accounts as a, i (i)}
           <div class="acct">
             <input list="hosts" bind:value={a.host} placeholder="github.com" disabled={isDefault} />
-            <input bind:value={a.username} placeholder="username" disabled={isDefault} />
+            <input bind:value={a.username} placeholder="username" list={`users-${i}`} disabled={isDefault} />
+            <datalist id={`users-${i}`}>
+              {#each app.connectionsFor(a.host.trim()) as c (c.id)}<option value={c.username}></option>{/each}
+            </datalist>
             {#if !isDefault}
               <button onclick={() => (draft!.accounts = draft!.accounts.filter((_, k) => k !== i))} title="Remove">×</button>
             {/if}
           </div>
+          {#if a.host.trim() && a.username.trim() && !app.connectionsFor(a.host.trim()).some((c) => c.username === a.username.trim())}
+            <div class="hint">
+              {a.username} isn't connected in Settings → Accounts; RepoDeck will use your system git credentials for {a.host}.
+            </div>
+          {/if}
         {/each}
         {#if !isDefault}
           <button
@@ -365,6 +373,10 @@
   .acct {
     display: flex;
     gap: 6px;
+  }
+  .hint {
+    font-size: 11.5px;
+    color: var(--warn);
   }
   .acct input:first-child {
     flex: 0 0 42%;

@@ -88,26 +88,28 @@ pub fn answer(list: &[Connection], store: &dyn SecretStore, refresher: &dyn Refr
     if c.method == Method::Cli {
         return Reply::DelegateCli(c.provider);
     }
+    match fresh_secret(c, store, refresher, now) {
+        Ok(secret) => Reply::Credentials { username: wire_username(c), password: secret.access_token },
+        Err(reply) => reply,
+    }
+}
+
+/// The connection's secret, refreshed first when it is about to expire.
+/// Err carries what to tell git: Nothing (no secret) or Reconnect.
+pub fn fresh_secret(c: &Connection, store: &dyn SecretStore, refresher: &dyn Refresher, now: i64) -> Result<Secret, Reply> {
     let key = accounts::secret_key(c);
-    let Some(secret) = store.get(&key) else { return Reply::Nothing };
-    let secret = match secret.expires_at {
+    let secret = store.get(&key).ok_or(Reply::Nothing)?;
+    match secret.expires_at {
         Some(exp) if exp <= now + EARLY => {
             if secret.refresh_token.is_none() {
-                return Reply::Reconnect(c.id.clone());
+                return Err(Reply::Reconnect(c.id.clone()));
             }
-            match refresher.refresh(c, &secret) {
-                Ok(fresh) => {
-                    if store.set(&key, &fresh).is_err() {
-                        return Reply::Nothing;
-                    }
-                    fresh
-                }
-                Err(_) => return Reply::Reconnect(c.id.clone()),
-            }
+            let fresh = refresher.refresh(c, &secret).map_err(|_| Reply::Reconnect(c.id.clone()))?;
+            store.set(&key, &fresh).map_err(|_| Reply::Nothing)?;
+            Ok(fresh)
         }
-        _ => secret,
-    };
-    Reply::Credentials { username: wire_username(c), password: secret.access_token }
+        _ => Ok(secret),
+    }
 }
 
 pub fn format_reply(r: &Reply) -> String {

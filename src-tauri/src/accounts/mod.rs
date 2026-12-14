@@ -5,5 +5,6 @@
 pub mod store;
 pub mod helper;
 pub mod providers;
+pub mod service;
 
 pub use store::*;

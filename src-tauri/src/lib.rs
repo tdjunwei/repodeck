@@ -203,6 +203,51 @@ async fn github_repos() -> GitResult<manage::GhRepos> {
     blocking(manage::github_repos).await
 }
 
+// ---------------------------------------------------------------- accounts
+
+use accounts::service as acct;
+use accounts::{Connection, Provider};
+
+#[tauri::command]
+fn list_connections() -> Vec<Connection> {
+    acct::list()
+}
+
+#[tauri::command]
+async fn cli_status(provider: Provider) -> GitResult<Option<String>> {
+    blocking(move || Ok(acct::cli_status(provider))).await
+}
+
+#[tauri::command]
+async fn device_start(provider: Provider, host: String, client_id: Option<String>) -> GitResult<acct::DeviceStartView> {
+    blocking(move || acct::device_start(provider, &host, client_id.as_deref())).await
+}
+
+#[tauri::command]
+async fn device_poll(provider: Provider, host: String, client_id: String, device_code: String, custom: bool) -> GitResult<acct::PollView> {
+    blocking(move || acct::device_poll(provider, &host, &client_id, &device_code, custom)).await
+}
+
+#[tauri::command]
+async fn connect_token(provider: Provider, host: String, token: String, login: Option<String>, orgs: Vec<String>) -> GitResult<Connection> {
+    blocking(move || acct::connect_token(provider, &host, &token, login.as_deref(), orgs)).await
+}
+
+#[tauri::command]
+async fn connect_cli(provider: Provider) -> GitResult<Connection> {
+    blocking(move || acct::connect_cli(provider)).await
+}
+
+#[tauri::command]
+async fn disconnect(id: String) -> GitResult<()> {
+    blocking(move || acct::disconnect(&id)).await
+}
+
+#[tauri::command]
+async fn connection_repos(id: String) -> GitResult<Vec<manage::RemoteRepo>> {
+    blocking(move || acct::repos(&id)).await
+}
+
 #[tauri::command]
 async fn list_profiles() -> GitResult<Vec<profiles::Profile>> {
     blocking(|| {
@@ -277,6 +322,14 @@ pub fn run() {
             pull_request_url,
             repo_identity,
             list_profiles,
+            list_connections,
+            cli_status,
+            device_start,
+            device_poll,
+            connect_token,
+            connect_cli,
+            disconnect,
+            connection_repos,
             clone_repo,
             suggest_repo_name,
             init_repo,

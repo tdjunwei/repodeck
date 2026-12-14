@@ -1,6 +1,6 @@
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { api, errorText, type Profile, type RepoStatus, type Settings } from "./api";
+import { api, errorText, type Connection, type Profile, type RepoStatus, type Settings } from "./api";
 
 export interface Toast {
   id: number;
@@ -18,16 +18,17 @@ class AppStore {
   busy = $state<Record<string, string>>({}); // repo path -> what is running
   toasts = $state<Toast[]>([]);
   profiles = $state<Profile[]>([]);
+  connections = $state<Connection[]>([]);
   /** A newer version found by the updater, and what the install is doing. */
   update = $state<{ version: string; notes?: string; handle: Update } | null>(null);
   updateState = $state<"idle" | "checking" | "downloading" | "error">("idle");
   updateProgress = $state(0);
   updateMessage = $state<string | null>(null);
   /** Settings dialog: which tab, and which profile to select. */
-  settingsOpen = $state<{ tab: "folders" | "profiles" | "about"; profileId?: string; origin?: string } | null>(null);
+  settingsOpen = $state<{ tab: "folders" | "profiles" | "accounts" | "about"; profileId?: string; origin?: string } | null>(null);
 
   /** origin: the config file a repo's identity really comes from, when it is not a profile. */
-  openSettings(tab: "folders" | "profiles" | "about", profileId?: string, origin?: string) {
+  openSettings(tab: "folders" | "profiles" | "accounts" | "about", profileId?: string, origin?: string) {
     this.settingsOpen = { tab, profileId, origin };
   }
   /** True while a file diff fills the centre; the repo list folds away. */
@@ -39,6 +40,7 @@ class AppStore {
   async init() {
     this.settings = await api.getSettings();
     await this.loadProfiles();
+    await this.loadConnections();
     await this.rescan();
     const last = this.settings.lastRepo;
     if (last && this.repoPaths.includes(last)) this.selected = last;
@@ -93,6 +95,18 @@ class AppStore {
       this.updateState = "error";
       this.updateMessage = `Update failed: ${errorText(e)}`;
     }
+  }
+
+  async loadConnections() {
+    try {
+      this.connections = await api.listConnections();
+    } catch (e) {
+      this.toast("error", errorText(e));
+    }
+  }
+
+  connectionsFor(host: string): Connection[] {
+    return this.connections.filter((c) => c.host === host.toLowerCase());
   }
 
   async loadProfiles() {

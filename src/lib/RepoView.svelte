@@ -538,6 +538,15 @@
       <div class="repo-name">{status?.name ?? path.split("/").pop()}</div>
       <div class="repo-path" title={path}>{path}</div>
     </div>
+    {#if identity?.pushHost && !identity.pushAccount && app.connectionsFor(identity.pushHost).length > 1}
+      <button
+        class="pick-account"
+        onclick={() => app.openSettings("profiles", app.profileOf(path)?.id)}
+        title="Several accounts are connected for this host. Choose one in this repo's profile, or RepoDeck uses your system git credentials."
+      >
+        ⚠ Choose a {identity.pushHost} account
+      </button>
+    {/if}
     {#if identity}
       <button
         class="identity"
@@ -891,6 +900,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 360px;
+  }
+  .pick-account {
+    color: var(--warn);
+    border-color: color-mix(in srgb, var(--warn) 50%, transparent);
+    font-size: 12px;
   }
   .identity {
     background: transparent;
