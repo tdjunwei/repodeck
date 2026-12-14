@@ -46,6 +46,8 @@ pub struct RepoStatus {
     pub last_commit_time: Option<i64>,
     pub files: Vec<FileChange>,
     pub error: Option<String>,
+    /// Absolute path of the config file that set user.email (the repo's profile).
+    pub profile: Option<String>,
 }
 
 /// Parse the NUL-separated output of `git status --porcelain=v2 --branch -z`.
@@ -122,6 +124,16 @@ fn change(xy: &str, path: &str, orig: Option<String>, conflicted: bool) -> FileC
     }
 }
 
+/// Which config file supplies user.email here. git reports the repo's own
+/// config as a relative "file:.git/config", so resolve it against the repo.
+fn profile_origin(repo: &str) -> Option<String> {
+    let out = git::run(repo, &["config", "--show-origin", "--get", "user.email"]).ok()?;
+    let origin = out.split('\t').next()?.strip_prefix("file:")?;
+    let path = Path::new(origin);
+    let abs = if path.is_absolute() { path.to_path_buf() } else { Path::new(repo).join(path) };
+    Some(abs.to_string_lossy().into_owned())
+}
+
 fn operation_in_progress(repo: &str) -> Option<String> {
     let git_dir = git::run(repo, &["rev-parse", "--absolute-git-dir"]).ok()?;
     let dir = Path::new(git_dir.trim());
@@ -167,6 +179,7 @@ pub fn repo_status(repo: &str) -> RepoStatus {
                 last_commit_time: last,
                 files,
                 error: None,
+                profile: profile_origin(repo),
             }
         }
         Err(e) => RepoStatus {
@@ -181,6 +194,7 @@ pub fn repo_status(repo: &str) -> RepoStatus {
             last_commit_time: None,
             files: vec![],
             error: Some(e.to_string()),
+            profile: None,
         },
     }
 }
@@ -212,6 +226,21 @@ mod tests {
         assert_eq!(b.upstream.as_deref(), Some("origin/development"));
         assert_eq!((b.ahead, b.behind), (2, 5));
         assert!(files.is_empty());
+    }
+
+    #[test]
+    fn profile_origin_is_reported_as_an_absolute_path() {
+        let dir = crate::profiles::testutil::home().join("repo");
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = std::process::Command::new("git").arg("init").arg("-q").arg(&dir).status().unwrap().success();
+        assert!(ok);
+        let cfg = dir.join(".git/config");
+        crate::profiles::testutil::set(&cfg, "user.email", "local@x");
+
+        let st = repo_status(&dir.to_string_lossy());
+        let expected = std::fs::canonicalize(&cfg).unwrap();
+        let got = std::fs::canonicalize(st.profile.expect("profile")).unwrap();
+        assert_eq!(got, expected);
     }
 
     #[test]

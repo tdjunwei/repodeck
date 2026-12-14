@@ -37,6 +37,8 @@ export interface RepoStatus {
   lastCommitTime: number | null;
   files: FileChange[];
   error: string | null;
+  /** Absolute path of the config file that set user.email. */
+  profile: string | null;
 }
 
 export interface Commit {
@@ -101,7 +103,32 @@ export interface Identity {
   githubUser: string | null;
 }
 
+export interface Profile {
+  id: string;
+  displayPath: string;
+  label: string;
+  userName: string | null;
+  userEmail: string | null;
+  githubUser: string | null;
+  folders: string[];
+  otherConditions: string[];
+  writable: boolean;
+  isDefault: boolean;
+}
+
+export interface ProfileInput {
+  id: string | null;
+  label: string;
+  userName: string;
+  userEmail: string;
+  githubUser: string;
+  folders: string[];
+}
+
 export const api = {
+  listProfiles: () => invoke<Profile[]>("list_profiles"),
+  saveProfile: (input: ProfileInput) => invoke<Profile>("save_profile", { input }),
+  deleteProfile: (id: string) => invoke<void>("delete_profile", { id }),
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
   scanRepos: (roots: string[], depth: number) => invoke<string[]>("scan_repos", { roots, depth }),

@@ -1,4 +1,4 @@
-import { api, errorText, type RepoStatus, type Settings } from "./api";
+import { api, errorText, type Profile, type RepoStatus, type Settings } from "./api";
 
 export interface Toast {
   id: number;
@@ -15,6 +15,7 @@ class AppStore {
   refreshing = $state(false);
   busy = $state<Record<string, string>>({}); // repo path -> what is running
   toasts = $state<Toast[]>([]);
+  profiles = $state<Profile[]>([]);
   /** True while a file diff fills the centre; the repo list folds away. */
   diffOpen = $state(false);
   /** Bumped after any write action so open views reload. */
@@ -23,6 +24,7 @@ class AppStore {
 
   async init() {
     this.settings = await api.getSettings();
+    await this.loadProfiles();
     await this.rescan();
     const last = this.settings.lastRepo;
     if (last && this.repoPaths.includes(last)) this.selected = last;
@@ -39,6 +41,20 @@ class AppStore {
     } finally {
       this.scanning = false;
     }
+  }
+
+  async loadProfiles() {
+    try {
+      this.profiles = await api.listProfiles();
+    } catch (e) {
+      this.toast("error", errorText(e));
+    }
+  }
+
+  /** The profile a repo commits with, if it comes from a known profile file. */
+  profileOf(path: string): Profile | undefined {
+    const origin = this.statuses[path]?.profile;
+    return origin ? this.profiles.find((p) => p.id === origin) : undefined;
   }
 
   async refreshAll() {
