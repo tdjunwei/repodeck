@@ -3,6 +3,7 @@
   let {
     title,
     placeholder = "",
+    optional = false,
     value = "",
     confirmLabel = "OK",
     onsubmit,
@@ -12,6 +13,8 @@
     placeholder?: string;
     value?: string;
     confirmLabel?: string;
+    /** Allow submitting an empty value. */
+    optional?: boolean;
     onsubmit: (value: string) => void;
     oncancel: () => void;
   } = $props();
@@ -23,7 +26,7 @@
 
   function submit(e: Event) {
     e.preventDefault();
-    if (text.trim()) onsubmit(text.trim());
+    if (text.trim() || optional) onsubmit(text.trim());
   }
 </script>
 
@@ -33,7 +36,7 @@
     <input bind:this={input} bind:value={text} {placeholder} onkeydown={(e) => e.key === "Escape" && oncancel()} />
     <div class="actions">
       <button type="button" onclick={oncancel}>Cancel</button>
-      <button type="submit" class="primary" disabled={!text.trim()}>{confirmLabel}</button>
+      <button type="submit" class="primary" disabled={!text.trim() && !optional}>{confirmLabel}</button>
     </div>
   </form>
 </div>

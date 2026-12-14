@@ -1,6 +1,11 @@
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { homeDir } from "@tauri-apps/api/path";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+
+/** Text size range; the backend clamps to the same values. */
+export const UI_SCALE_MIN = 0.85;
+export const UI_SCALE_MAX = 1.3;
 import { toSlash } from "./platform";
 import { api, errorText, type Connection, type Profile, type RepoStatus, type Settings } from "./api";
 
@@ -41,8 +46,15 @@ class AppStore {
   version = $state(0);
   private toastId = 0;
 
+  /** Zoom the whole window so text and layout grow together. */
+  async applyScale(scale: number) {
+    const s = Math.min(UI_SCALE_MAX, Math.max(UI_SCALE_MIN, scale || 1));
+    await getCurrentWebview().setZoom(s).catch(() => {});
+  }
+
   async init() {
     this.settings = await api.getSettings();
+    await this.applyScale(this.settings.uiScale);
     this.home = toSlash(await homeDir().catch(() => "")).replace(/\/+$/, "");
     await this.loadProfiles();
     await this.loadConnections();

@@ -11,6 +11,7 @@ pub mod pulls;
 pub mod tags;
 pub mod commit;
 pub mod ai;
+pub mod stash;
 
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
@@ -74,6 +75,7 @@ fn get_settings(state: State<'_, AppState>) -> Settings {
 
 #[tauri::command]
 fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> GitResult<Settings> {
+    let settings = settings.normalize();
     config::save(config_dir(&app), &settings)?;
     *state.settings.lock().unwrap() = settings.clone();
     Ok(settings)
@@ -343,6 +345,41 @@ async fn account_profile(path: String) -> GitResult<Option<String>> {
 }
 
 #[tauri::command]
+async fn stash_list(path: String) -> GitResult<Vec<stash::Stash>> {
+    blocking(move || stash::list(&path)).await
+}
+
+#[tauri::command]
+async fn stash_push(path: String, message: String, untracked: bool) -> GitResult<String> {
+    blocking(move || stash::push(&path, &message, untracked)).await
+}
+
+#[tauri::command]
+async fn stash_apply(path: String, name: String, pop: bool) -> GitResult<String> {
+    blocking(move || if pop { stash::pop(&path, &name) } else { stash::apply(&path, &name) }).await
+}
+
+#[tauri::command]
+async fn stash_drop(path: String, name: String) -> GitResult<String> {
+    blocking(move || stash::drop_stash(&path, &name)).await
+}
+
+#[tauri::command]
+async fn worktree_list(path: String) -> GitResult<Vec<stash::Worktree>> {
+    blocking(move || stash::worktrees(&path)).await
+}
+
+#[tauri::command]
+async fn worktree_add(path: String, dir: String, branch: String, new_branch: bool, base: String) -> GitResult<String> {
+    blocking(move || stash::add_worktree(&path, &dir, &branch, new_branch, &base)).await
+}
+
+#[tauri::command]
+async fn worktree_remove(path: String, dir: String, force: bool) -> GitResult<String> {
+    blocking(move || stash::remove_worktree(&path, &dir, force)).await
+}
+
+#[tauri::command]
 async fn discard_changes(path: String, tracked: Vec<String>, untracked: Vec<String>) -> GitResult<()> {
     blocking(move || commit::discard(&path, &tracked, &untracked)).await
 }
@@ -534,6 +571,13 @@ pub fn run() {
             stage_files,
             revert_commit,
             discard_changes,
+            stash_list,
+            stash_push,
+            stash_apply,
+            stash_drop,
+            worktree_list,
+            worktree_add,
+            worktree_remove,
             reword_commit,
             commit_pushed,
             reword_info,

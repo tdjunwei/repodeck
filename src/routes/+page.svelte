@@ -48,6 +48,12 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    // ⌘\ / Ctrl+\ folds the repo list
+    if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
+      e.preventDefault();
+      ui.toggleRail();
+      return;
+    }
     // Ctrl+, on Windows (macOS gets ⌘, from the menu bar)
     if (e.ctrlKey && !e.metaKey && e.key === ",") {
       e.preventDefault();

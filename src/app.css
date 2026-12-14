@@ -61,7 +61,7 @@ button {
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 5px 10px;
-  cursor: default;
+  cursor: pointer;
   white-space: nowrap;
 }
 
@@ -71,6 +71,7 @@ button:hover:not(:disabled) {
 
 button:disabled {
   opacity: 0.45;
+  cursor: default;
 }
 
 button.primary {

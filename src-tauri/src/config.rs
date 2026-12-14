@@ -41,6 +41,23 @@ pub struct Settings {
     pub ai_excludes: Vec<String>,
     /// Profiles (config file paths) where AI is off. AI is on everywhere else.
     pub ai_off_profiles: Vec<String>,
+    /// Text and UI size, 1.0 = 100%. Kept between UI_SCALE_MIN and UI_SCALE_MAX.
+    pub ui_scale: f64,
+}
+
+/// Bigger than this and the panes no longer fit a laptop screen.
+pub const UI_SCALE_MAX: f64 = 1.3;
+pub const UI_SCALE_MIN: f64 = 0.85;
+
+impl Settings {
+    /// Values a hand-edited or older settings file may get wrong.
+    pub fn normalize(mut self) -> Self {
+        if !self.ui_scale.is_finite() || self.ui_scale <= 0.0 {
+            self.ui_scale = 1.0;
+        }
+        self.ui_scale = self.ui_scale.clamp(UI_SCALE_MIN, UI_SCALE_MAX);
+        self
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -71,6 +88,7 @@ impl Default for Settings {
             ai_model: String::new(),
             ai_excludes: vec![],
             ai_off_profiles: vec![],
+            ui_scale: 1.0,
         }
     }
 }
@@ -82,12 +100,38 @@ pub fn path(dir: PathBuf) -> PathBuf {
 pub fn load(dir: PathBuf) -> Settings {
     fs::read_to_string(path(dir))
         .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
+        .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
         .unwrap_or_default()
+        .normalize()
 }
 
 pub fn save(dir: PathBuf, settings: &Settings) -> std::io::Result<()> {
     fs::create_dir_all(&dir)?;
     let json = serde_json::to_string_pretty(settings).expect("settings serialize");
     fs::write(path(dir), json)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_scale_stays_in_range_and_defaults_to_100_percent() {
+        let s = |v: f64| Settings { ui_scale: v, ..Settings::default() }.normalize().ui_scale;
+        assert_eq!(Settings::default().ui_scale, 1.0);
+        assert_eq!(s(1.15), 1.15);
+        assert_eq!(s(3.0), UI_SCALE_MAX);
+        assert_eq!(s(0.2), UI_SCALE_MIN);
+        assert_eq!(s(f64::NAN), 1.0);
+        assert_eq!(s(0.0), 1.0);
+    }
+
+    #[test]
+    fn an_old_settings_file_without_ui_scale_loads_at_100_percent() {
+        let dir = crate::profiles::testutil::home();
+        std::fs::write(path(dir.clone()), r#"{"roots":["/w"],"uiScale":9}"#).unwrap();
+        assert_eq!(load(dir.clone()).ui_scale, UI_SCALE_MAX);
+        std::fs::write(path(dir.clone()), r#"{"roots":["/w"]}"#).unwrap();
+        assert_eq!(load(dir).ui_scale, 1.0);
+    }
 }

@@ -266,7 +266,7 @@
   .summary-line {
     flex: 1;
     text-align: center;
-    font-size: 13px;
+    font-size: 14px;
   }
   .branch {
     padding: 1px 7px;
@@ -286,7 +286,8 @@
     gap: 4px;
     cursor: pointer;
     flex: 1;
-    font-size: 12.5px;
+    font-size: 13.5px;
+    font-weight: 600;
     color: var(--fg);
     text-transform: none;
     letter-spacing: 0;
@@ -300,8 +301,8 @@
   }
   .stage-all,
   .unstage-all {
-    padding: 2px 9px;
-    font-size: 11.5px;
+    padding: 4px 12px;
+    font-size: 12.5px;
     text-transform: none;
     letter-spacing: 0;
   }
@@ -314,7 +315,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 12.5px;
+    font-size: 13px;
   }
   .box {
     margin: 0 12px;
@@ -410,19 +411,19 @@
     color: var(--bad);
   }
   .fname {
-    font-size: 12.5px;
+    font-size: 13px;
     white-space: nowrap;
   }
   .fdir {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--muted);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .act {
-    padding: 0 7px;
-    font-size: 13px;
+    padding: 2px 8px;
+    font-size: 12px;
     line-height: 18px;
     opacity: 0;
   }
@@ -435,7 +436,7 @@
     color: var(--bad);
   }
   .empty {
-    font-size: 12px;
+    font-size: 12.5px;
     color: var(--muted);
     padding: 4px 12px;
   }

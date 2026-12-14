@@ -2,7 +2,7 @@
   import { toSlash } from "./platform";
   import { open } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
-  import { app } from "./store.svelte";
+  import { app, UI_SCALE_MAX, UI_SCALE_MIN } from "./store.svelte";
   import ProfilesPanel from "./ProfilesPanel.svelte";
   import AiPanel from "./AiPanel.svelte";
   import { getVersion } from "@tauri-apps/api/app";
@@ -29,6 +29,15 @@
   let listScope = $state(app.settings?.listScope ?? "all");
   let switchGh = $state(app.settings?.switchGhWithProfile ?? false);
   let remoteAvatars = $state(app.settings?.remoteAvatars ?? true);
+  let scale = $state(app.settings?.uiScale ?? 1);
+  // preview at once; Save keeps it, Cancel puts the old size back
+  $effect(() => {
+    app.applyScale(scale);
+  });
+  function cancel() {
+    app.applyScale(app.settings?.uiScale ?? 1);
+    onclose();
+  }
 
   async function addRoot() {
     const picked = await open({ directory: true, multiple: false, defaultPath: roots[0] });
@@ -43,6 +52,7 @@
     app.settings.listScope = listScope;
     app.settings.switchGhWithProfile = switchGh;
     app.settings.remoteAvatars = remoteAvatars;
+    app.settings.uiScale = scale;
     app.settings.pinned = app.settings.pinned.filter((p) => roots.some((r) => p.startsWith(r)));
     await app.saveSettings();
     onclose();
@@ -50,9 +60,9 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && onclose()} />
+<svelte:window onkeydown={(e) => e.key === "Escape" && cancel()} />
 
-<div class="overlay" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && onclose()}>
+<div class="overlay" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && cancel()}>
   <div class="dialog" class:wide={tab === "profiles"}>
     <div class="top">
       <h2>Settings</h2>
@@ -62,7 +72,7 @@
         <button class:on={tab === "ai"} onclick={() => (tab = "ai")}>AI</button>
         <button class:on={tab === "about"} onclick={() => (tab = "about")}>About</button>
       </div>
-      <button class="close" onclick={onclose} title="Close (Esc)">✕</button>
+      <button class="close" onclick={cancel} title="Close (Esc)">✕</button>
     </div>
 
     {#if tab === "folders"}
@@ -80,6 +90,16 @@
       <label class="field">
         <span class="label">Scan depth (folder levels below each root)</span>
         <input type="number" min="1" max="6" bind:value={depth} />
+      </label>
+
+      <label class="field">
+        <span class="label">Text size · {Math.round(scale * 100)}%</span>
+        <div class="scale">
+          <span class="small-a">A</span>
+          <input type="range" min={UI_SCALE_MIN} max={UI_SCALE_MAX} step="0.05" bind:value={scale} />
+          <span class="big-a">A</span>
+          <button class="mini" onclick={() => (scale = 1)} disabled={scale === 1}>Reset</button>
+        </div>
       </label>
 
       <label class="field">
@@ -112,7 +132,7 @@
       </label>
 
       <div class="actions">
-        <button onclick={onclose}>Cancel</button>
+        <button onclick={cancel}>Cancel</button>
         <button class="primary" onclick={save} disabled={!roots.length}>Save & rescan</button>
       </div>
     {:else if tab === "profiles"}
@@ -238,5 +258,23 @@
   .check em {
     font-style: normal;
     color: var(--muted);
+  }
+  .scale {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .scale input {
+    flex: 1;
+  }
+  .small-a {
+    font-size: 11px;
+  }
+  .big-a {
+    font-size: 17px;
+  }
+  .mini {
+    padding: 2px 9px;
+    font-size: 12px;
   }
 </style>

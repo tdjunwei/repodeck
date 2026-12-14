@@ -17,6 +17,7 @@ export interface Settings {
   aiModel: string;
   aiExcludes: string[];
   aiOffProfiles: string[];
+  uiScale: number;
 }
 
 export interface RemoteRepo {
@@ -234,6 +235,22 @@ export interface AiReview {
   sent: AiSent;
 }
 
+export interface Stash {
+  name: string;
+  sha: string;
+  time: number;
+  message: string;
+}
+export interface Worktree {
+  path: string;
+  head: string;
+  branch: string | null;
+  detached: boolean;
+  locked: boolean;
+  prunable: boolean;
+  main: boolean;
+}
+
 export type ProviderId = "github" | "gitlab" | "bitbucket" | "azure";
 
 export interface Connection {
@@ -286,6 +303,14 @@ export const api = {
   aiReviewStaged: (path: string) => invoke<AiReview>("ai_review_staged", { path }),
   aiReviewPull: (path: string, number: number) => invoke<AiReview>("ai_review_pull", { path, number }),
   accountProfile: (path: string) => invoke<string | null>("account_profile", { path }),
+  stashList: (path: string) => invoke<Stash[]>("stash_list", { path }),
+  stashPush: (path: string, message: string, untracked: boolean) => invoke<string>("stash_push", { path, message, untracked }),
+  stashApply: (path: string, name: string, pop: boolean) => invoke<string>("stash_apply", { path, name, pop }),
+  stashDrop: (path: string, name: string) => invoke<string>("stash_drop", { path, name }),
+  worktreeList: (path: string) => invoke<Worktree[]>("worktree_list", { path }),
+  worktreeAdd: (path: string, dir: string, branch: string, newBranch: boolean, base: string) =>
+    invoke<string>("worktree_add", { path, dir, branch, newBranch, base }),
+  worktreeRemove: (path: string, dir: string, force: boolean) => invoke<string>("worktree_remove", { path, dir, force }),
   discardChanges: (path: string, tracked: string[], untracked: string[]) =>
     invoke<void>("discard_changes", { path, tracked, untracked }),
   revertCommit: (path: string, sha: string) => invoke<string>("revert_commit", { path, sha }),

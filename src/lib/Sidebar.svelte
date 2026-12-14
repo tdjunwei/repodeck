@@ -229,7 +229,9 @@
 
 {#if ui.rail}
   <aside class="rail">
-    <button class="r-btn" onclick={() => ui.toggleRail()} title="Show the repo list"><span class="flip"><Icon name="chevron" size={16} /></span></button>
+    <button class="r-btn toggle-side" onclick={() => ui.toggleRail()} title="Show the repo list (⌘\)" aria-label="Show the repo list"
+      ><Icon name="sidebar" size={18} /></button
+    >
     <button class="r-avatar" onclick={() => ui.toggleRail()} title={`Profile: ${app.currentProfile?.label ?? "?"} (click to change)`}
       >{(app.currentProfile?.label ?? "?").slice(0, 1).toUpperCase()}</button
     >
@@ -264,9 +266,12 @@
 {:else}
 <aside class="sidebar" class:dragging={drag?.active} style="width:{ui.layout.sidebarW}px">
   <div class="top">
-    <button class="fold" onclick={() => ui.toggleRail()} title="Fold the repo list into a narrow bar"
-      ><span class="flip"><Icon name="chevron" size={14} /></span></button
-    >
+    <div class="bar">
+      <span class="bar-title">Repositories</span>
+      <button class="toggle-side" onclick={() => ui.toggleRail()} title="Hide the repo list (⌘\)" aria-label="Hide the repo list"
+        ><Icon name="sidebar" size={17} /></button
+      >
+    </div>
     <label class="profile" title="Current profile: Clone uses its accounts and folders">
       <span class="avatar">{(app.currentProfile?.label ?? "?").slice(0, 1).toUpperCase()}</span>
       <select
@@ -733,27 +738,37 @@
       transform: rotate(360deg);
     }
   }
-  .top {
-    position: relative;
+  .bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: -2px 0 2px;
   }
-  .fold {
-    position: absolute;
-    top: 4px;
-    right: 4px;
-    z-index: 2;
-    padding: 2px 5px;
-    line-height: 0;
-    opacity: 0.7;
+  .bar-title {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
   }
-  .fold:hover {
-    opacity: 1;
+  .toggle-side {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 26px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted);
   }
-  .flip {
-    display: inline-flex;
-    transform: rotate(180deg);
+  .toggle-side:hover {
+    color: var(--fg);
+    background: var(--hover);
   }
-  .rail .r-btn .flip {
-    transform: none;
+  .rail .toggle-side {
+    width: 36px;
+    height: 32px;
+    margin-bottom: 2px;
   }
   .rail {
     width: 52px;

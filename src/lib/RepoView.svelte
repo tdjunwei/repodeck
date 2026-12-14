@@ -30,6 +30,8 @@
   import TagsSection from "./TagsSection.svelte";
   import CommitPanel from "./CommitPanel.svelte";
   import CommitMessage from "./CommitMessage.svelte";
+  import StashWorktreeSections from "./StashWorktreeSections.svelte";
+  import WorktreeDialog from "./WorktreeDialog.svelte";
   import ReleaseDetail from "./ReleaseDetail.svelte";
   import type { Release, Tag } from "./api";
 
@@ -62,6 +64,46 @@
   let newPull = $state<{ base: string; head: string; title: string } | null>(null);
   // the detail pane's message is being edited
   let editingMessage = $state(false);
+  let newWorktree = $state(false);
+  let stashCount = $state(0);
+  $effect(() => {
+    const p = path;
+    void app.version;
+    api.stashList(p).then((s) => p === path && (stashCount = s.length)).catch(() => (stashCount = 0));
+  });
+
+  function stashNow() {
+    input = {
+      title: "Stash your changes",
+      placeholder: "What were you working on? (optional)",
+      confirm: "Stash",
+      optional: true,
+      submit: async (msg) => {
+        input = null;
+        try {
+          await api.stashPush(path, msg, true);
+          app.toast("success", "Changes stashed");
+        } catch (e) {
+          app.toast("error", errorText(e));
+        } finally {
+          await app.refreshOne(path);
+          app.version++;
+        }
+      },
+    };
+  }
+
+  async function popNow() {
+    try {
+      await api.stashApply(path, "stash@{0}", true);
+      app.toast("success", "Stash popped");
+    } catch (e) {
+      app.toast("error", errorText(e));
+    } finally {
+      await app.refreshOne(path);
+      app.version++;
+    }
+  }
   $effect(() => {
     void selected;
     untrack(() => (editingMessage = false));
@@ -128,7 +170,7 @@
   function openNewPull(base: string, headBranch: string) {
     newPull = { base, head: headBranch, title: tipSubject(headBranch) };
   }
-  let input = $state<{ title: string; placeholder: string; confirm: string; submit: (v: string) => void } | null>(null);
+  let input = $state<{ title: string; placeholder: string; confirm: string; optional?: boolean; submit: (v: string) => void } | null>(null);
 
   const status = $derived(app.statuses[path]);
   const head = $derived(status?.branch.head ?? null);
@@ -671,6 +713,12 @@
         <Icon name="push" /> Push{#if status?.branch.ahead}<span class="badge good">{status.branch.ahead}</span>{/if}
       </button>
       <button onclick={() => newBranch(head ?? "HEAD")} disabled={!!busy}><Icon name="branch" /> Branch</button>
+      <button onclick={stashNow} disabled={!!busy || !wipCount} title="Put your uncommitted changes aside (new files too)"
+        ><Icon name="stash" /> Stash</button
+      >
+      <button onclick={popNow} disabled={!!busy || !stashCount} title="Bring back the latest stash and delete it"
+        ><Icon name="pop" /> Pop</button
+      >
       <span class="divider"></span>
       <button onclick={() => api.openIn("vscode", path)} title="Open in VS Code"><Icon name="code" /> VS Code</button>
       <button onclick={() => api.openIn("terminal", path)} title="Open in Terminal"><Icon name="terminal" /> Terminal</button>
@@ -744,6 +792,12 @@
               pullShown = p.number;
             }}
             oncreate={() => openNewPull(defaultBase(), head ?? defaultBase())}
+          />
+          <StashWorktreeSections
+            {path}
+            filter={branchFilter}
+            onmenu={(e, items) => (menu = { x: e.clientX, y: e.clientY, items })}
+            onnewworktree={() => (newWorktree = true)}
           />
           <TagsSection
             {path}
@@ -996,6 +1050,20 @@
   {/if}
 </section>
 
+{#if newWorktree}
+  <WorktreeDialog
+    {path}
+    branches={branchNames}
+    base={head ?? defaultBase()}
+    onclose={() => (newWorktree = false)}
+    ondone={async (dir) => {
+      newWorktree = false;
+      app.toast("success", `Worktree created at ${dir}`);
+      app.version++;
+    }}
+  />
+{/if}
+
 {#if newPull}
   <CreatePullDialog
     {path}
@@ -1021,6 +1089,7 @@
     title={input.title}
     placeholder={input.placeholder}
     confirmLabel={input.confirm}
+    optional={input.optional}
     onsubmit={input.submit}
     oncancel={() => (input = null)}
   />
