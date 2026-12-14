@@ -1,6 +1,7 @@
 <script lang="ts">
   import { toSlash } from "./platform";
   import { open } from "@tauri-apps/plugin-dialog";
+  import { untrack } from "svelte";
   import { api, errorText, type RemoteRepo } from "./api";
   import { app } from "./store.svelte";
   import Icon from "./Icon.svelte";
@@ -23,15 +24,17 @@
   let busy = $state(false);
   let error = $state<string | null>(null);
 
-  // switching profile: its accounts, its folder
+  // switching profile (and only that): its accounts, its folder
   $effect(() => {
-    const p = cloneProfile;
-    if (!p) return;
-    parent = !p.isDefault && p.folders[0] ? p.folders[0] : (app.settings?.roots[0] ?? "");
-    const first = app.connectionsOf(p.id)[0]?.id ?? "url";
-    tab = first;
-    picked = null;
-    accountChoice = undefined;
+    const id = profileId;
+    untrack(() => {
+      const p = app.profiles.find((x) => x.id === id);
+      if (!p) return;
+      parent = !p.isDefault && p.folders[0] ? app.expand(p.folders[0]) : (app.settings?.roots[0] ?? "");
+      tab = app.connectionsOf(p.id)[0]?.id ?? "url";
+      picked = null;
+      accountChoice = undefined;
+    });
   });
 
   let cache = $state<Record<string, { loading: boolean; login?: string; repos: RemoteRepo[]; error?: string }>>({});
@@ -40,7 +43,8 @@
   let picked = $state<RemoteRepo | null>(null);
 
   const dest = $derived(parent && name ? `${parent.replace(/\/+$/, "")}/${name}` : "");
-  const destProfile = $derived(dest ? profileForDest(app.profiles, dest) : undefined);
+  const expanded = $derived(app.profiles.map((p) => ({ ...p, folders: p.folders.map((f) => app.expand(f)) })));
+  const destProfile = $derived(dest ? profileForDest(expanded, dest) : undefined);
   // host of the URL being cloned
   const urlHost = $derived.by(() => {
     const u = url.trim();
@@ -59,7 +63,7 @@
   const accountConn = $derived(app.connections.find((c) => c.id === account));
   // an account clones only into its own profile's folders
   const blocked = $derived(
-    accountConn && dest ? cloneBlocked(app.profiles, accountConn.profile, accountConn.username, dest) : null,
+    accountConn && dest ? cloneBlocked(expanded, accountConn.profile, accountConn.username, dest) : null,
   );
   const filtered = $derived.by(() => {
     const q = search.trim().toLowerCase();

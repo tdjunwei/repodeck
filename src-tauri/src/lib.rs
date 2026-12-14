@@ -36,8 +36,8 @@ pub mod smoke {
 }
 
 /// git credential helper mode (see accounts::helper).
-pub fn credential_helper(op: &str) {
-    accounts::helper::run(op, &accounts::providers::OauthRefresher);
+pub fn credential_helper(args: &[String]) {
+    accounts::helper::run(args, &accounts::providers::OauthRefresher);
 }
 
 struct AppState {

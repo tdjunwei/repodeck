@@ -94,13 +94,13 @@ pub fn run_plain(args: &[&str]) -> GitResult<(i32, String)> {
 /// the token to the user's other helpers (no copies in osxkeychain or
 /// ~/.git-credentials). The username pins which account answers.
 /// Nothing here contains a secret: the helper fetches it from the Keychain.
-pub fn credential_args(exe: &str, username: &str, azure: bool) -> Vec<String> {
-    let quoted = format!("'{}'", exe.replace('\'', "'\\''"));
+pub fn credential_args(exe: &str, account_id: &str, username: &str, azure: bool) -> Vec<String> {
+    let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     let mut out: Vec<String> = vec![
         "-c".into(),
         "credential.helper=".into(),
         "-c".into(),
-        format!("credential.helper=!{quoted} credential"),
+        format!("credential.helper=!{} credential --account {}", q(exe), q(account_id)),
         "-c".into(),
         format!("credential.username={username}"),
     ];
@@ -148,7 +148,7 @@ fn network_options_inner(repo: Option<&str>, url: &str, account_id: Option<&str>
     };
     let c = chosen?;
     let exe = std::env::current_exe().ok()?;
-    Some(credential_args(&crate::platform::slash(&exe), &c.username, host == "dev.azure.com"))
+    Some(credential_args(&crate::platform::slash(&exe), &c.id, &c.username, host == "dev.azure.com"))
 }
 
 /// fetch / pull / push in a repo against `remote`, with RepoDeck's account when it has one.
@@ -173,13 +173,13 @@ mod credential_tests {
     use super::*;
 
     #[test]
-    fn only_repodeck_answers_when_it_has_the_account() {
-        let args = credential_args("/Apps/Repo Deck.app/Contents/MacOS/repo-deck", "alice", false);
+    fn only_repodeck_answers_and_names_the_exact_account() {
+        let args = credential_args("/Apps/Repo Deck.app/Contents/MacOS/repo-deck", "/h/.gitconfig-j|github.com/alice", "alice", false);
         assert_eq!(
             args,
             vec![
                 "-c", "credential.helper=",
-                "-c", "credential.helper=!'/Apps/Repo Deck.app/Contents/MacOS/repo-deck' credential",
+                "-c", "credential.helper=!'/Apps/Repo Deck.app/Contents/MacOS/repo-deck' credential --account '/h/.gitconfig-j|github.com/alice'",
                 "-c", "credential.username=alice",
             ]
         );
@@ -187,14 +187,14 @@ mod credential_tests {
 
     #[test]
     fn azure_adds_use_http_path_only_for_its_own_command() {
-        let args = credential_args("/x/repo-deck", "me@corp", true);
+        let args = credential_args("/x/repo-deck", "id", "me@corp", true);
         assert_eq!(&args[6..], ["-c", "credential.https://dev.azure.com.useHttpPath=true"]);
     }
 
     #[test]
     fn quotes_single_quotes_in_the_path() {
-        let args = credential_args("/x/it's/repo-deck", "a", false);
-        assert_eq!(args[3], "credential.helper=!'/x/it'\\''s/repo-deck' credential");
+        let args = credential_args("/x/it's/repo-deck", "/h/it's|github.com/a", "a", false);
+        assert_eq!(args[3], "credential.helper=!'/x/it'\\''s/repo-deck' credential --account '/h/it'\\''s|github.com/a'");
     }
 
     #[test]

@@ -104,8 +104,20 @@ pub enum Reply {
 /// Seconds before expiry at which a token counts as expired.
 const EARLY: i64 = 60;
 
-pub fn answer(list: &[Connection], store: &dyn SecretStore, refresher: &dyn Refresher, r: &Request, now: i64) -> Reply {
-    let Some(c) = choose(list, r) else { return Reply::Nothing };
+/// Answer for exactly the connection RepoDeck named (`--account <id>`) when it
+/// ran git; nothing for any other request.
+pub fn answer(
+    list: &[Connection],
+    store: &dyn SecretStore,
+    refresher: &dyn Refresher,
+    account: Option<&str>,
+    r: &Request,
+    now: i64,
+) -> Reply {
+    let Some(id) = account else { return Reply::Nothing };
+    let Some(c) = list.iter().find(|c| c.id == id && c.host.eq_ignore_ascii_case(&r.host) && !c.needs_reconnect) else {
+        return Reply::Nothing;
+    };
     if c.method == Method::Cli {
         return Reply::DelegateCli(c.provider);
     }
@@ -177,27 +189,58 @@ fn delegate(provider: Provider, op: &str, input: &str, username: &str) -> String
     child.wait_with_output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
 }
 
-/// Entry point for `repo-deck credential <op>`. Only `get` answers; `store`
-/// and `erase` are left to the user's own helpers.
-pub fn run(op: &str, refresher: &dyn Refresher) {
+/// The arguments after `credential`: `[--account <id>] <op>`.
+pub fn parse_args(rest: &[String]) -> (Option<String>, String) {
+    let mut account = None;
+    let mut op = String::new();
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        if a == "--account" {
+            account = it.next().cloned();
+        } else {
+            op = a.clone();
+        }
+    }
+    (account, op)
+}
+
+/// gh's own token for one of its accounts (it may hold several); it passes
+/// straight through to git, which is what `gh auth git-credential` does too.
+fn gh_token(host: &str, username: &str) -> Option<String> {
+    let out = crate::platform::quiet(&mut Command::new(crate::manage::cli_path("gh")))
+        .args(["auth", "token", "--hostname", host, "--user", username])
+        .env("GH_PROMPT_DISABLED", "1")
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !t.is_empty()).then_some(t)
+}
+
+/// Entry point for `repo-deck credential [--account <id>] <op>`. Only `get`
+/// answers; `store` and `erase` are ignored.
+pub fn run(args: &[String], refresher: &dyn Refresher) {
+    let (account, op) = parse_args(args);
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
     if op != "get" {
         return;
     }
+    let Some(account) = account else { return };
     let dir = accounts::default_dir();
     let req = parse_request(&input);
     let list = accounts::load(&dir);
-    let Some(chosen) = choose(&list, &req) else { return };
+    let Some(chosen) = list.iter().find(|c| c.id == account) else { return };
     let username = chosen.username.clone();
+    let host = chosen.host.clone();
     if std::env::var_os("REPODECK_HELPER_DEBUG").is_some() {
-        eprintln!("[helper] host={} chose={} method={:?}", req.host, chosen.id, chosen.method);
+        eprintln!("[helper] host={} account={} method={:?}", req.host, chosen.id, chosen.method);
     }
     // refresh and the needs-reconnect flag happen under the shared OS lock,
     // reading the connections and secret again inside it
     let reply = accounts::with_lock(&dir, || {
         let Ok(mut list) = accounts::load_checked(&dir) else { return Reply::Nothing };
-        let reply = answer(&list, &Keychain, refresher, &req, now());
+        let reply = answer(&list, &Keychain, refresher, Some(&account), &req, now());
         if let Reply::Reconnect(id) = &reply {
             if let Some(c) = list.iter_mut().find(|c| &c.id == id) {
                 c.needs_reconnect = true;
@@ -208,7 +251,10 @@ pub fn run(op: &str, refresher: &dyn Refresher) {
     })
     .unwrap_or(Reply::Nothing);
     let out = match &reply {
-        Reply::DelegateCli(p) => delegate(*p, op, &input, &username),
+        Reply::DelegateCli(Provider::Github) => gh_token(&host, &username)
+            .map(|t| format_reply(&Reply::Credentials { username: "x-access-token".into(), password: t }))
+            .unwrap_or_default(),
+        Reply::DelegateCli(p) => delegate(*p, &op, &input, &username),
         r => format_reply(r),
     };
     let _ = std::io::stdout().write_all(out.as_bytes());
@@ -233,6 +279,36 @@ mod tests {
             login: None,
             profile: String::new(),
         }
+    }
+
+    /// git asks RepoDeck's helper for the first connection's id.
+    fn answer_first(list: &[Connection], store: &dyn SecretStore, r: &dyn Refresher, q: &Request, now: i64) -> Reply {
+        answer(list, store, r, Some(&list[0].id), q, now)
+    }
+
+    #[test]
+    fn answers_only_for_the_connection_git_was_told_to_use() {
+        // same username in two profiles; the first one (Default) must reconnect
+        let mut def = inp("/h/.gitconfig", "tdjunwei");
+        def.needs_reconnect = true;
+        let mut rev = inp("/h/.gitconfig-revenue", "tdjunwei");
+        rev.method = Method::Cli;
+        let list = vec![def, rev];
+        let store = MemoryStore::default();
+        let q = req("github.com", Some("tdjunwei"), None);
+        let id = "/h/.gitconfig-revenue|github.com/tdjunwei";
+        assert_eq!(answer(&list, &store, &NEVER, Some(id), &q, 0), Reply::DelegateCli(Provider::Github));
+        assert_eq!(answer(&list, &store, &NEVER, Some("/h/.gitconfig|github.com/tdjunwei"), &q, 0), Reply::Nothing, "flagged");
+        assert_eq!(answer(&list, &store, &NEVER, None, &q, 0), Reply::Nothing, "no account named: never guess");
+        assert_eq!(answer(&list, &store, &NEVER, Some(id), &req("gitlab.com", None, None), 0), Reply::Nothing, "other host");
+    }
+
+    #[test]
+    fn helper_arguments_carry_the_account_and_end_with_the_operation() {
+        let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(a(&["--account", "/h/p|github.com/me", "get"]), (Some("/h/p|github.com/me".to_string()), "get".to_string()));
+        assert_eq!(a(&["get"]), (None, "get".to_string()));
+        assert_eq!(a(&[]), (None, String::new()));
     }
 
     fn req(host: &str, user: Option<&str>, path: Option<&str>) -> Request {
@@ -340,7 +416,7 @@ mod tests {
         let inner = MemoryStore::default();
         inner.set("gitlab.com/carol", &Secret { access_token: "old".into(), refresh_token: Some("r1".into()), expires_at: Some(10) }).unwrap();
         let fresh = Secret { access_token: "new".into(), refresh_token: Some("r2".into()), expires_at: Some(9000) };
-        let reply = answer(&list, &BrokenStore(inner), &FakeRefresher(Ok(fresh)), &req("gitlab.com", None, None), 100);
+        let reply = answer_first(&list, &BrokenStore(inner), &FakeRefresher(Ok(fresh)), &req("gitlab.com", None, None), 100);
         assert_eq!(reply, Reply::Reconnect("gitlab.com/carol".into()), "rotated refresh token would be lost");
     }
 
@@ -365,7 +441,7 @@ mod tests {
         let list = vec![c(Provider::Github, "github.com", "alice", Method::Oauth)];
         let store = MemoryStore::default();
         store.set("github.com/alice", &Secret { access_token: "tok".into(), refresh_token: None, expires_at: None }).unwrap();
-        let reply = answer(&list, &store, &NEVER, &req("github.com", None, None), 1000);
+        let reply = answer_first(&list, &store, &NEVER, &req("github.com", None, None), 1000);
         assert_eq!(reply, Reply::Credentials { username: "x-access-token".into(), password: "tok".into() });
     }
 
@@ -375,7 +451,7 @@ mod tests {
         let store = MemoryStore::default();
         store.set("gitlab.com/carol", &Secret { access_token: "old".into(), refresh_token: Some("r1".into()), expires_at: Some(1000) }).unwrap();
         let fresh = Secret { access_token: "new".into(), refresh_token: Some("r2".into()), expires_at: Some(9000) };
-        let reply = answer(&list, &store, &FakeRefresher(Ok(fresh.clone())), &req("gitlab.com", None, None), 990);
+        let reply = answer_first(&list, &store, &FakeRefresher(Ok(fresh.clone())), &req("gitlab.com", None, None), 990);
         assert_eq!(reply, Reply::Credentials { username: "oauth2".into(), password: "new".into() });
         assert_eq!(store.get("gitlab.com/carol"), Some(fresh), "rotated refresh token stored");
     }
@@ -385,7 +461,7 @@ mod tests {
         let list = vec![c(Provider::Gitlab, "gitlab.com", "carol", Method::Oauth)];
         let store = MemoryStore::default();
         store.set("gitlab.com/carol", &Secret { access_token: "old".into(), refresh_token: Some("r1".into()), expires_at: Some(1000) }).unwrap();
-        let reply = answer(&list, &store, &FakeRefresher(Err("revoked".into())), &req("gitlab.com", None, None), 2000);
+        let reply = answer_first(&list, &store, &FakeRefresher(Err("revoked".into())), &req("gitlab.com", None, None), 2000);
         assert_eq!(reply, Reply::Reconnect("gitlab.com/carol".into()));
     }
 
@@ -393,14 +469,14 @@ mod tests {
     fn missing_secret_or_no_match_answers_nothing() {
         let list = vec![c(Provider::Github, "github.com", "alice", Method::Oauth)];
         let store = MemoryStore::default();
-        assert_eq!(answer(&list, &store, &NEVER, &req("github.com", None, None), 0), Reply::Nothing);
-        assert_eq!(answer(&list, &store, &NEVER, &req("gitlab.com", None, None), 0), Reply::Nothing);
+        assert_eq!(answer_first(&list, &store, &NEVER, &req("github.com", None, None), 0), Reply::Nothing);
+        assert_eq!(answer_first(&list, &store, &NEVER, &req("gitlab.com", None, None), 0), Reply::Nothing);
     }
 
     #[test]
     fn cli_connections_delegate() {
         let list = vec![c(Provider::Github, "github.com", "alice", Method::Cli)];
-        let reply = answer(&list, &MemoryStore::default(), &NEVER, &req("github.com", None, None), 0);
+        let reply = answer_first(&list, &MemoryStore::default(), &NEVER, &req("github.com", None, None), 0);
         assert_eq!(reply, Reply::DelegateCli(Provider::Github));
     }
 

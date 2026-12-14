@@ -34,54 +34,75 @@ fn ok_or_fail(args: &[&str]) -> GitResult<String> {
 }
 
 /// Clone `url` into `parent/name`. Returns the new repo path.
-fn inside(path: &str, folder: &str) -> bool {
-    let f = folder.trim_end_matches('/');
-    path == f || path.starts_with(&format!("{f}/"))
+/// Which profile git gives a repo at `parent/name`: make the folder, `git init`
+/// it, read where user.email comes from, and remove it again. Git applies its
+/// own includeIf rules (~, gitdir/i, symlinks, `..`), so nothing is guessed.
+/// `env` is for tests. None when git gives no identity.
+pub fn probe_profile(parent: &Path, name: &str, env: &[(&str, &std::ffi::OsStr)]) -> Option<String> {
+    let dest = parent.join(name);
+    std::fs::create_dir(&dest).ok()?;
+    let git = |args: &[&str]| {
+        let mut cmd = std::process::Command::new(crate::platform::tool("git"));
+        crate::platform::quiet(&mut cmd);
+        cmd.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C").current_dir(&dest).args(args);
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        cmd.output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let origin = git(&["init", "-q"])
+        .and_then(|_| git(&["config", "-z", "--show-origin", "--get", "user.email"]))
+        .and_then(|out| {
+            let o = out.split('\0').next()?.strip_prefix("file:")?.to_string();
+            let p = Path::new(&o);
+            Some(crate::platform::slash(&if p.is_absolute() { p.to_path_buf() } else { dest.join(p) }))
+        });
+    let _ = std::fs::remove_dir_all(&dest);
+    origin
 }
 
-/// The profile a destination folder belongs to: the non-Default profile whose
-/// folders contain it, otherwise Default.
-pub fn profile_for_dest<'a>(profiles: &'a [crate::profiles::Profile], dest: &str) -> Option<&'a crate::profiles::Profile> {
-    profiles
-        .iter()
-        .find(|p| !p.is_default && p.folders.iter().any(|f| inside(dest, f)))
-        .or_else(|| profiles.iter().find(|p| p.is_default))
-}
-
-/// An account clones only into folders of the profile it belongs to, so a
-/// client account's repos never land in another profile's folders.
-pub fn check_clone_profile(profiles: &[crate::profiles::Profile], account_profile: &str, username: &str, dest: &str) -> Result<(), String> {
-    let at = profile_for_dest(profiles, dest);
-    if at.map(|p| p.id.as_str()) == Some(account_profile) {
-        return Ok(());
+/// Two config file paths name the same file.
+pub fn same_profile(a: &str, b: &str) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ if cfg!(windows) => a.eq_ignore_ascii_case(b),
+        _ => a == b,
     }
-    let owner = profiles.iter().find(|p| p.id == account_profile);
-    Err(match owner {
-        Some(o) if !o.is_default => format!("{username} belongs to profile \"{}\". Clone it into {}.", o.label, o.folders.join(" or ")),
-        Some(o) => format!(
-            "{username} belongs to profile \"{}\", and this folder belongs to \"{}\". Pick a folder outside other profiles' folders.",
-            o.label,
-            at.map(|p| p.label.as_str()).unwrap_or("?")
-        ),
-        None => format!("{username} belongs to a profile that no longer exists. Reconnect it from a profile."),
-    })
 }
 
 /// `account` is the connection id to authenticate with (None: git's normal credentials).
 pub fn clone(url: &str, parent: &str, name: &str, account: Option<&str>) -> GitResult<String> {
     check_folder_name(name)?;
     let dest = Path::new(parent).join(name);
+    if dest.exists() {
+        return Err(GitError::Failed(format!("{} already exists.", dest.display())));
+    }
+    std::fs::create_dir_all(parent)?;
+    // an account clones only where git will give the repo that account's profile
     if let Some(id) = account {
         let conns = crate::accounts::load_checked(&crate::accounts::default_dir())?;
         let c = conns.iter().find(|c| c.id == id).ok_or_else(|| GitError::Failed("That account is no longer connected.".into()))?;
         let home = crate::platform::home_dir();
         let profiles = crate::profiles::list(&crate::profiles::global_config_path(&home), &home)?;
-        check_clone_profile(&profiles, &c.profile, &c.username, &crate::platform::slash(&dest)).map_err(GitError::Failed)?;
+        let label = |pid: &str| profiles.iter().find(|p| same_profile(&p.id, pid)).map(|p| p.label.clone());
+        let got = probe_profile(Path::new(parent), name, &[]);
+        if !got.as_deref().is_some_and(|g| same_profile(g, &c.profile)) {
+            let owner = profiles.iter().find(|p| p.id == c.profile);
+            let place = match got.as_deref() {
+                Some(g) => format!("this folder gets profile \"{}\"", label(g).unwrap_or_else(|| g.to_string())),
+                None => "git gives this folder no identity".to_string(),
+            };
+            let hint = owner
+                .filter(|o| !o.is_default && !o.folders.is_empty())
+                .map(|o| format!(" Clone it into {}.", o.folders.join(" or ")))
+                .unwrap_or_default();
+            return Err(GitError::Failed(format!(
+                "{} belongs to profile \"{}\", but {place}.{hint}",
+                c.username,
+                owner.map(|o| o.label.as_str()).unwrap_or("(removed)")
+            )));
+        }
     }
-    if dest.exists() {
-        return Err(GitError::Failed(format!("{} already exists.", dest.display())));
-    }
-    std::fs::create_dir_all(parent)?;
     let d = crate::platform::slash(&dest);
     let (code, _) = git::run_plain_network(url.trim(), account, &["clone", "--", url.trim(), &d])?;
     if code != 0 {
@@ -189,51 +210,41 @@ mod tests {
         run(&["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--allow-empty", "-m", "first"]);
     }
 
-    fn prof(id: &str, folders: &[&str], accounts: &[(&str, &str)], default: bool) -> crate::profiles::Profile {
-        crate::profiles::Profile {
-            id: id.into(),
-            display_path: id.into(),
-            label: id.trim_start_matches("~/.gitconfig-").into(),
-            user_name: None,
-            user_email: None,
-            accounts: accounts
-                .iter()
-                .map(|(h, u)| crate::profiles::Account { host: h.to_string(), username: u.to_string() })
-                .collect(),
-            folders: folders.iter().map(|f| f.to_string()).collect(),
-            other_conditions: vec![],
-            writable: true,
-            is_default: default,
-        }
-    }
+    #[test]
+    fn probing_asks_git_which_profile_a_new_folder_gets() {
+        use crate::profiles::testutil::{home, set};
+        let h = home();
+        let global = h.join(".gitconfig");
+        let jesus = h.join(".gitconfig-jesus");
+        set(&global, "user.email", "me@x");
+        set(&jesus, "user.email", "j@x");
+        // written with ~ and differently cased, as people do
+        set(&global, "includeIf.gitdir/i:~/jesusproject/.path", &jesus.to_string_lossy());
+        std::fs::create_dir_all(h.join("JesusProject")).unwrap();
+        std::fs::create_dir_all(h.join("other")).unwrap();
+        let env = [("HOME", h.as_os_str()), ("GIT_CONFIG_GLOBAL", global.as_os_str())];
+        let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap();
 
-    fn profiles() -> Vec<crate::profiles::Profile> {
-        vec![
-            prof("~/.gitconfig", &[], &[], true),
-            prof("~/.gitconfig-jesus", &["/w/JesusProject"], &[("github.com", "jesuswork95")], false),
-            prof("~/.gitconfig-zenova", &["/w/Zenova"], &[("github.com", "dev-zenova")], false),
-            prof("~/.gitconfig-revenue", &["/w/RevenueProject"], &[], false),
-        ]
+        let got = probe_profile(&h.join("JesusProject"), "engine", &env).unwrap();
+        assert_eq!(canon(std::path::Path::new(&got)), canon(&jesus));
+        assert!(!h.join("JesusProject/engine").exists(), "probe folder removed");
+
+        // .. and doubled slashes do not escape what git itself decides
+        let sneaky = h.join("JesusProject/../other");
+        let got = probe_profile(&sneaky, "x", &env).unwrap();
+        assert_eq!(canon(std::path::Path::new(&got)), canon(&global));
+        assert!(probe_profile(&h.join("other"), "x", &[("HOME", h.as_os_str()), ("GIT_CONFIG_GLOBAL", h.join("none").as_os_str())]).is_none(), "no identity anywhere");
     }
 
     #[test]
-    fn an_account_clones_only_into_its_own_profiles_folders() {
-        let p = profiles();
-        let ok = |prof: &str, dest: &str| check_clone_profile(&p, prof, "u", dest);
-        assert!(ok("~/.gitconfig-jesus", "/w/JesusProject/engine").is_ok());
-        for dest in ["/w/Zenova/x", "/w/RevenueProject/x", "/w/other/x", "/w/JesusProjectX/x"] {
-            let err = ok("~/.gitconfig-jesus", dest).unwrap_err();
-            assert!(err.contains("jesus") && err.contains("/w/JesusProject"), "{dest}: {err}");
-        }
-    }
-
-    #[test]
-    fn default_accounts_clone_outside_every_profiles_folders() {
-        let p = profiles();
-        assert!(check_clone_profile(&p, "~/.gitconfig", "me", "/w/other/x").is_ok());
-        let err = check_clone_profile(&p, "~/.gitconfig", "me", "/w/Zenova/x").unwrap_err();
-        assert!(err.contains("zenova"), "{err}");
-        assert!(check_clone_profile(&p, "~/.gitconfig-gone", "me", "/w/other/x").is_err());
+    fn same_profile_compares_real_paths() {
+        let h = crate::profiles::testutil::home();
+        let f = h.join(".gitconfig-j");
+        std::fs::write(&f, "").unwrap();
+        let via_dots = format!("{}/x/../.gitconfig-j", crate::platform::slash(&h));
+        std::fs::create_dir_all(h.join("x")).unwrap();
+        assert!(same_profile(&via_dots, &crate::platform::slash(&f)));
+        assert!(!same_profile(&crate::platform::slash(&h.join(".gitconfig")), &crate::platform::slash(&f)));
     }
 
     #[test]

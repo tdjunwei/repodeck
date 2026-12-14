@@ -15,8 +15,49 @@ fn dir() -> std::path::PathBuf {
     accounts::default_dir()
 }
 
+/// The connections, after moving ones saved before accounts belonged to
+/// profiles into Default.
 pub fn list() -> Vec<Connection> {
-    accounts::load(&dir())
+    let d = dir();
+    let g = global_id();
+    let _ = accounts::with_lock(&d, || -> GitResult<()> {
+        let mut all = accounts::load_checked(&d)?;
+        if migrate_legacy(&mut all, &g) {
+            accounts::save(&d, &all)?;
+        }
+        Ok(())
+    });
+    accounts::load(&d)
+}
+
+/// Give connections without a profile to Default (the global config); drop
+/// one when Default already has the same account. True when anything changed.
+pub fn migrate_legacy(list: &mut Vec<Connection>, global: &str) -> bool {
+    if list.iter().all(|c| !c.profile.is_empty()) {
+        return false;
+    }
+    let mut out: Vec<Connection> = list.iter().filter(|c| !c.profile.is_empty()).cloned().collect();
+    for mut c in list.iter().filter(|c| c.profile.is_empty()).cloned() {
+        c.profile = global.to_string();
+        c.id = format!("{global}|{}/{}", c.host, c.username);
+        if !out.iter().any(|x| x.id == c.id) {
+            out.push(c);
+        }
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    *list = out;
+    true
+}
+
+/// The profile id must be one of the user's profiles.
+fn known_profile(profile: &str) -> GitResult<()> {
+    let home = crate::platform::home_dir();
+    let all = crate::profiles::list(&crate::profiles::global_config_path(&home), &home)?;
+    if all.iter().any(|p| p.id == profile) {
+        Ok(())
+    } else {
+        Err(GitError::Failed("That profile no longer exists. Reopen Settings → Profiles.".into()))
+    }
 }
 
 fn slash_str(p: &Path) -> String {
@@ -40,8 +81,14 @@ fn add(dir: &Path, store: &dyn SecretStore, mut c: Connection, secret: Option<&S
     if let Some(s) = secret {
         store.set(&accounts::secret_key(&c), s)?;
     }
+    // name it as the profile's push account only when the profile has none for this host,
+    // so connecting a second account never silently changes which one pushes
     if c.profile != global && Path::new(&c.profile).is_absolute() {
-        crate::profiles::set_account(Path::new(&c.profile), &c.host, &c.username)?;
+        let file = Path::new(&c.profile);
+        let has = crate::profiles::accounts_in(file)?.iter().any(|a| a.host.eq_ignore_ascii_case(&c.host));
+        if !has {
+            crate::profiles::set_account(file, &c.host, &c.username)?;
+        }
     }
     accounts::with_lock(dir, || {
         let mut all = accounts::load_checked(dir)?;
@@ -121,6 +168,7 @@ pub fn device_poll(provider: Provider, host: &str, client_id: &str, device_code:
         DevicePoll::Denied(m) => PollView::Denied { message: m },
         DevicePoll::Done(secret) => {
             let username = providers::whoami(provider, host, &format!("Bearer {}", secret.access_token))?;
+            known_profile(profile)?;
             let mut c = blank(provider, host, Method::Oauth);
             c.username = username;
             c.profile = profile.to_string();
@@ -139,6 +187,7 @@ pub fn connect_token(provider: Provider, host: &str, token: &str, login: Option<
     if token.is_empty() {
         return Err(GitError::Failed("Paste the token first.".into()));
     }
+    known_profile(profile)?;
     let mut c = blank(provider, host, Method::Token);
     c.profile = profile.to_string();
     c.login = login.map(|l| l.trim().to_string()).filter(|l| !l.is_empty());
@@ -223,20 +272,21 @@ pub fn cli_accounts(provider: Provider) -> Vec<String> {
 }
 
 pub fn connect_cli(provider: Provider, profile: &str, username: &str) -> GitResult<Connection> {
+    known_profile(profile)?;
     let name = cli_name(provider)?;
-    if !cli_accounts(provider).iter().any(|a| a.eq_ignore_ascii_case(username)) {
+    let Some(username) = cli_accounts(provider).into_iter().find(|a| a.eq_ignore_ascii_case(username)) else {
         return Err(GitError::Failed(format!("`{name}` is not signed in as {username}. Run `{name} auth login` in Terminal.")));
-    }
+    };
     let host = if provider == Provider::Github { "github.com" } else { "gitlab.com" };
     let mut c = blank(provider, host, Method::Cli);
-    c.username = username.to_string();
+    c.username = username;
     c.profile = profile.to_string();
     add(&dir(), &Keychain, c, None, &global_id())
 }
 
 /// Make `username` gh's active account, so Terminal gh follows the profile.
 pub fn gh_switch(username: &str) -> GitResult<()> {
-    if !cli_accounts(Provider::Github).iter().any(|a| a == username) {
+    if !cli_accounts(Provider::Github).iter().any(|a| a.eq_ignore_ascii_case(username)) {
         return Err(GitError::Failed(format!("gh is not signed in as {username}. Run `gh auth login` in Terminal to add it.")));
     }
     run_cli("gh", &["auth", "switch", "--hostname", "github.com", "--user", username]).map(|_| ())
@@ -338,6 +388,36 @@ mod tests {
 
         add(&d, &store, conn(&slash_str(&global), "me"), Some(&tok("t")), &slash_str(&global)).unwrap();
         assert_eq!(get(&global, "credential.https://github.com.username"), None, "Default stays read-only");
+    }
+
+    #[test]
+    fn legacy_connections_without_a_profile_move_to_default() {
+        let mut old = conn("", "tdjunwei");
+        old.id = "github.com/tdjunwei".into();
+        let mut dup_old = conn("", "dev-zenova");
+        dup_old.id = "github.com/dev-zenova".into();
+        let mut existing = conn("/h/.gitconfig", "dev-zenova");
+        existing.id = "/h/.gitconfig|github.com/dev-zenova".into();
+        let mut list = vec![old, dup_old, existing, conn("/h/.gitconfig-j", "j")];
+        assert!(migrate_legacy(&mut list, "/h/.gitconfig"));
+        let ids: Vec<&str> = list.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids.len(), 3, "duplicate dropped: {ids:?}");
+        assert!(ids.contains(&"/h/.gitconfig|github.com/tdjunwei"));
+        assert!(list.iter().all(|c| !c.profile.is_empty()));
+        assert!(!migrate_legacy(&mut list, "/h/.gitconfig"), "nothing left to move");
+    }
+
+    #[test]
+    fn a_second_account_does_not_take_over_the_profiles_push_username() {
+        let d = home();
+        let store = MemoryStore::default();
+        let g = slash_str(&d.join(".gitconfig"));
+        let file = d.join(".gitconfig-j");
+        std::fs::write(&file, "").unwrap();
+        let p = slash_str(&file);
+        add(&d, &store, conn(&p, "first"), Some(&tok("t")), &g).unwrap();
+        add(&d, &store, conn(&p, "second"), Some(&tok("t")), &g).unwrap();
+        assert_eq!(get(&file, "credential.https://github.com.username").as_deref(), Some("first"));
     }
 
     #[test]
