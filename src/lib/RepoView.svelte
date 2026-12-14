@@ -646,6 +646,14 @@
           </div>
         </div>
         <div class="b-list">
+          <PullsSection
+            {path}
+            selected={pullShown}
+            filter={branchFilter}
+            reload={pullReload}
+            onselect={(p) => (pullShown = p.number)}
+            oncreate={() => openNewPull(defaultBase(), head ?? defaultBase())}
+          />
           {#each sections as sec (sec.key)}
             {@const closed = ui.isCollapsed(sec.key) && !branchFilter}
             <button class="section" onclick={() => ui.toggle(sec.key)}>
@@ -675,14 +683,6 @@
               {/each}
             {/if}
           {/each}
-          <PullsSection
-            {path}
-            selected={pullShown}
-            filter={branchFilter}
-            reload={pullReload}
-            onselect={(p) => (pullShown = p.number)}
-            oncreate={() => openNewPull(defaultBase(), head ?? defaultBase())}
-          />
         </div>
       </nav>
       <Splitter value={ui.layout.branchesW} min={140} max={520} onchange={(v) => (ui.layout.branchesW = v)} />

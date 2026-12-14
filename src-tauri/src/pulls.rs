@@ -210,13 +210,22 @@ pub fn detail(repo: &str, number: u64) -> GitResult<PullDetail> {
     let p = ok(s, p, "Reading the pull request")?;
     let summary = summary(&p, &slug).ok_or_else(|| GitError::Failed("Unexpected answer from GitHub.".into()))?;
     let get = |url: String| -> Value { get_json(&url, &auth).ok().filter(|(s, _)| (200..300).contains(s)).map(|(_, v)| v).unwrap_or(Value::Null) };
-    let files = parse_files(&get(format!("{base}/pulls/{number}/files?per_page=100")));
-    let conversation = parse_conversation(
-        &get(format!("{base}/issues/{number}/comments?per_page=100")),
-        &get(format!("{base}/pulls/{number}/reviews?per_page=100")),
-    );
-    let checks = parse_checks(&get(format!("{base}/commits/{}/check-runs?per_page=100", summary.head_sha)));
-    let merge_methods = merge_methods(&get(base.clone()));
+    // the rest at once: files, comments, reviews, checks, repo settings
+    let urls = [
+        format!("{base}/pulls/{number}/files?per_page=100"),
+        format!("{base}/issues/{number}/comments?per_page=100"),
+        format!("{base}/pulls/{number}/reviews?per_page=100"),
+        format!("{base}/commits/{}/check-runs?per_page=100", summary.head_sha),
+        base.clone(),
+    ];
+    let got: Vec<Value> = std::thread::scope(|sc| {
+        let handles: Vec<_> = urls.iter().map(|u| sc.spawn(|| get(u.clone()))).collect();
+        handles.into_iter().map(|h| h.join().unwrap_or(Value::Null)).collect()
+    });
+    let files = parse_files(&got[0]);
+    let conversation = parse_conversation(&got[1], &got[2]);
+    let checks = parse_checks(&got[3]);
+    let merge_methods = merge_methods(&got[4]);
     Ok(PullDetail {
         body: st(&p, "/body"),
         state: st(&p, "/state"),
