@@ -1,0 +1,169 @@
+<script lang="ts">
+  // Tags of the repo, with their GitHub release when there is one.
+  import { api, relativeTime, type Release, type Tag } from "./api";
+  import { ui } from "./ui.svelte";
+  import Icon from "./Icon.svelte";
+
+  let {
+    path,
+    filter = "",
+    reload = 0,
+    selectedRelease = null,
+    onjump,
+    onrelease,
+  }: {
+    path: string;
+    filter?: string;
+    reload?: number;
+    selectedRelease?: string | null;
+    onjump: (tag: Tag) => void;
+    onrelease: (r: Release) => void;
+  } = $props();
+
+  let tags = $state<Tag[]>([]);
+  let releases = $state<Release[]>([]);
+
+  $effect(() => {
+    const p = path;
+    void reload;
+    api.listTags(p).then((t) => p === path && (tags = t)).catch(() => (tags = []));
+    // releases need a GitHub origin and an account; without them tags still show
+    api.listReleases(p).then((r) => p === path && (releases = r)).catch(() => (releases = []));
+  });
+
+  const releaseOf = $derived(new Map(releases.map((r) => [r.tag, r])));
+  // releases whose tag isn't here yet (drafts, not fetched)
+  const loose = $derived(releases.filter((r) => !tags.some((t) => t.name === r.tag)));
+  const q = $derived(filter.trim().toLowerCase());
+  const shownTags = $derived(
+    q ? tags.filter((t) => `${t.name} ${t.message} ${releaseOf.get(t.name)?.name ?? ""}`.toLowerCase().includes(q)) : tags,
+  );
+  const shownLoose = $derived(q ? loose.filter((r) => `${r.tag} ${r.name}`.toLowerCase().includes(q)) : loose);
+  // closed unless opened (the key stores "open" so new users start folded)
+  const closed = $derived(!ui.isCollapsed("tags-open") && !q);
+  const kind = (r: Release) => (r.draft ? "Draft" : r.prerelease ? "Pre-release" : "Release");
+</script>
+
+<button class="section" onclick={() => ui.toggle("tags-open")}>
+  <span class="caret">{closed ? "▸" : "▾"}</span>
+  <Icon name="tag" />
+  <span class="sname">Tags & releases</span>
+  <span class="count">{tags.length + loose.length}</span>
+</button>
+{#if !closed}
+  {#each shownLoose as r (r.tag)}
+    <button class="row" class:sel={selectedRelease === r.tag} onclick={() => onrelease(r)} title={r.name}>
+      <span class="name">{r.tag}</span>
+      <span class="badge {kind(r).toLowerCase()}">{kind(r)}</span>
+    </button>
+  {/each}
+  {#each shownTags as t (t.name)}
+    {@const r = releaseOf.get(t.name)}
+    <div class="row" class:sel={selectedRelease === t.name}>
+      <button class="jump" onclick={() => onjump(t)} title={`${t.name}${t.message ? ` — ${t.message}` : ""}\nGo to its commit`}>
+        <span class="name">{t.name}</span>
+        <span class="when">{relativeTime(t.time)}</span>
+      </button>
+      {#if r}
+        <button class="badge {kind(r).toLowerCase()}" onclick={() => onrelease(r)} title="Show release notes">{kind(r)}</button>
+      {/if}
+    </div>
+  {/each}
+  {#if !shownTags.length && !shownLoose.length}
+    <div class="note">{q ? "No matching tags." : "No tags."}</div>
+  {/if}
+{/if}
+
+<style>
+  .section {
+    all: unset;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 9px 12px 5px;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .section:hover {
+    color: var(--fg);
+  }
+  .caret {
+    width: 10px;
+    flex: 0 0 10px;
+    font-size: 10px;
+  }
+  .sname {
+    flex: 1;
+  }
+  .count {
+    font-size: 11px;
+    font-weight: 400;
+    background: var(--hover);
+    border-radius: 8px;
+    padding: 0 7px;
+    text-transform: none;
+  }
+  .row {
+    all: unset;
+    box-sizing: border-box;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px 3px 22px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .row:hover {
+    background: var(--hover);
+  }
+  .row.sel {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+  .jump {
+    all: unset;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    cursor: pointer;
+  }
+  .name {
+    font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .when {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .badge {
+    all: unset;
+    cursor: pointer;
+    font-size: 10.5px;
+    padding: 0 6px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--good) 25%, transparent);
+    white-space: nowrap;
+  }
+  .badge.pre-release {
+    background: color-mix(in srgb, var(--warn) 25%, transparent);
+  }
+  .badge.draft {
+    background: var(--hover);
+  }
+  .note {
+    font-size: 11.5px;
+    color: var(--muted);
+    padding: 4px 12px 6px 22px;
+  }
+</style>

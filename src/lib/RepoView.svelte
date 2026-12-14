@@ -27,6 +27,9 @@
   import PullsSection from "./PullsSection.svelte";
   import PullDetail from "./PullDetail.svelte";
   import CreatePullDialog from "./CreatePullDialog.svelte";
+  import TagsSection from "./TagsSection.svelte";
+  import ReleaseDetail from "./ReleaseDetail.svelte";
+  import type { Release, Tag } from "./api";
 
   let { path }: { path: string } = $props();
 
@@ -55,11 +58,32 @@
   let pullShown = $state<number | null>(null);
   let pullReload = $state(0);
   let newPull = $state<{ base: string; head: string; title: string } | null>(null);
+  let releaseShown = $state<Release | null>(null);
   $effect(() => {
     // picking a commit (or another repo) goes back to commit details
     void selected;
     void path;
-    untrack(() => (pullShown = null));
+    untrack(() => {
+      pullShown = null;
+      releaseShown = null;
+    });
+  });
+  function jumpToTag(t: Tag): boolean {
+    if (!graph?.rows.some((r) => r.commit.sha === t.sha)) {
+      app.toast("info", `${t.name} is older than the ${graph?.rows.length ?? 0} commits loaded. Raise "Commits loaded in the graph" in Settings.`);
+      return false;
+    }
+    scrollToSha(t.sha);
+    return true;
+  }
+  function tagOf(name: string): Tag | undefined {
+    return knownTags.find((t) => t.name === name);
+  }
+  let knownTags = $state<Tag[]>([]);
+  $effect(() => {
+    const p = path;
+    void app.version;
+    api.listTags(p).then((t) => p === path && (knownTags = t)).catch(() => (knownTags = []));
   });
   const branchNames = $derived(
     [...new Set(branches.map((b) => b.name.replace(/^origin\//, "")).filter((n) => n !== "HEAD"))].sort(),
@@ -651,8 +675,22 @@
             selected={pullShown}
             filter={branchFilter}
             reload={pullReload}
-            onselect={(p) => (pullShown = p.number)}
+            onselect={(p) => {
+              releaseShown = null;
+              pullShown = p.number;
+            }}
             oncreate={() => openNewPull(defaultBase(), head ?? defaultBase())}
+          />
+          <TagsSection
+            {path}
+            filter={branchFilter}
+            reload={app.version}
+            selectedRelease={releaseShown?.tag ?? null}
+            onjump={jumpToTag}
+            onrelease={(r) => {
+              pullShown = null;
+              releaseShown = r;
+            }}
           />
           {#each sections as sec (sec.key)}
             {@const closed = ui.isCollapsed(sec.key) && !branchFilter}
@@ -844,7 +882,15 @@
     <!-- detail -->
     <Splitter value={ui.layout.detailW} min={280} max={960} invert onchange={(v) => (ui.layout.detailW = v)} />
     <aside class="detail" style="width:{ui.layout.detailW}px">
-      {#if pullShown !== null}
+      {#if releaseShown}
+        {@const rel = releaseShown}
+        {@const t = tagOf(rel.tag)}
+        <ReleaseDetail
+          release={rel}
+          onjump={t ? () => jumpToTag(t) : undefined}
+          onclose={() => (releaseShown = null)}
+        />
+      {:else if pullShown !== null}
         <PullDetail
           {path}
           number={pullShown}

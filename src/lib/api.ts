@@ -179,6 +179,26 @@ export interface PullDetail {
   mergeMethods: string[];
 }
 
+export interface Tag {
+  name: string;
+  sha: string;
+  annotated: boolean;
+  time: number;
+  message: string;
+}
+
+export interface Release {
+  tag: string;
+  name: string;
+  draft: boolean;
+  prerelease: boolean;
+  publishedAt: string;
+  url: string;
+  body: string;
+  author: string;
+  assets: string[];
+}
+
 export type ProviderId = "github" | "gitlab" | "bitbucket" | "azure";
 
 export interface Connection {
@@ -223,6 +243,8 @@ export const api = {
   connectCli: (provider: ProviderId, profile: string, username: string) =>
     invoke<Connection>("connect_cli", { provider, profile, username }),
   disconnect: (id: string) => invoke<void>("disconnect", { id }),
+  listTags: (path: string) => invoke<Tag[]>("list_tags", { path }),
+  listReleases: (path: string) => invoke<Release[]>("list_releases", { path }),
   prList: (path: string) => invoke<PullSummary[]>("pr_list", { path }),
   prDetail: (path: string, number: number) => invoke<PullDetail>("pr_detail", { path, number }),
   prCreate: (path: string, base: string, head: string, title: string, body: string, draft: boolean) =>

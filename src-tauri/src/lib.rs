@@ -8,6 +8,7 @@ pub mod profiles;
 pub mod manage;
 pub mod accounts;
 pub mod pulls;
+pub mod tags;
 
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
@@ -288,6 +289,16 @@ async fn pr_checkout(path: String, number: u64, head: String, same_repo: bool) -
 }
 
 #[tauri::command]
+async fn list_tags(path: String) -> GitResult<Vec<tags::Tag>> {
+    blocking(move || tags::list(&path)).await
+}
+
+#[tauri::command]
+async fn list_releases(path: String) -> GitResult<Vec<tags::Release>> {
+    blocking(move || tags::releases(&path)).await
+}
+
+#[tauri::command]
 async fn commit_avatars(path: String) -> GitResult<std::collections::HashMap<String, String>> {
     blocking(move || acct::commit_avatars(&path)).await
 }
@@ -414,6 +425,8 @@ pub fn run() {
             gh_switch,
             commit_avatars,
             pr_list,
+            list_tags,
+            list_releases,
             pr_detail,
             pr_create,
             pr_merge,
