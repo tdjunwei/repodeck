@@ -537,6 +537,8 @@ fn app_menu(app: &mut tauri::App) -> tauri::Result<()> {
     use tauri::Emitter;
     let settings = MenuItemBuilder::with_id("settings", "Settings…").accelerator("CmdOrCtrl+,").build(app)?;
     let updates = MenuItemBuilder::with_id("updates", "Check for Updates…").build(app)?;
+    let refresh = MenuItemBuilder::with_id("refresh", "Refresh").accelerator("CmdOrCtrl+R").build(app)?;
+    let find = MenuItemBuilder::with_id("find", "Find in History…").accelerator("CmdOrCtrl+F").build(app)?;
     let app_sub = SubmenuBuilder::new(app, "RepoDeck")
         .about(None)
         .item(&updates)
@@ -551,14 +553,14 @@ fn app_menu(app: &mut tauri::App) -> tauri::Result<()> {
         .separator()
         .quit()
         .build()?;
-    let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
-    let view = SubmenuBuilder::new(app, "View").fullscreen().build()?;
+    let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().separator().item(&find).build()?;
+    let view = SubmenuBuilder::new(app, "View").item(&refresh).separator().fullscreen().build()?;
     let window = SubmenuBuilder::new(app, "Window").minimize().maximize().separator().close_window().build()?;
     let menu = MenuBuilder::new(app).items(&[&app_sub, &edit, &view, &window]).build()?;
     app.set_menu(menu)?;
     app.on_menu_event(|app, event| {
         let id = event.id().0.as_str();
-        if id == "settings" || id == "updates" {
+        if matches!(id, "settings" | "updates" | "refresh" | "find") {
             let _ = app.emit("menu", id);
         }
     });

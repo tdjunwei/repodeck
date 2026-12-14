@@ -30,6 +30,8 @@
     // app menu (macOS): Settings… and Check for Updates…
     const off = listen<string>("menu", (e) => {
       if (e.payload === "settings") app.openSettings("folders");
+      if (e.payload === "refresh") refresh();
+      if (e.payload === "find") find();
       if (e.payload === "updates") {
         app.openSettings("about");
         app.checkForUpdates(false);
@@ -49,6 +51,26 @@
     app.refreshAll().then(() => app.version++);
   }
 
+  // the macOS menu and the key handler can both see ⌘R / ⌘F: act once
+  let lastShortcut = { kind: "", at: 0 };
+  function once(kind: string) {
+    const now = Date.now();
+    if (lastShortcut.kind === kind && now - lastShortcut.at < 400) return false;
+    lastShortcut = { kind, at: now };
+    return true;
+  }
+  function refresh() {
+    if (!once("refresh")) return;
+    app.refreshAll().then(() => {
+      app.version++;
+      app.toast("info", "Refreshed");
+    });
+  }
+  function find() {
+    if (!once("find")) return;
+    ui.findTick++;
+  }
+
   function onKey(e: KeyboardEvent) {
     // ⌘\ / Ctrl+\ folds the repo list
     if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
@@ -62,9 +84,16 @@
       app.openSettings("folders");
       return;
     }
-    if (e.metaKey && e.key.toLowerCase() === "r") {
+    // F5, ⌘R / Ctrl+R: refresh (not a page reload, which would lose the app's state)
+    if (e.key === "F5" || ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "r")) {
       e.preventDefault();
-      app.refreshAll().then(() => app.version++);
+      refresh();
+      return;
+    }
+    // ⌘F / Ctrl+F: search the open repo's history
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      find();
     }
   }
 </script>

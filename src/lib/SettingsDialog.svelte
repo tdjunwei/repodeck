@@ -29,6 +29,7 @@
   let listScope = $state(app.settings?.listScope ?? "all");
   let switchGh = $state(app.settings?.switchGhWithProfile ?? false);
   let remoteAvatars = $state(app.settings?.remoteAvatars ?? true);
+  let confirmDiscard = $state(app.settings?.confirmDiscard ?? true);
   let scale = $state(app.settings?.uiScale ?? 1);
   // preview at once; Save keeps it, Cancel puts the old size back
   $effect(() => {
@@ -66,6 +67,7 @@
     app.settings.listScope = listScope;
     app.settings.switchGhWithProfile = switchGh;
     app.settings.remoteAvatars = remoteAvatars;
+    app.settings.confirmDiscard = confirmDiscard;
     app.settings.uiScale = scale;
     app.settings.pinned = app.settings.pinned.filter((p) => roots.some((r) => p.startsWith(r)));
     await app.saveSettings();
@@ -138,6 +140,11 @@
           >Show authors' pictures from GitHub and Gravatar
           <em>(asks those sites for each author's picture by a hash of the email; off: coloured initials)</em></span
         >
+      </label>
+
+      <label class="check">
+        <input type="checkbox" bind:checked={confirmDiscard} />
+        <span>Ask before discarding changes <em>(all changes or a single file; discarded changes can't be recovered)</em></span>
       </label>
 
       <label class="field">

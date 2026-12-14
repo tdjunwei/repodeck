@@ -4,6 +4,9 @@
 </script>
 
 <script lang="ts">
+  import FileList from "./FileList.svelte";
+  import FileViewControls from "./FileViewControls.svelte";
+  import { ui } from "./ui.svelte";
   // Stage, unstage and commit the working tree of one repo.
   import { untrack } from "svelte";
   import { ask } from "@tauri-apps/plugin-dialog";
@@ -33,12 +36,16 @@
   async function discard(list: FileChange[]) {
     if (!list.length) return;
     const what = list.length === 1 ? list[0].path : `all ${list.length} changed files`;
-    const ok = await ask(`Discard the changes to ${what}? New files are deleted. This can't be undone.`, {
-      title: "RepoDeck",
-      kind: "warning",
-      okLabel: "Discard",
-    });
-    if (!ok) return;
+    const confirm = app.settings?.confirmDiscard ?? true;
+    if (
+      confirm &&
+      !(await ask(`Discard the changes to ${what}? New files are deleted. This can't be undone.\n\n(You can turn this question off in Settings.)`, {
+        title: "RepoDeck",
+        kind: "warning",
+        okLabel: "Discard",
+      }))
+    )
+      return;
     const tracked = list.filter((f) => !f.untracked).map((f) => f.path);
     const untracked = list.filter((f) => f.untracked).map((f) => f.path);
     await run("Discard", () => api.discardChanges(path, tracked, untracked));
@@ -169,13 +176,16 @@
     <span class="summary-line"
       >{files.length} file change{files.length === 1 ? "" : "s"}{#if branch}{" on "}<span class="branch">{branch}</span>{/if}</span
     >
+    {#if files.length}<FileViewControls />{/if}
   </div>
 
   {#snippet row(f: FileChange, side: "index" | "worktree")}
     <div class="file" class:sel={selectedPath === f.path}>
       <button class="frow" onclick={() => onshow(f)} title={f.path}>
         <span class="st st-{letter(f, side)}">{letter(f, side)}</span>
-        <span class="fpath"><span class="fdir">{dir(f.path) ? dir(f.path) + "/" : ""}</span><span class="fname">{name(f.path)}</span></span>
+        <span class="fpath"
+          >{#if ui.fileView === "path"}<span class="fdir">{dir(f.path) ? dir(f.path) + "/" : ""}</span>{/if}<span class="fname">{name(f.path)}</span></span
+        >
       </button>
       {#if side === "worktree"}
         <button class="act" title="Discard changes to this file" disabled={!!busy} onclick={() => discard([f])}><Icon name="trash" size={13} /></button>
@@ -200,7 +210,9 @@
   </div>
   {#if showUnstaged}
     <div class="files">
-      {#each unstaged as f (f.path)}{@render row(f, "worktree")}{:else}<div class="empty">No unstaged changes.</div>{/each}
+      {#if unstaged.length}
+        <FileList files={unstaged}>{#snippet item(f)}{@render row(f, "worktree")}{/snippet}</FileList>
+      {:else}<div class="empty">No unstaged changes.</div>{/if}
     </div>
   {/if}
 
@@ -212,7 +224,9 @@
   </div>
   {#if showStaged}
     <div class="files">
-      {#each staged as f (f.path)}{@render row(f, "index")}{:else}<div class="empty">Stage files to commit them.</div>{/each}
+      {#if staged.length}
+        <FileList files={staged}>{#snippet item(f)}{@render row(f, "index")}{/snippet}</FileList>
+      {:else}<div class="empty">Stage files to commit them.</div>{/if}
     </div>
   {/if}
 
@@ -265,8 +279,12 @@
   }
   .summary-line {
     flex: 1;
+    min-width: 0;
     text-align: center;
     font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .branch {
     padding: 1px 7px;

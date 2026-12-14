@@ -1,3 +1,5 @@
+import type { FileSort, FileView } from "./fileTree";
+
 // Layout and expand/collapse state, kept in localStorage so the app opens the way it was left.
 
 const KEY = "repodeck.ui.v1";
@@ -12,7 +14,7 @@ export interface Layout {
 
 const DEFAULTS: Layout = { sidebarW: 270, branchesW: 200, refsW: 180, graphW: 160, detailW: 380 };
 
-function read(): { layout?: Partial<Layout>; collapsed?: Record<string, boolean> } {
+function read(): { layout?: Partial<Layout>; collapsed?: Record<string, boolean>; fileView?: FileView; fileSort?: FileSort } {
   try {
     return JSON.parse(localStorage.getItem(KEY) ?? "{}");
   } catch {
@@ -25,6 +27,11 @@ class UiState {
   collapsed = $state<Record<string, boolean>>(read().collapsed ?? {});
   /** The repo list folded into a narrow strip of icons. */
   rail = $state<boolean>(!!(read() as { rail?: boolean }).rail);
+  /** Changed files as paths or as a folder tree, and their order. */
+  fileView = $state<FileView>(read().fileView ?? "path");
+  fileSort = $state<FileSort>(read().fileSort ?? "path");
+  /** Bumped by ⌘F / Ctrl+F so the open repo shows its history search. */
+  findTick = $state(0);
 
   /** Window width in CSS pixels (kept by the page). */
   width = $state(window.innerWidth);
@@ -56,7 +63,13 @@ class UiState {
   save() {
     localStorage.setItem(
       KEY,
-      JSON.stringify({ layout: $state.snapshot(this.layout), collapsed: $state.snapshot(this.collapsed), rail: this.rail }),
+      JSON.stringify({
+        layout: $state.snapshot(this.layout),
+        collapsed: $state.snapshot(this.collapsed),
+        rail: this.rail,
+        fileView: this.fileView,
+        fileSort: this.fileSort,
+      }),
     );
   }
 

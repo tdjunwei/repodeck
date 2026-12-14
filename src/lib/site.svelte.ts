@@ -10,7 +10,9 @@ export function siteOf(path: string): Site {
   if (path && !asked.has(path)) {
     asked.add(path);
     api.prSite(path).then(
-      (s) => (known[path] = s),
+      (s) => {
+        known[path] = s;
+      },
       () => asked.delete(path),
     );
   }

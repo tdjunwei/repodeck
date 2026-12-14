@@ -32,6 +32,8 @@ pub struct Settings {
     /// Load author pictures from GitHub / Gravatar (sends a hash of the email);
     /// off: coloured initials only.
     pub remote_avatars: bool,
+    /// Ask before discarding changes (all of them or one file).
+    pub confirm_discard: bool,
     /// AI provider: "auto", "claude" (Claude Code CLI), "codex" (Codex CLI),
     /// "anthropic" or "openai" (API key in the Keychain).
     pub ai_provider: String,
@@ -87,6 +89,7 @@ impl Default for Settings {
             list_scope: "all".into(),
             switch_gh_with_profile: false,
             remote_avatars: true,
+            confirm_discard: true,
             ai_provider: "auto".into(),
             ai_model: String::new(),
             ai_excludes: vec![],

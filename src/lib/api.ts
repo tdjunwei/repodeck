@@ -13,6 +13,7 @@ export interface Settings {
   listScope: "all" | "profile";
   switchGhWithProfile: boolean;
   remoteAvatars: boolean;
+  confirmDiscard: boolean;
   aiProvider: string;
   aiModel: string;
   aiExcludes: string[];

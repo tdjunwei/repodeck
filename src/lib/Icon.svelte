@@ -24,7 +24,9 @@
       | "trash"
       | "stash"
       | "pop"
-      | "sidebar"; size?: number } = $props();
+      | "sidebar"
+      | "copy"
+      | "search"; size?: number } = $props();
 </script>
 
 <svg class="icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
@@ -44,6 +46,10 @@
     <path d="M2 9.5v4h12v-4 M5 9.5h6 M8 2v6 M5.5 5.5 8 8l2.5-2.5" />
   {:else if name === "pop"}
     <path d="M2 9.5v4h12v-4 M5 9.5h6 M8 8V2 M5.5 4.5 8 2l2.5 2.5" />
+  {:else if name === "copy"}
+    <rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5" /><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H4A1.5 1.5 0 0 0 2.5 3.5V10A1.5 1.5 0 0 0 4 11.5h1.5" />
+  {:else if name === "search"}
+    <circle cx="7" cy="7" r="4.5" /><path d="M10.4 10.4 14 14" />
   {:else if name === "trash"}
     <path d="M2.5 4h11 M6 4V2.5h4V4 M4 4l.7 9.5h6.6L12 4 M6.7 6.5v5 M9.3 6.5v5" />
   {:else if name === "chevron"}

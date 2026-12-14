@@ -11,6 +11,12 @@
   check out.
 - GitLab merge requests (gitlab.com and self-managed) in the same panel. Creating and merging needs
   the `api` scope: reconnect GitLab accounts made before this version.
+- History search (⌘F / Ctrl+F or the Search button): message, author, SHA, author list and a range
+  of days; matches stand out (or show alone) and Enter steps through them.
+- Changed files as paths or as a folder tree, sorted by path, file name or status (remembered).
+- Copy a commit's SHA from the detail pane; long commit messages fold with "Show more".
+- Refresh with F5 or ⌘R / Ctrl+R (also View → Refresh on macOS).
+- Settings: turn off the question before discarding changes (on by default).
 - Tags and GitHub releases in the branch panel; jump to a tag's commit; release notes.
 - Settings… and Check for Updates… in the app menu.
 

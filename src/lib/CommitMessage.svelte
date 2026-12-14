@@ -37,6 +37,25 @@
     api.rewordInfo(path, sha).then((i) => sha === openFor && (info = i));
   });
 
+  // long messages show folded with "Show more"; a new commit starts folded again
+  let expanded = $state(false);
+  let clipped = $state(false);
+  let subjectEl = $state<HTMLElement | null>(null);
+  let bodyEl = $state<HTMLElement | null>(null);
+  $effect(() => {
+    void sha;
+    expanded = false;
+  });
+  $effect(() => {
+    const els = [subjectEl, bodyEl].filter((e): e is HTMLElement => !!e);
+    if (expanded || !els.length) return;
+    const measure = () => (clipped = els.some((e) => e.scrollHeight > e.clientHeight + 1));
+    const ro = new ResizeObserver(measure);
+    els.forEach((e) => ro.observe(e));
+    measure();
+    return () => ro.disconnect();
+  });
+
   const full = $derived(body.trim() ? `${summary.trim()}\n\n${body.trim()}` : summary.trim());
 
   async function save() {
@@ -74,10 +93,13 @@
 
 {#if !editing}
   <button class="view" onclick={() => (editing = true)} title="Click to edit the commit message">
-    <span class="subject">{subject}</span>
+    <span class="subject" class:folded={!expanded} bind:this={subjectEl}>{subject}</span>
     <span class="pen" aria-hidden="true">✎</span>
   </button>
-  {#if rest}<pre class="body-text">{rest}</pre>{/if}
+  {#if rest}<pre class="body-text" class:folded={!expanded} class:fade={!expanded && clipped} bind:this={bodyEl}>{rest}</pre>{/if}
+  {#if clipped || expanded}
+    <button class="link more" onclick={() => (expanded = !expanded)}>{expanded ? "Show less" : "Show more"}</button>
+  {/if}
 {:else}
   <div class="edit">
     <div class="line">
@@ -126,6 +148,15 @@
   .subject {
     font-weight: 600;
     flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .subject.folded {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
   }
   .pen {
     opacity: 0;
@@ -141,8 +172,19 @@
     font-family: var(--sans);
     font-size: 12px;
     color: var(--muted);
-    max-height: 120px;
-    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+  .body-text.folded {
+    max-height: 7.5em;
+    overflow: hidden;
+  }
+  .body-text.fade {
+    -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent);
+    mask-image: linear-gradient(to bottom, #000 70%, transparent);
+  }
+  .more {
+    align-self: flex-start;
+    font-size: 11.5px;
   }
   .edit {
     display: flex;

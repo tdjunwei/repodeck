@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
+  import { authorsOf, emptyFilter, isActive, matcher, type HistoryFilter } from "./historyFilter";
   import { fileManagerName } from "./platform";
   import { ask } from "@tauri-apps/plugin-dialog";
   import {
@@ -34,6 +35,9 @@
   import StashWorktreeSections from "./StashWorktreeSections.svelte";
   import WorktreeDialog from "./WorktreeDialog.svelte";
   import ReleaseDetail from "./ReleaseDetail.svelte";
+  import FileList from "./FileList.svelte";
+  import FileViewControls from "./FileViewControls.svelte";
+  import { fileRows } from "./fileTree";
   import type { Release, Tag } from "./api";
 
   let { path }: { path: string } = $props();
@@ -278,12 +282,71 @@
     }
   }
 
+  // ------------------------------------------------------------ history search (⌘F)
+
+  let find = $state<HistoryFilter>(emptyFilter());
+  let findOpen = $state(false);
+  let onlyMatches = $state(false);
+  let findInput = $state<HTMLInputElement | null>(null);
+  const filtering = $derived(isActive(find));
+  const matches = $derived.by(() => {
+    if (!filtering) return [] as string[];
+    const m = matcher(find);
+    return (graph?.rows ?? []).filter((r) => m(r.commit)).map((r) => r.commit.sha);
+  });
+  const matchSet = $derived(new Set(matches));
+  // "Only matches" lists the matching commits without the graph's lines
+  const flat = $derived(filtering && onlyMatches);
+  const shownRows = $derived(flat ? (graph?.rows ?? []).filter((r) => matchSet.has(r.commit.sha)) : (graph?.rows ?? []));
+  const showWip = $derived(!!wipCount && !flat);
+  const authors = $derived(findOpen ? authorsOf((graph?.rows ?? []).map((r) => r.commit)) : []);
+  const matchPos = $derived(selected ? matches.indexOf(selected) : -1);
+
+  let seenFind = ui.findTick;
+  $effect(() => {
+    const t = ui.findTick;
+    if (t === seenFind) return;
+    seenFind = t;
+    openFind();
+  });
+  // another repo starts without a search
+  $effect(() => {
+    void path;
+    untrack(() => closeFind());
+  });
+
+  async function openFind() {
+    findOpen = true;
+    await tick();
+    findInput?.focus();
+    findInput?.select();
+  }
+  function closeFind() {
+    findOpen = false;
+    find = emptyFilter();
+    onlyMatches = false;
+  }
+  function stepMatch(d: number) {
+    if (!matches.length) return;
+    const i = matchPos < 0 ? (d > 0 ? 0 : matches.length - 1) : (matchPos + d + matches.length) % matches.length;
+    scrollToSha(matches[i]);
+  }
+  function findKey(e: KeyboardEvent) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      stepMatch(e.shiftKey ? -1 : 1);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeFind();
+    }
+  }
+
   // ------------------------------------------------------------ virtual list
 
   let scroller = $state<HTMLDivElement>();
   let scrollTop = $state(0);
   let viewHeight = $state(600);
-  const totalRows = $derived((graph?.rows.length ?? 0) + (wipCount ? 1 : 0));
+  const totalRows = $derived(shownRows.length + (showWip ? 1 : 0));
   const first = $derived(Math.max(0, Math.floor(scrollTop / ROW) - 8));
   const last = $derived(Math.min(totalRows, Math.ceil((scrollTop + viewHeight) / ROW) + 8));
   // the graph column is as wide as the user dragged it, but never wider than the graph needs
@@ -320,14 +383,14 @@
   }
 
   function rowAt(i: number): GraphRow | "WIP" | undefined {
-    if (wipCount) return i === 0 ? "WIP" : graph?.rows[i - 1];
-    return graph?.rows[i];
+    if (showWip) return i === 0 ? "WIP" : shownRows[i - 1];
+    return shownRows[i];
   }
 
   function scrollToSha(sha: string) {
-    const idx = graph?.rows.findIndex((r) => r.commit.sha === sha) ?? -1;
+    const idx = shownRows.findIndex((r) => r.commit.sha === sha);
     if (idx < 0 || !scroller) return;
-    const i = idx + (wipCount ? 1 : 0);
+    const i = idx + (showWip ? 1 : 0);
     scroller.scrollTop = Math.max(0, i * ROW - viewHeight / 3);
     selected = sha;
   }
@@ -337,7 +400,7 @@
     const target = e.target as HTMLElement;
     if (target.tagName === "INPUT") return;
     e.preventDefault();
-    const ids: string[] = [...(wipCount ? ["WIP"] : []), ...(graph?.rows.map((r) => r.commit.sha) ?? [])];
+    const ids: string[] = [...(showWip ? ["WIP"] : []), ...shownRows.map((r) => r.commit.sha)];
     const cur = selected ? ids.indexOf(selected) : -1;
     const next = Math.max(0, Math.min(ids.length - 1, cur + (e.key === "ArrowDown" ? 1 : -1)));
     selected = ids[next];
@@ -583,10 +646,15 @@
     }
     items.push(
       { separator: true },
-      { label: "Copy commit SHA", run: () => navigator.clipboard.writeText(sha) },
+      { label: "Copy commit SHA", run: () => copySha(sha) },
       { label: "Copy commit message", run: () => navigator.clipboard.writeText(row.commit.subject) },
     );
     menu = { x: e.clientX, y: e.clientY, items };
+  }
+
+  async function copySha(sha: string) {
+    await navigator.clipboard.writeText(sha);
+    app.toast("success", `Copied ${sha.slice(0, 10)}`);
   }
 
   function newBranch(at: string) {
@@ -604,11 +672,14 @@
   const wipFiles = $derived(status?.files ?? []);
 
   // the list the open diff belongs to, for ‹ › stepping
-  const fileList = $derived<{ path: string; orig: string | null; untracked?: boolean; status: string }[]>(
-    selected === "WIP"
-      ? wipFiles.map((f) => ({ path: f.path, orig: f.orig, untracked: f.untracked, status: wipLetter(f) }))
-      : (detail?.files ?? []).map((f) => ({ path: f.path, orig: f.orig, status: f.status })),
-  );
+  // in the order the lists show them
+  const fileList = $derived.by<{ path: string; orig: string | null; untracked?: boolean; status: string }[]>(() => {
+    const list =
+      selected === "WIP"
+        ? wipFiles.map((f) => ({ path: f.path, orig: f.orig, untracked: f.untracked, status: wipLetter(f) }))
+        : (detail?.files ?? []).map((f) => ({ path: f.path, orig: f.orig, status: f.status }));
+    return fileRows(list, ui.fileView, ui.fileSort, new Set()).flatMap((r) => (r.kind === "file" ? [r.file] : []));
+  });
   const fileIndex = $derived(selectedFile ? fileList.findIndex((f) => f.path === selectedFile!.path) : -1);
   const currentStatus = $derived(fileList[fileIndex]?.status ?? "");
 
@@ -749,6 +820,9 @@
       <button onclick={popNow} disabled={!!busy || !stashCount} title="Bring back the latest stash and delete it"
         ><Icon name="pop" /> <span class="lbl">Pop</span></button
       >
+      <button onclick={openFind} class:on={findOpen} title="Search the history: message, author, SHA, dates (⌘F / Ctrl+F)"
+        ><Icon name="search" /> <span class="lbl">Search</span></button
+      >
       <span class="divider"></span>
       <button onclick={() => api.openIn("vscode", path)} title="Open in VS Code"><Icon name="code" /> <span class="lbl">VS Code</span></button>
       <button onclick={() => api.openIn("terminal", path)} title="Open in Terminal"><Icon name="terminal" /> <span class="lbl">Terminal</span></button>
@@ -868,6 +942,33 @@
 
     <!-- graph -->
     <div class="graph-wrap" class:hidden={!!selectedFile}>
+      {#if findOpen}
+        <div class="findbar">
+          <span class="f-icon"><Icon name="search" size={13} /></span>
+          <input
+            class="f-text"
+            bind:this={findInput}
+            bind:value={find.text}
+            onkeydown={findKey}
+            placeholder="Message, author or SHA"
+            aria-label="Search the history"
+          />
+          <select bind:value={find.author} aria-label="Author" class="f-author">
+            <option value="">All authors</option>
+            {#each authors as a (a.email)}<option value={a.email}>{a.name} ({a.count})</option>{/each}
+          </select>
+          <label class="f-date">From <input type="date" bind:value={find.since} max={find.until || undefined} /></label>
+          <label class="f-date">To <input type="date" bind:value={find.until} min={find.since || undefined} /></label>
+          <label class="f-only"><input type="checkbox" bind:checked={onlyMatches} /> Only matches</label>
+          <span class="f-count">{filtering ? (matches.length ? `${matchPos >= 0 ? matchPos + 1 : "–"} / ${matches.length}` : "No matches") : ""}</span>
+          <button class="mini" onclick={() => stepMatch(-1)} disabled={!matches.length} title="Previous match (Shift+Enter)">‹</button>
+          <button class="mini" onclick={() => stepMatch(1)} disabled={!matches.length} title="Next match (Enter)">›</button>
+          <button class="mini" onclick={closeFind} title="Close search (Esc)">✕</button>
+        </div>
+        {#if filtering && graph?.truncated}
+          <div class="f-note">Searching the latest {graph.rows.length} commits. Raise "Commits loaded in the graph" in Settings to search further back.</div>
+        {/if}
+      {/if}
       <div class="graph-head" bind:this={headEl}>
         <div class="gh-inner" style="min-width:{contentMin}px">
         <span class="c-refs" style="width:{ui.layout.refsW}px">Branch / Tag</span>
@@ -931,6 +1032,7 @@
               <div
                 class="row"
                 class:sel={selected === c.sha}
+                class:dim={filtering && !flat && !matchSet.has(c.sha)}
                 class:drop={hoverTarget === "c:" + c.sha}
                 style="top:{i * ROW}px"
                 data-sha={c.sha}
@@ -977,18 +1079,20 @@
                 {/if}
                 <span class="c-graph" style="width:{graphCol}px">
                   <svg width={graphWidth} height={ROW}>
+                    {#if !flat}
                     {#each row.up as s, k (k)}
                       <path d={seg(s.from, s.to, 0, ROW / 2)} stroke={COLORS[s.color % COLORS.length]} />
                     {/each}
                     {#each row.down as s, k (k)}
                       <path d={seg(s.from, s.to, ROW / 2, ROW)} stroke={COLORS[s.color % COLORS.length]} />
                     {/each}
+                    {/if}
                     {#if c.parents.length > 1}
-                      <circle cx={x(row.col)} cy={ROW / 2} r="4.5" fill={COLORS[row.color % COLORS.length]} />
+                      <circle cx={x(flat ? 0 : row.col)} cy={ROW / 2} r="4.5" fill={COLORS[row.color % COLORS.length]} />
                     {/if}
                   </svg>
                   {#if c.parents.length <= 1}
-                    <span class="face" style="left:{x(row.col) - FACE / 2}px; top:{(ROW - FACE) / 2}px">
+                    <span class="face" style="left:{x(flat ? 0 : row.col) - FACE / 2}px; top:{(ROW - FACE) / 2}px">
                       <Avatar
                         name={c.author}
                         email={c.email}
@@ -1064,23 +1168,32 @@
             </div>
           </div>
           <div class="small">
-            <button class="link" onclick={() => navigator.clipboard.writeText(detail!.sha)} title="Copy SHA">
-              {detail.sha.slice(0, 10)}
+            <button class="sha" onclick={() => copySha(detail!.sha)} title="Copy the full SHA ({detail.sha})">
+              <code>{detail.sha.slice(0, 10)}</code><Icon name="copy" size={13} />
             </button>
             {#each detail.parents as p (p)}
               <span class="muted"> ← </span><button class="link" onclick={() => scrollToSha(p)}>{p.slice(0, 7)}</button>
             {/each}
           </div>
         </div>
-        <div class="files-head">{detail.files.length} changed file{detail.files.length === 1 ? "" : "s"}</div>
+        <div class="files-head">
+          <span class="fh-title">{detail.files.length} changed file{detail.files.length === 1 ? "" : "s"}</span>
+          {#if detail.files.length}<FileViewControls />{/if}
+        </div>
         <div class="files">
-          {#each detail.files as f (f.path)}
-            <button class="file" class:sel={selectedFile?.path === f.path} onclick={() => showFile(f as ChangedFile)}>
-              <span class="st st-{f.status}">{f.status}</span>
-              <span class="fname">{fileName(f.path)}</span>
-              <span class="fdir">{f.orig ? `${f.orig} → ` : ""}{fileDir(f.path)}</span>
-            </button>
-          {/each}
+          <FileList files={detail.files}>
+            {#snippet item(f)}
+              <button class="file" class:sel={selectedFile?.path === f.path} onclick={() => showFile(f as ChangedFile)} title={f.orig ? `${f.orig} → ${f.path}` : f.path}>
+                <span class="st st-{f.status}">{f.status}</span>
+                <span class="fname">{fileName(f.path)}</span>
+                {#if ui.fileView === "path"}
+                  <span class="fdir">{f.orig ? `${f.orig} → ` : ""}{fileDir(f.path)}</span>
+                {:else if f.orig}
+                  <span class="fdir">← {f.orig}</span>
+                {/if}
+              </button>
+            {/snippet}
+          </FileList>
           {#if !detail.files.length}<div class="note">No file changes.</div>{/if}
         </div>
       {:else}
@@ -1651,6 +1764,12 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+    /* a long message scrolls here; the file list below always keeps room */
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 60%;
+    overflow-y: auto;
+    overflow-x: hidden;
   }
   .subject {
     font-weight: 600;
@@ -1678,10 +1797,30 @@
   }
   .files-head {
     padding: 8px 12px 4px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .fh-title {
+    flex: 1;
+    min-width: 0;
     font-size: 11px;
     color: var(--muted);
     text-transform: uppercase;
     letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+  .sha {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 7px;
+    font-size: 12px;
+    vertical-align: middle;
+  }
+  .sha code {
+    font-size: 12px;
   }
   .files {
     flex: 1;
@@ -1691,6 +1830,54 @@
   }
   .hidden {
     display: none !important;
+  }
+  .findbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .f-icon {
+    color: var(--muted);
+    display: inline-flex;
+  }
+  .f-text {
+    flex: 1 1 180px;
+    min-width: 120px;
+  }
+  .f-author {
+    max-width: 180px;
+  }
+  .f-date,
+  .f-only {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .f-date input {
+    font-size: 12px;
+  }
+  .f-count {
+    font-size: 12px;
+    color: var(--muted);
+    min-width: 64px;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .f-note {
+    font-size: 11.5px;
+    color: var(--muted);
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .row.dim {
+    opacity: 0.28;
   }
   .center-diff {
     flex: 1;
