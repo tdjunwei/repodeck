@@ -155,6 +155,10 @@
       <AiPanel />
     {:else}
       <div class="about">
+        <picture class="logo">
+          <source srcset="/logo-dark.png" media="(prefers-color-scheme: dark)" />
+          <img src="/logo.png" alt="" width="64" height="64" />
+        </picture>
         <div class="ver" role="presentation" onclick={versionClick}>RepoDeck <strong>{version}</strong>{#if app.settings?.experimental}<span class="exp">experimental</span>{/if}</div>
         <p class="label">Updates are checked automatically a few seconds after start.</p>
         <div class="actions start">
@@ -261,6 +265,11 @@
   }
   .ver {
     font-size: 15px;
+  }
+  .logo img {
+    display: block;
+    width: 64px;
+    height: 64px;
   }
   .check {
     display: flex;

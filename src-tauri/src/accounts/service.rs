@@ -193,7 +193,7 @@ pub fn connect_token(provider: Provider, host: &str, token: &str, login: Option<
     c.profile = profile.to_string();
     c.login = login.map(|l| l.trim().to_string()).filter(|l| !l.is_empty());
     c.orgs = orgs.into_iter().map(|o| o.trim().to_string()).filter(|o| !o.is_empty()).collect();
-    if provider == Provider::Bitbucket && c.login.is_none() {
+    if provider == Provider::Bitbucket && c.host == "bitbucket.org" && c.login.is_none() {
         return Err(GitError::Failed("Bitbucket API tokens sign in with your Atlassian account email.".into()));
     }
     if provider == Provider::Azure && c.orgs.is_empty() {
@@ -503,6 +503,45 @@ pub fn github_for_repo(repo: &str) -> GitResult<GithubRepo> {
     })?;
     let secret = secret_for(&d, &c)?;
     Ok(GithubRepo { auth: providers::auth_header(&c, &secret), base: format!("{}/repos/{slug}", providers::github_api(&host)), slug })
+}
+
+/// The repo's origin as the account store sees it: (host, path).
+fn origin_target(repo: &str) -> Option<(String, String)> {
+    let url = crate::git::run(repo, &["remote", "get-url", "origin"]).ok()?;
+    let (host, path) = crate::git::remote_host_path(url.trim()).or_else(|| crate::ssh::ssh_host_path(url.trim()))?;
+    Some(crate::pulls::normalize_remote(&host, &path))
+}
+
+/// The connection of the repo's own profile for the repo's host, any provider.
+fn connection_for_repo(repo: &str) -> GitResult<(Connection, String)> {
+    let (host, path) = origin_target(repo).ok_or_else(|| GitError::Failed("This repo has no origin RepoDeck understands.".into()))?;
+    let profile = crate::status::account_profile(repo)
+        .ok_or_else(|| GitError::Failed("This repo has no commit identity, so RepoDeck can't tell its profile.".into()))?;
+    let list = accounts::load(&dir());
+    let c = helper::choose_for_profile(&list, &profile, &host, &path, None).cloned().ok_or_else(|| {
+        let site = crate::pulls::Kind::guess(&host).site();
+        GitError::Failed(format!("Connect a {} account for {host} to this repo's profile (Settings → Profiles) to use {}s.", site.name, site.noun))
+    })?;
+    Ok((c, path))
+}
+
+/// How to reach the API of the repo's host, with the account of its profile.
+pub fn forge_for_repo(repo: &str) -> GitResult<crate::pulls::Ctx> {
+    let (c, path) = connection_for_repo(repo)?;
+    let kind = crate::pulls::Kind::of(c.provider, &c.host);
+    let api = crate::pulls::api_root(kind, &c.host, &path)
+        .ok_or_else(|| GitError::Failed(format!("RepoDeck doesn't understand this {} remote: {path}", kind.site().name)))?;
+    let secret = secret_for(&dir(), &c)?;
+    let slug = if kind == crate::pulls::Kind::BitbucketServer { path.trim_start_matches("scm/").to_string() } else { path };
+    Ok(crate::pulls::Ctx { kind, auth: providers::auth_header(&c, &secret), api, slug, host: c.host })
+}
+
+/// Which kind of host the repo lives on: from its connection, else a guess.
+pub fn forge_kind(repo: &str) -> crate::pulls::Kind {
+    if let Ok((c, _)) = connection_for_repo(repo) {
+        return crate::pulls::Kind::of(c.provider, &c.host);
+    }
+    origin_target(repo).map(|(h, _)| crate::pulls::Kind::guess(&h)).unwrap_or(crate::pulls::Kind::Github)
 }
 
 /// email -> picture for a GitHub repo's recent commit authors, asked with the

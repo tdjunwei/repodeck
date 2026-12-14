@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source srcset="assets/logo/logo-dark.png" media="(prefers-color-scheme: dark)">
+    <img src="assets/logo/logo.png" alt="RepoDeck" width="120">
+  </picture>
+</p>
+
 # RepoDeck
 
 A lightweight GitKraken-style desktop app for managing many local git repos.

@@ -675,15 +675,7 @@ pub fn review_staged(s: &Settings, repo: &str) -> GitResult<Review> {
 
 pub fn review_pull(s: &Settings, repo: &str, number: u64) -> GitResult<Review> {
     allowed(s, repo)?;
-    let g = crate::accounts::service::github_for_repo(repo)?;
-    let (code, diff) = crate::accounts::providers::get_text(
-        &format!("{}/pulls/{number}", g.base),
-        &g.auth,
-        "application/vnd.github.diff",
-    )?;
-    if !(200..300).contains(&code) {
-        return Err(GitError::Failed(format!("GitHub answered {code} for the pull request's diff.")));
-    }
+    let diff = crate::pulls::diff(repo, number)?;
     review(s, repo, &diff, &format!("pull request #{number} (its diff is below)"))
 }
 
