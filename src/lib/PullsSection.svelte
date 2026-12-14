@@ -71,7 +71,7 @@
   const closed = $derived(ui.isCollapsed("pulls") && !filter);
 </script>
 
-<div class="head">
+<div class="head" class:open-head={!closed}>
   <button class="section" onclick={() => ui.toggle("pulls")}>
     <span class="caret" class:open={!closed}><Icon name="chevron" size={13} /></span>
     <Icon name="pr" size={13} />
@@ -81,6 +81,7 @@
   <button class="mini new" title="Create a pull request" onclick={oncreate}>＋</button>
 </div>
 {#if !closed}
+  <div class="sec-body">
   {#if error}
     <div class="note">{error}</div>
   {:else if !shown.length}
@@ -96,6 +97,7 @@
       </span>
     </button>
   {/each}
+  </div>
 {/if}
 
 <style>
@@ -158,7 +160,7 @@
     display: flex;
     gap: 8px;
     align-items: center;
-    padding: 5px 10px 5px 22px;
+    padding: 5px 10px 5px 10px;
     cursor: pointer;
     border-radius: 6px;
   }
@@ -189,7 +191,22 @@
   .note {
     font-size: 11.5px;
     color: var(--muted);
-    padding: 4px 12px 6px 22px;
+    padding: 4px 12px 6px 10px;
     line-height: 1.4;
+  }
+  /* open sections: header on top while scrolling, contents on a guide line */
+  .open-head .section {
+    color: var(--fg);
+  }
+  .open-head {
+    color: var(--fg);
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--panel);
+  }
+  .sec-body {
+    margin: 0 6px 8px 17px;
+    border-left: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line));
   }
 </style>

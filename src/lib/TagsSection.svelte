@@ -71,13 +71,14 @@
   const kind = (r: Release) => (r.draft ? "Draft" : r.prerelease ? "Pre-release" : "Release");
 </script>
 
-<button class="section" onclick={() => ui.toggle("tags-open")}>
+<button class="section" class:open-head={!closed} onclick={() => ui.toggle("tags-open")}>
   <span class="caret" class:open={!closed}><Icon name="chevron" size={13} /></span>
   <Icon name="tag" />
   <span class="sname">Tags & releases</span>
   <span class="count">{tags.length + loose.length}</span>
 </button>
 {#if !closed}
+  <div class="sec-body">
   {#each shownLoose as r (r.tag)}
     <button class="row" class:sel={selectedRelease === r.tag} onclick={() => onrelease(r)} title={r.name}>
       <span class="name">{r.tag}</span>
@@ -99,6 +100,7 @@
   {#if !shownTags.length && !shownLoose.length}
     <div class="note">{q ? "No matching tags." : "No tags."}</div>
   {/if}
+  </div>
 {/if}
 
 <style>
@@ -153,7 +155,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 3px 10px 3px 22px;
+    padding: 3px 10px 3px 10px;
     border-radius: 6px;
     cursor: pointer;
   }
@@ -201,6 +203,18 @@
   .note {
     font-size: 11.5px;
     color: var(--muted);
-    padding: 4px 12px 6px 22px;
+    padding: 4px 12px 6px 10px;
+  }
+  /* open sections: header on top while scrolling, contents on a guide line */
+  .open-head {
+    color: var(--fg);
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--panel);
+  }
+  .sec-body {
+    margin: 0 6px 8px 17px;
+    border-left: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line));
   }
 </style>

@@ -785,13 +785,14 @@
         <div class="b-list">
           {#each sections as sec (sec.key)}
             {@const closed = ui.isCollapsed(sec.key) && !branchFilter}
-            <button class="section" onclick={() => ui.toggle(sec.key)}>
+            <button class="section" class:open={!closed} onclick={() => ui.toggle(sec.key)}>
               <span class="caret" class:open={!closed}><Icon name="chevron" size={13} /></span>
               {#if sec.title === "Local"}<Icon name="laptop" />{:else}<Icon name="cloud" />{/if}
               <span class="sname">{sec.title}</span>
               <span class="count">{sec.count}</span>
             </button>
             {#if !closed}
+              <div class="sec-body">
               {#each sec.items as item (item.key)}
                 {#if item.folder}
                   {@const fclosed = ui.isCollapsed(item.key) && !branchFilter}
@@ -802,14 +803,17 @@
                     <span class="count">{item.branches?.length}</span>
                   </button>
                   {#if !fclosed}
-                    {#each item.branches ?? [] as b (b.name)}
-                      {@render branchRow(b, item.prefix, true)}
-                    {/each}
+                    <div class="sub-body">
+                      {#each item.branches ?? [] as b (b.name)}
+                        {@render branchRow(b, item.prefix, true)}
+                      {/each}
+                    </div>
                   {/if}
                 {:else if item.branch}
                   {@render branchRow(item.branch, item.prefix, false)}
                 {/if}
               {/each}
+              </div>
             {/if}
           {/each}
           <PullsSection
@@ -1802,5 +1806,24 @@
   .wip-bar button {
     padding: 2px 10px;
     font-size: 12px;
+  }
+  /* open sections: header on top while scrolling, contents on a guide line */
+  .section.open {
+    color: var(--fg);
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--panel);
+  }
+  .sec-body {
+    margin: 0 6px 8px 17px;
+    border-left: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line));
+  }
+  .sub-body {
+    margin-left: 17px;
+    border-left: 1px dashed var(--line);
+  }
+  .section:not(.open):hover {
+    background: var(--hover);
   }
 </style>

@@ -218,6 +218,16 @@
     } else if (target?.startsWith("custom:")) app.moveRepoToGroup(d.path, target.slice(7));
   }
 
+  // the narrow bar's profile menu
+  let profilePop = $state(false);
+  let avatarEl = $state<HTMLButtonElement>();
+  const popTop = $derived(avatarEl && profilePop ? avatarEl.getBoundingClientRect().top - 8 : 0);
+  function closePop(e: PointerEvent) {
+    if (!profilePop) return;
+    const t = e.target as HTMLElement;
+    if (!t.closest(".pp") && !t.closest(".r-avatar")) profilePop = false;
+  }
+
   // the narrow bar: a card with the full name, path and state of the hovered repo
   let peek = $state<{ path: string; top: number } | null>(null);
   let peekH = $state(0);
@@ -234,16 +244,52 @@
   }
 </script>
 
-<svelte:window onpointermove={onMove} onpointerup={onUp} />
+<svelte:window onpointermove={onMove} onpointerup={onUp} onpointerdown={closePop} onkeydown={(e) => e.key === "Escape" && (profilePop = false)} />
 
 {#if ui.railShown}
   <aside class="rail">
     <button class="r-btn toggle-side" onclick={() => ui.toggleRail()} title="Show the repo list (⌘\)" aria-label="Show the repo list"
       ><Icon name="sidebar" size={18} /></button
     >
-    <button class="r-avatar" onclick={() => ui.toggleRail()} title={`Profile: ${app.currentProfile?.label ?? "?"} (click to change)`}
+    <button
+      class="r-avatar"
+      class:on={profilePop}
+      bind:this={avatarEl}
+      onclick={() => (profilePop = !profilePop)}
+      title={`Profile: ${app.currentProfile?.label ?? "?"} — click to switch`}
+      aria-haspopup="menu"
       >{(app.currentProfile?.label ?? "?").slice(0, 1).toUpperCase()}</button
     >
+    {#if profilePop}
+      <div class="pp" role="menu" style="top:{popTop}px">
+        <div class="pp-title">Profile</div>
+        {#each app.profiles as pr (pr.id)}
+          {@const on = app.currentProfile?.id === pr.id}
+          {@const accts = app.connectionsOf(pr.id)}
+          <button
+            class="pp-item"
+            class:on
+            role="menuitemradio"
+            aria-checked={on}
+            onclick={async () => {
+              profilePop = false;
+              if (!on) await app.switchProfile(pr.id);
+            }}
+          >
+            <span class="pp-avatar">{pr.label.slice(0, 1).toUpperCase()}</span>
+            <span class="pp-text">
+              <span class="pp-name">{pr.label}{#if pr.isDefault}<span class="pp-tag">default</span>{/if}</span>
+              <span class="pp-sub">{pr.userEmail ?? "no email"}</span>
+              <span class="pp-sub">{accts.length ? accts.map((c) => `${c.username} · ${c.host}`).join(", ") : "no accounts"}</span>
+            </span>
+            {#if on}<span class="pp-check">✓</span>{/if}
+          </button>
+        {/each}
+        <button class="pp-manage" onclick={() => ((profilePop = false), app.openSettings("profiles", app.currentProfile?.id))}
+          >Manage profiles…</button
+        >
+      </div>
+    {/if}
     <button class="r-btn" onclick={() => (dialog = "clone")} title="Clone a repository"><Icon name="clone" size={17} /></button>
     <button class="r-btn" onclick={() => (dialog = "init")} title="Create a new repository"><Icon name="plus" size={17} /></button>
     <button class="r-btn" onclick={browse} title="Open a repository"><Icon name="open" size={17} /></button>
@@ -359,7 +405,7 @@
     {/if}
     {#each groups as g (g.key)}
       {@const closed = ui.isCollapsed(groupKey(g))}
-      <section class="sec {g.kind}" class:drop={dropGroup === g.key}>
+      <section class="sec {g.kind}" class:open={!closed} class:drop={dropGroup === g.key}>
         <button
           class="group"
           data-group={g.key}
@@ -936,5 +982,145 @@
   }
   .peek-behind {
     color: var(--accent);
+  }
+  /* an open group reads as one card: header stays on top while scrolling, repos sit on a guide line */
+  .sec.open:not(.pinned) {
+    background: color-mix(in srgb, var(--fg) 3.5%, transparent);
+    border: 1px solid var(--line);
+    margin: 6px 6px 8px;
+    padding-bottom: 4px;
+  }
+  .sec.open > .group {
+    color: var(--fg);
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--panel);
+    border-radius: 8px 8px 0 0;
+    width: calc(100% - 20px);
+  }
+  .sec.open .repo {
+    margin-left: 14px;
+    border-left: 2px solid color-mix(in srgb, var(--accent) 22%, transparent);
+    border-radius: 0 6px 6px 0;
+  }
+  .sec.open .repo.active {
+    border-left-color: var(--accent);
+  }
+  .sec:not(.open) > .group:hover {
+    background: var(--hover);
+    border-radius: 8px;
+  }
+  .r-avatar {
+    transition: box-shadow 0.15s ease, transform 0.15s ease;
+  }
+  .r-avatar:hover,
+  .r-avatar.on {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent);
+    transform: scale(1.05);
+  }
+  .pp {
+    position: fixed;
+    left: 60px;
+    z-index: 90;
+    width: 300px;
+    max-width: calc(100vw - 76px);
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+    padding: 8px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--panel) 92%, black);
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+    animation: pp-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+    transform-origin: left top;
+  }
+  @keyframes pp-in {
+    from {
+      opacity: 0;
+      transform: translateX(-10px) scale(0.95);
+    }
+  }
+  .pp-title {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 4px 8px 6px;
+  }
+  .pp-item {
+    all: unset;
+    box-sizing: border-box;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px;
+    border-radius: 10px;
+    cursor: pointer;
+    border: 1px solid transparent;
+  }
+  .pp-item:hover {
+    background: var(--hover);
+  }
+  .pp-item.on {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+  .pp-avatar {
+    width: 30px;
+    height: 30px;
+    flex: 0 0 30px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    color: white;
+    background: color-mix(in srgb, var(--accent) 70%, #333);
+  }
+  .pp-item.on .pp-avatar {
+    background: var(--accent);
+  }
+  .pp-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .pp-name {
+    font-weight: 600;
+    font-size: 13px;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .pp-tag {
+    font-size: 10px;
+    font-weight: 500;
+    padding: 0 5px;
+    border-radius: 5px;
+    background: var(--hover);
+    color: var(--muted);
+  }
+  .pp-sub {
+    font-size: 11.5px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pp-check {
+    color: var(--accent);
+    font-weight: 700;
+  }
+  .pp-manage {
+    all: unset;
+    display: block;
+    margin: 6px 8px 2px;
+    font-size: 12px;
+    color: var(--accent);
+    cursor: pointer;
   }
 </style>

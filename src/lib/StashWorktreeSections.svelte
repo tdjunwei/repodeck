@@ -104,13 +104,14 @@
   }
 </script>
 
-<button class="section" onclick={() => ui.toggle("worktrees")}>
+<button class="section" class:open-head={!treeClosed} onclick={() => ui.toggle("worktrees")}>
   <span class="caret" class:open={!treeClosed}><Icon name="chevron" size={13} /></span>
   <Icon name="folder" size={13} />
   <span class="sname">Worktrees</span>
   <span class="count">{trees.length}</span>
 </button>
 {#if !treeClosed}
+  <div class="sec-body">
   {#each shownTrees as t (t.path)}
     <button
       class="row"
@@ -124,15 +125,17 @@
     </button>
   {/each}
   <button class="add" onclick={onnewworktree}>＋ New worktree…</button>
+  </div>
 {/if}
 
-<button class="section" onclick={() => ui.toggle("stashes")}>
+<button class="section" class:open-head={!stashClosed} onclick={() => ui.toggle("stashes")}>
   <span class="caret" class:open={!stashClosed}><Icon name="chevron" size={13} /></span>
   <Icon name="stash" size={13} />
   <span class="sname">Stashes</span>
   <span class="count">{stashes.length}</span>
 </button>
 {#if !stashClosed}
+  <div class="sec-body">
   {#each shownStashes as s (s.name)}
     <button class="row" onclick={(e) => stashMenu(e, s)} oncontextmenu={(e) => stashMenu(e, s)} title={`${s.message}\nClick for pop / apply / delete`}>
       <span class="name">{s.message}</span>
@@ -141,6 +144,7 @@
   {:else}
     <div class="note">No stashes.</div>
   {/each}
+  </div>
 {/if}
 
 <style>
@@ -193,7 +197,7 @@
     width: 100%;
     display: flex;
     flex-direction: column;
-    padding: 4px 10px 4px 30px;
+    padding: 4px 10px 4px 10px;
     border-radius: 6px;
     cursor: pointer;
   }
@@ -222,11 +226,23 @@
     cursor: pointer;
     font-size: 12px;
     color: var(--accent);
-    padding: 4px 10px 6px 30px;
+    padding: 4px 10px 6px 10px;
   }
   .note {
     font-size: 11.5px;
     color: var(--muted);
-    padding: 4px 12px 6px 30px;
+    padding: 4px 12px 6px 10px;
+  }
+  /* open sections: header on top while scrolling, contents on a guide line */
+  .open-head {
+    color: var(--fg);
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--panel);
+  }
+  .sec-body {
+    margin: 0 6px 8px 17px;
+    border-left: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line));
   }
 </style>
