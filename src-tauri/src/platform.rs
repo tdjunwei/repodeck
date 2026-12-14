@@ -134,29 +134,36 @@ pub fn terminal_script(dir: &str, line: &str) -> String {
 }
 
 /// Open the user's terminal in `dir` and run `line` there (an agent CLI).
+#[cfg(target_os = "macos")]
 pub fn run_in_terminal(dir: &str, line: &str) -> std::io::Result<()> {
-    if cfg!(target_os = "macos") {
-        // a .command file opens in Terminal without asking for automation rights
-        use std::os::unix::fs::PermissionsExt;
-        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-        let f = std::env::temp_dir().join(format!("repodeck-agent-{n}.command"));
-        std::fs::write(&f, terminal_script(dir, line))?;
-        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o700))?;
-        let ok = Command::new("/usr/bin/open").args(["-a", "Terminal"]).arg(&f).status()?.success();
-        return if ok { Ok(()) } else { Err(std::io::Error::other("Terminal didn't open")) };
-    }
-    if cfg!(windows) {
-        let native = dir.replace('/', "\\");
-        let mut wt = Command::new("cmd");
-        wt.args(["/C", "start", "", "/D", &native, "wt.exe", "-d", &native, "cmd", "/k", line]);
-        if quiet(&mut wt).status().map(|s| s.success()).unwrap_or(false) {
-            return Ok(());
-        }
-        let mut c = Command::new("cmd");
-        c.args(["/C", "start", "", "/D", &native, "cmd", "/k", line]);
-        quiet(&mut c).status()?;
+    // a .command file opens in Terminal without asking for automation rights
+    use std::os::unix::fs::PermissionsExt;
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let f = std::env::temp_dir().join(format!("repodeck-agent-{n}.command"));
+    std::fs::write(&f, terminal_script(dir, line))?;
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o700))?;
+    let ok = Command::new("/usr/bin/open").args(["-a", "Terminal"]).arg(&f).status()?.success();
+    if ok { Ok(()) } else { Err(std::io::Error::other("Terminal didn't open")) }
+}
+
+/// Open the user's terminal in `dir` and run `line` there (an agent CLI).
+#[cfg(windows)]
+pub fn run_in_terminal(dir: &str, line: &str) -> std::io::Result<()> {
+    let native = dir.replace('/', "\\");
+    let mut wt = Command::new("cmd");
+    wt.args(["/C", "start", "", "/D", &native, "wt.exe", "-d", &native, "cmd", "/k", line]);
+    if quiet(&mut wt).status().map(|s| s.success()).unwrap_or(false) {
         return Ok(());
     }
+    let mut c = Command::new("cmd");
+    c.args(["/C", "start", "", "/D", &native, "cmd", "/k", line]);
+    quiet(&mut c).status()?;
+    Ok(())
+}
+
+/// Open the user's terminal in `dir` and run `line` there (an agent CLI).
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn run_in_terminal(dir: &str, line: &str) -> std::io::Result<()> {
     let script = format!("cd '{}' && {line}; exec \"${{SHELL:-sh}}\"", dir.replace('\'', "'\\''"));
     quiet(Command::new("x-terminal-emulator").args(["-e", "sh", "-c", &script])).status()?;
     Ok(())
