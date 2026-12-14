@@ -26,24 +26,28 @@ fn add(dir: &Path, store: &dyn SecretStore, mut c: Connection, secret: Option<&S
     if let Some(s) = secret {
         store.set(&accounts::secret_key(&c), s)?;
     }
-    let mut all = accounts::load(dir);
-    all.retain(|x| x.id != c.id);
-    all.push(c.clone());
-    all.sort_by(|a, b| a.id.cmp(&b.id));
-    accounts::save(dir, &all)?;
+    accounts::with_lock(dir, || {
+        let mut all = accounts::load_checked(dir)?;
+        all.retain(|x| x.id != c.id);
+        all.push(c.clone());
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        accounts::save(dir, &all)
+    })??;
     Ok(c)
 }
 
 pub fn disconnect(id: &str) -> GitResult<()> {
     let d = dir();
-    let mut all = accounts::load(&d);
-    if let Some(c) = all.iter().find(|c| c.id == id) {
-        if c.method != Method::Cli {
-            Keychain.delete(&accounts::secret_key(c))?;
+    accounts::with_lock(&d, || {
+        let mut all = accounts::load_checked(&d)?;
+        if let Some(c) = all.iter().find(|c| c.id == id) {
+            if c.method != Method::Cli {
+                Keychain.delete(&accounts::secret_key(c))?;
+            }
         }
-    }
-    all.retain(|c| c.id != id);
-    accounts::save(&d, &all)
+        all.retain(|c| c.id != id);
+        accounts::save(&d, &all)
+    })?
 }
 
 fn blank(provider: Provider, host: &str, method: Method) -> Connection {
@@ -136,7 +140,7 @@ fn cli_name(provider: Provider) -> GitResult<&'static str> {
 }
 
 fn run_cli(name: &str, args: &[&str]) -> GitResult<String> {
-    let out = Command::new(manage::cli_path(name)).args(args).env("GH_PROMPT_DISABLED", "1").output().map_err(|_| {
+    let out = crate::platform::quiet(&mut Command::new(manage::cli_path(name))).args(args).env("GH_PROMPT_DISABLED", "1").output().map_err(|_| {
         GitError::Failed(format!("`{name}` is not installed. Install it, then run `{name} auth login` in Terminal."))
     })?;
     if !out.status.success() {
@@ -175,7 +179,7 @@ pub fn connect_cli(provider: Provider) -> GitResult<Connection> {
 
 pub fn repos(id: &str) -> GitResult<Vec<RemoteRepo>> {
     let d = dir();
-    let all = accounts::load(&d);
+    let all = accounts::load_checked(&d)?;
     let c = all.iter().find(|c| c.id == id).ok_or_else(|| GitError::Failed("Account not found.".into()))?;
     if c.method == Method::Cli {
         return match c.provider {
@@ -193,18 +197,26 @@ pub fn repos(id: &str) -> GitResult<Vec<RemoteRepo>> {
             }
         };
     }
-    match helper::fresh_secret(c, &Keychain, &OauthRefresher, helper::now()) {
-        Ok(secret) => providers::list_repos(c, &secret),
-        Err(Reply::Reconnect(_)) => {
-            let mut all = all.clone();
-            if let Some(x) = all.iter_mut().find(|x| x.id == id) {
-                x.needs_reconnect = true;
+    let c = c.clone();
+    // refresh under the same OS lock the credential helper uses
+    let secret = accounts::with_lock(&d, || -> GitResult<Secret> {
+        let mut all = accounts::load_checked(&d)?;
+        let Some(cur) = all.iter().find(|x| x.id == c.id).cloned() else {
+            return Err(GitError::Failed("Account not found.".into()));
+        };
+        match helper::fresh_secret(&cur, &Keychain, &OauthRefresher, helper::now()) {
+            Ok(secret) => Ok(secret),
+            Err(Reply::Reconnect(_)) => {
+                if let Some(x) = all.iter_mut().find(|x| x.id == c.id) {
+                    x.needs_reconnect = true;
+                }
+                accounts::save(&d, &all)?;
+                Err(GitError::Failed("This sign-in expired. Reconnect the account in Settings → Accounts.".into()))
             }
-            let _ = accounts::save(&d, &all);
-            Err(GitError::Failed("This sign-in expired. Reconnect the account in Settings → Accounts.".into()))
+            Err(_) => Err(GitError::Failed("No saved credentials for this account. Reconnect it in Settings → Accounts.".into())),
         }
-        Err(_) => Err(GitError::Failed("No saved credentials for this account. Reconnect it in Settings → Accounts.".into())),
-    }
+    })??;
+    providers::list_repos(&c, &secret)
 }
 
 #[cfg(test)]

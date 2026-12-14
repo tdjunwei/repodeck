@@ -34,6 +34,19 @@
     return m ? m[1].toLowerCase() : "";
   });
   const pushAs = $derived(profile?.accounts.find((a) => a.host === urlHost)?.username);
+
+  // which connected account the clone authenticates with
+  const hostAccounts = $derived(urlHost ? app.connectionsFor(urlHost) : []);
+  let accountChoice = $state<string | null | undefined>(undefined); // undefined = automatic
+  const account = $derived.by<string | null>(() => {
+    if (tab !== "url" && tab !== "gh") return tab; // cloning from an account's list
+    if (accountChoice !== undefined) return accountChoice;
+    const byProfile = hostAccounts.find((c) => c.username === pushAs);
+    if (byProfile) return byProfile.id;
+    return hostAccounts.length === 1 ? hostAccounts[0].id : null;
+  });
+  const accountName = $derived(app.connections.find((c) => c.id === account)?.username);
+  const mismatch = $derived(!!accountName && !!pushAs && accountName !== pushAs);
   const filtered = $derived.by(() => {
     const q = search.trim().toLowerCase();
     const list = q ? gh.repos.filter((r) => r.fullName.toLowerCase().includes(q)) : gh.repos;
@@ -85,7 +98,7 @@
     busy = true;
     error = null;
     try {
-      const path = await api.cloneRepo(url, parent, name);
+      const path = await api.cloneRepo(url, parent, name, account);
       app.toast("success", `Cloned ${name}`);
       onclose();
       await app.addRepo(path);
@@ -173,6 +186,31 @@
               </div>
             {/if}
           </div>
+        {/if}
+
+        {#if urlHost && (hostAccounts.length || tab === "url")}
+          <label class="field">
+            <span>Clone as</span>
+            {#if tab !== "url" && tab !== "gh"}
+              <div class="as">{accountName} <span class="muted">· {urlHost}</span></div>
+            {:else}
+              <select
+                value={account ?? ""}
+                onchange={(e) => (accountChoice = (e.currentTarget as HTMLSelectElement).value || null)}
+              >
+                {#each hostAccounts as c (c.id)}
+                  <option value={c.id}>{c.username} ({c.method === "cli" ? "local CLI" : c.method})</option>
+                {/each}
+                <option value="">My normal git credentials</option>
+              </select>
+            {/if}
+          </label>
+          {#if mismatch}
+            <div class="warn">
+              This folder's profile pushes to {urlHost} as <strong>{pushAs}</strong>, so later pulls and pushes will use
+              {pushAs}, not {accountName}. Pick a folder whose profile uses {accountName}, or change the profile.
+            </div>
+          {/if}
         {/if}
 
         {#if error}<div class="error">{error}</div>{/if}
@@ -346,6 +384,22 @@
   }
   .muted {
     color: var(--muted);
+  }
+  .as {
+    padding: 6px 0;
+  }
+  select {
+    font: inherit;
+    color: inherit;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 6px 8px;
+  }
+  .warn {
+    font-size: 12px;
+    color: var(--warn);
+    line-height: 1.5;
   }
   .pad {
     padding: 12px;

@@ -131,7 +131,7 @@ fn profile_origin(repo: &str) -> Option<String> {
     let origin = out.split('\0').next()?.strip_prefix("file:")?;
     let path = Path::new(origin);
     let abs = if path.is_absolute() { path.to_path_buf() } else { Path::new(repo).join(path) };
-    Some(abs.to_string_lossy().into_owned())
+    Some(crate::platform::slash(&abs))
 }
 
 fn operation_in_progress(repo: &str) -> Option<String> {

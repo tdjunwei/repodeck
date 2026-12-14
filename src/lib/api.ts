@@ -186,7 +186,8 @@ export const api = {
   connectCli: (provider: ProviderId) => invoke<Connection>("connect_cli", { provider }),
   disconnect: (id: string) => invoke<void>("disconnect", { id }),
   connectionRepos: (id: string) => invoke<RemoteRepo[]>("connection_repos", { id }),
-  cloneRepo: (url: string, parent: string, name: string) => invoke<string>("clone_repo", { url, parent, name }),
+  cloneRepo: (url: string, parent: string, name: string, account: string | null) =>
+    invoke<string>("clone_repo", { url, parent, name, account }),
   suggestRepoName: (url: string) => invoke<string | null>("suggest_repo_name", { url }),
   initRepo: (path: string) => invoke<string>("init_repo", { path }),
   findRepoRoot: (path: string) => invoke<string | null>("find_repo_root", { path }),

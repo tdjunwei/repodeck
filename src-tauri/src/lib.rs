@@ -1,4 +1,5 @@
 mod config;
+pub mod platform;
 pub mod git;
 pub mod graph;
 mod repo;
@@ -175,12 +176,12 @@ async fn git_action(path: String, action: String, args: Vec<String>) -> GitResul
 }
 
 fn home_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
+    platform::home_dir()
 }
 
 #[tauri::command]
-async fn clone_repo(url: String, parent: String, name: String) -> GitResult<String> {
-    blocking(move || manage::clone(&url, &parent, &name)).await
+async fn clone_repo(url: String, parent: String, name: String, account: Option<String>) -> GitResult<String> {
+    blocking(move || manage::clone(&url, &parent, &name, account.as_deref())).await
 }
 
 #[tauri::command]

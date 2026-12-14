@@ -5,8 +5,8 @@ use std::sync::Mutex;
 
 use crate::git::{GitError, GitResult};
 
-/// Keychain service name; also the app identifier.
-pub const SERVICE: &str = "dev.repodeck.app";
+/// Keychain / Credential Manager service name; also the app identifier.
+pub const SERVICE: &str = crate::platform::APP_ID;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -69,30 +69,47 @@ pub fn secret_key(c: &Connection) -> String {
 
 /// Where RepoDeck keeps its files; the credential helper finds it without Tauri.
 pub fn default_dir() -> PathBuf {
-    // tests point this elsewhere; the Keychain is found through HOME, so HOME stays real
-    if let Some(d) = std::env::var_os("REPODECK_CONFIG_DIR") {
-        return PathBuf::from(d);
-    }
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
-    PathBuf::from(home).join("Library/Application Support").join(SERVICE)
+    crate::platform::config_dir()
 }
 
 fn file(dir: &Path) -> PathBuf {
     dir.join("accounts.json")
 }
 
+/// Read-only view for places that can live with "nothing connected".
 pub fn load(dir: &Path) -> Vec<Connection> {
-    std::fs::read_to_string(file(dir))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    load_checked(dir).unwrap_or_default()
+}
+
+/// For read-modify-write: a damaged file is an error, never an empty list
+/// that the next save would turn into "all accounts gone".
+pub fn load_checked(dir: &Path) -> GitResult<Vec<Connection>> {
+    match std::fs::read_to_string(file(dir)) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| {
+            GitError::Failed(format!("{} is damaged ({e}). Fix or remove it, then connect again.", file(dir).display()))
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Run `f` holding an exclusive OS lock on `accounts.lock`. The OS releases
+/// it if the process dies, so there is no stale-lock guessing.
+pub fn with_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> GitResult<T> {
+    std::fs::create_dir_all(dir)?;
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("accounts.lock"))?;
+    lock.lock()?;
+    let out = f();
+    drop(lock);
+    Ok(out)
 }
 
 pub fn save(dir: &Path, list: &[Connection]) -> GitResult<()> {
     std::fs::create_dir_all(dir)?;
     let json = serde_json::to_string_pretty(list).map_err(|e| GitError::Failed(e.to_string()))?;
     // write then rename, so a crash never leaves half a file
-    let tmp = dir.join("accounts.json.tmp");
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let tmp = dir.join(format!("accounts.json.{}.{nanos}.tmp", std::process::id()));
     std::fs::write(&tmp, json)?;
     std::fs::rename(tmp, file(dir))?;
     Ok(())
@@ -104,9 +121,11 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self, key: &str) -> GitResult<()>;
 }
 
-/// The macOS Keychain (generic passwords under service `dev.repodeck.app`).
+/// The system secret store: the macOS Keychain, or the Windows Credential
+/// Manager. Entries are service `dev.repodeck.app`, account `<host>/<username>`.
 pub struct Keychain;
 
+#[cfg(target_os = "macos")]
 impl SecretStore for Keychain {
     fn get(&self, key: &str) -> Option<Secret> {
         let bytes = security_framework::passwords::get_generic_password(SERVICE, key).ok()?;
@@ -125,6 +144,28 @@ impl SecretStore for Keychain {
             // already gone is fine
             Err(e) if e.code() == -25300 => Ok(()),
             Err(e) => Err(GitError::Failed(format!("Keychain: {e}"))),
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl SecretStore for Keychain {
+    fn get(&self, key: &str) -> Option<Secret> {
+        let json = keyring::Entry::new(SERVICE, key).ok()?.get_password().ok()?;
+        serde_json::from_str(&json).ok()
+    }
+
+    fn set(&self, key: &str, secret: &Secret) -> GitResult<()> {
+        let json = serde_json::to_string(secret).map_err(|e| GitError::Failed(e.to_string()))?;
+        keyring::Entry::new(SERVICE, key)
+            .and_then(|e| e.set_password(&json))
+            .map_err(|e| GitError::Failed(format!("Credential store: {e}")))
+    }
+
+    fn delete(&self, key: &str) -> GitResult<()> {
+        match keyring::Entry::new(SERVICE, key).and_then(|e| e.delete_credential()) {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(GitError::Failed(format!("Credential store: {e}"))),
         }
     }
 }
@@ -175,6 +216,38 @@ mod tests {
         assert_eq!(load(&dir), list);
         let raw = std::fs::read_to_string(dir.join("accounts.json")).unwrap();
         assert!(!raw.contains("Token") && !raw.contains("token\""), "no secrets in the file: {raw}");
+    }
+
+    #[test]
+    fn a_corrupt_accounts_file_is_an_error_not_an_empty_list() {
+        let dir = home();
+        std::fs::write(dir.join("accounts.json"), "{ not json").unwrap();
+        assert!(load_checked(&dir).is_err());
+        assert!(load_checked(&home()).unwrap().is_empty(), "a missing file is simply empty");
+    }
+
+    #[test]
+    fn with_lock_serialises_writers() {
+        let dir = home();
+        save(&dir, &[]).unwrap();
+        let threads: Vec<_> = (0..8)
+            .map(|i| {
+                let d = dir.clone();
+                std::thread::spawn(move || {
+                    with_lock(&d, || {
+                        let mut list = load_checked(&d).unwrap();
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        list.push(conn("github.com", &format!("u{i}")));
+                        save(&d, &list).unwrap();
+                    })
+                    .unwrap();
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(load_checked(&dir).unwrap().len(), 8, "no lost updates");
     }
 
     #[test]

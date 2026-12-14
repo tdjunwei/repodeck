@@ -24,7 +24,7 @@ pub fn scan(root: &str, max_depth: usize) -> Vec<String> {
 
 fn walk(dir: &Path, depth: usize, max_depth: usize, found: &mut Vec<String>) {
     if dir.join(".git").exists() {
-        found.push(dir.to_string_lossy().into_owned());
+        found.push(crate::platform::slash(dir));
         return;
     }
     if depth >= max_depth {
@@ -213,19 +213,19 @@ pub fn worktree_file_diff(repo: &str, path: &str, untracked: bool) -> GitResult<
 // ---------------------------------------------------------------- operations
 
 pub fn fetch(repo: &str) -> GitResult<String> {
-    git::run_network(repo, &["fetch", "--all", "--prune"])
+    git::run_network(repo, "origin", &["fetch", "--all", "--prune"])
 }
 
 pub fn pull(repo: &str) -> GitResult<String> {
-    git::run_network(repo, &["pull", "--no-edit"])
+    git::run_network(repo, "origin", &["pull", "--no-edit"])
 }
 
 pub fn push(repo: &str) -> GitResult<String> {
     let has_upstream = git::succeeds(repo, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
     if has_upstream {
-        git::run_network(repo, &["push"])
+        git::run_network(repo, "origin", &["push"])
     } else {
-        git::run_network(repo, &["push", "-u", "origin", "HEAD"])
+        git::run_network(repo, "origin", &["push", "-u", "origin", "HEAD"])
     }
 }
 
@@ -308,7 +308,7 @@ pub fn push_to(repo: &str, branch: &str, remote_ref: &str) -> GitResult<String> 
         .split_once('/')
         .ok_or_else(|| GitError::Failed(format!("'{remote_ref}' is not a remote branch")))?;
     let spec = format!("refs/heads/{branch}:refs/heads/{target}");
-    git::run_network(repo, &["push", remote, &spec])
+    git::run_network(repo, remote, &["push", remote, &spec])
 }
 
 /// Reset the checked-out `branch` to `to`. mode: soft | mixed | hard.
@@ -474,14 +474,7 @@ pub fn pull_request_url(repo: &str, base_ref: &str, head_ref: &str) -> GitResult
 // ---------------------------------------------------------------- open elsewhere
 
 pub fn open_in(app: &str, path: &str) -> GitResult<()> {
-    let mut cmd = std::process::Command::new("/usr/bin/open");
-    match app {
-        "vscode" => cmd.args(["-a", "Visual Studio Code", path]),
-        "terminal" => cmd.args(["-a", "Terminal", path]),
-        _ => cmd.arg(path), // Finder
-    };
-    let status = cmd.status()?;
-    if status.success() {
+    if crate::platform::open_in(app, path)? {
         Ok(())
     } else {
         Err(GitError::Failed(format!("could not open {path}")))

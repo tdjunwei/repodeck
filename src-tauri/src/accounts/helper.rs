@@ -2,9 +2,8 @@
 //! front of the user's own helpers for its network commands.
 
 use std::io::{Read, Write};
-use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::accounts::{self, Connection, Keychain, Method, Provider, Secret, SecretStore};
 use crate::git::GitResult;
@@ -37,8 +36,14 @@ pub fn parse_request(input: &str) -> Request {
 /// git's username (the profile sets it) → Azure organization → the only one.
 /// Two or more candidates without a decisive hint: none, never a guess.
 pub fn choose<'a>(list: &'a [Connection], r: &Request) -> Option<&'a Connection> {
-    let mut cands: Vec<&Connection> =
-        list.iter().filter(|c| c.host.eq_ignore_ascii_case(&r.host) && !c.needs_reconnect).collect();
+    // decide among *all* accounts for the host, then refuse one that must reconnect;
+    // a flagged account must never turn another one into "the only one"
+    let picked = pick(list, r)?;
+    (!picked.needs_reconnect).then_some(picked)
+}
+
+fn pick<'a>(list: &'a [Connection], r: &Request) -> Option<&'a Connection> {
+    let mut cands: Vec<&Connection> = list.iter().filter(|c| c.host.eq_ignore_ascii_case(&r.host)).collect();
 
     if r.host == "dev.azure.com" {
         if let Some(org) = r.path.as_deref().and_then(|p| p.split('/').next()) {
@@ -105,7 +110,8 @@ pub fn fresh_secret(c: &Connection, store: &dyn SecretStore, refresher: &dyn Ref
                 return Err(Reply::Reconnect(c.id.clone()));
             }
             let fresh = refresher.refresh(c, &secret).map_err(|_| Reply::Reconnect(c.id.clone()))?;
-            store.set(&key, &fresh).map_err(|_| Reply::Nothing)?;
+            // a refresh rotated the refresh token; if we can't keep it, the old one is dead
+            store.set(&key, &fresh).map_err(|_| Reply::Reconnect(c.id.clone()))?;
             Ok(fresh)
         }
         _ => Ok(secret),
@@ -123,44 +129,23 @@ pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-/// A simple cross-process lock: GitLab rotates refresh tokens, so two git
-/// processes must not refresh the same token at once.
-fn with_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
-    let lock = dir.join("accounts.lock");
-    let start = Instant::now();
-    let held = loop {
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&lock) {
-            Ok(_) => break true,
-            Err(_) => {
-                // a lock older than 30 s belongs to a process that died
-                let stale = std::fs::metadata(&lock)
-                    .and_then(|m| m.modified())
-                    .map(|t| t.elapsed().unwrap_or_default() > Duration::from_secs(30))
-                    .unwrap_or(true);
-                if stale {
-                    let _ = std::fs::remove_file(&lock);
-                } else if start.elapsed() > Duration::from_secs(10) {
-                    break false;
-                } else {
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-            }
-        }
-    };
-    let out = f();
-    if held {
-        let _ = std::fs::remove_file(&lock);
-    }
-    out
+/// git's request with the chosen account's username, so a multi-account
+/// gh / glab answers for that account and not its active one.
+pub fn delegated_input(input: &str, username: &str) -> String {
+    let mut lines: Vec<&str> = input.lines().filter(|l| !l.is_empty() && !l.starts_with("username=")).collect();
+    let user = format!("username={username}");
+    lines.push(&user);
+    format!("{}\n\n", lines.join("\n"))
 }
 
-fn delegate(provider: Provider, op: &str, input: &str) -> String {
+fn delegate(provider: Provider, op: &str, input: &str, username: &str) -> String {
+    let input = delegated_input(input, username);
     let bin = match provider {
         Provider::Github => crate::manage::cli_path("gh"),
         Provider::Gitlab => crate::manage::cli_path("glab"),
         _ => return String::new(),
     };
-    let Ok(mut child) = Command::new(bin)
+    let Ok(mut child) = crate::platform::quiet(&mut Command::new(bin))
         .args(["auth", "git-credential", op])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -171,6 +156,7 @@ fn delegate(provider: Provider, op: &str, input: &str) -> String {
     };
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(input.as_bytes());
+        drop(stdin);
     }
     child.wait_with_output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
 }
@@ -185,33 +171,28 @@ pub fn run(op: &str, refresher: &dyn Refresher) {
     }
     let dir = accounts::default_dir();
     let req = parse_request(&input);
-    let debug = std::env::var_os("REPODECK_HELPER_DEBUG").is_some();
-    if debug {
-        let list = accounts::load(&dir);
-        eprintln!("[helper] dir={} connections={} host={} user={:?}", dir.display(), list.len(), req.host, req.username);
-        if let Some(c) = choose(&list, &req) {
-            eprintln!("[helper] chose {} method={:?} secret_found={}", c.id, c.method, Keychain.get(&accounts::secret_key(c)).is_some());
-            if let Err(e) = security_framework::passwords::get_generic_password(accounts::SERVICE, &accounts::secret_key(c)) {
-                eprintln!("[helper] keychain error code {}: {}", e.code(), e);
-            }
-        } else {
-            eprintln!("[helper] no connection chosen");
-        }
+    let list = accounts::load(&dir);
+    let Some(chosen) = choose(&list, &req) else { return };
+    let username = chosen.username.clone();
+    if std::env::var_os("REPODECK_HELPER_DEBUG").is_some() {
+        eprintln!("[helper] host={} chose={} method={:?}", req.host, chosen.id, chosen.method);
     }
-    let reply = with_lock(&dir, || {
-        let list = accounts::load(&dir);
+    // refresh and the needs-reconnect flag happen under the shared OS lock,
+    // reading the connections and secret again inside it
+    let reply = accounts::with_lock(&dir, || {
+        let Ok(mut list) = accounts::load_checked(&dir) else { return Reply::Nothing };
         let reply = answer(&list, &Keychain, refresher, &req, now());
         if let Reply::Reconnect(id) = &reply {
-            let mut list = list;
             if let Some(c) = list.iter_mut().find(|c| &c.id == id) {
                 c.needs_reconnect = true;
             }
             let _ = accounts::save(&dir, &list);
         }
         reply
-    });
+    })
+    .unwrap_or(Reply::Nothing);
     let out = match &reply {
-        Reply::DelegateCli(p) => delegate(*p, op, &input),
+        Reply::DelegateCli(p) => delegate(*p, op, &input, &username),
         r => format_reply(r),
     };
     let _ = std::io::stdout().write_all(out.as_bytes());
@@ -278,6 +259,45 @@ mod tests {
         let list = vec![a, b];
         let got = choose(&list, &req("dev.azure.com", Some("fabrikam"), Some("fabrikam/proj/_git/app"))).unwrap();
         assert_eq!(got.username, "me@other");
+    }
+
+    #[test]
+    fn a_reconnect_flag_never_makes_another_account_the_only_one() {
+        let mut alice = c(Provider::Github, "github.com", "alice", Method::Oauth);
+        alice.needs_reconnect = true;
+        let bob = c(Provider::Github, "github.com", "bob", Method::Oauth);
+        let list = vec![alice, bob];
+        assert!(choose(&list, &req("github.com", None, None)).is_none(), "still ambiguous");
+        assert!(choose(&list, &req("github.com", Some("alice"), None)).is_none(), "alice must reconnect");
+        assert_eq!(choose(&list, &req("github.com", Some("bob"), None)).unwrap().username, "bob");
+    }
+
+    #[test]
+    fn delegated_input_names_the_account() {
+        let input = "protocol=https\nhost=github.com\n\n";
+        assert_eq!(
+            delegated_input(input, "alice"),
+            "protocol=https\nhost=github.com\nusername=alice\n\n"
+        );
+        let with_user = "protocol=https\nhost=github.com\nusername=x\n\n";
+        assert_eq!(delegated_input(with_user, "alice"), "protocol=https\nhost=github.com\nusername=alice\n\n");
+    }
+
+    struct BrokenStore(MemoryStore);
+    impl SecretStore for BrokenStore {
+        fn get(&self, k: &str) -> Option<Secret> { self.0.get(k) }
+        fn set(&self, _: &str, _: &Secret) -> GitResult<()> { Err(GitError::Failed("keychain locked".into())) }
+        fn delete(&self, _: &str) -> GitResult<()> { Ok(()) }
+    }
+
+    #[test]
+    fn refreshed_token_that_cannot_be_saved_asks_for_reconnect() {
+        let list = vec![c(Provider::Gitlab, "gitlab.com", "carol", Method::Oauth)];
+        let inner = MemoryStore::default();
+        inner.set("gitlab.com/carol", &Secret { access_token: "old".into(), refresh_token: Some("r1".into()), expires_at: Some(10) }).unwrap();
+        let fresh = Secret { access_token: "new".into(), refresh_token: Some("r2".into()), expires_at: Some(9000) };
+        let reply = answer(&list, &BrokenStore(inner), &FakeRefresher(Ok(fresh)), &req("gitlab.com", None, None), 100);
+        assert_eq!(reply, Reply::Reconnect("gitlab.com/carol".into()), "rotated refresh token would be lost");
     }
 
     #[test]

@@ -190,6 +190,12 @@
     Connected accounts are used to list repositories when cloning and to sign RepoDeck's own fetch, pull and push. Git in
     Terminal is not changed. Tokens are kept in the system keychain only.
   </p>
+  <p class="intro">
+    <strong>Several accounts per service are fine</strong> (for example a personal and a work GitHub account). Each repo
+    uses the account its profile names for that host (Settings → Profiles → push accounts); the Clone dialog lets you
+    pick the account. To add a second account with the browser, sign in to that account on the website first, or use
+    a private window.
+  </p>
 
   {#each PROVIDERS as p (p.id)}
     {@const list = byProvider(p.id)}
@@ -197,6 +203,7 @@
       <div class="head">
         <strong>{p.name}</strong>
         <span class="spacer"></span>
+        {#if list.length}<span class="muted small">add another:</span>{/if}
         {#if p.browser}<button onclick={() => start(p, "browser")}>Sign in with browser</button>{/if}
         {#if p.cli}<button onclick={() => start(p, "cli")}>Use {p.cli}</button>{/if}
         <button onclick={() => start(p, "token")} title={p.tokenName}>Use token</button>

@@ -7,6 +7,7 @@ use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
 use crate::git::{self, GitError, GitResult};
+use crate::platform::slash;
 
 /// A username git should use for HTTPS on one hosting service.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -98,8 +99,8 @@ pub(crate) fn expand(value: &str, home: &Path, global: &Path) -> PathBuf {
 
 pub(crate) fn display(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.display().to_string(),
+        Ok(rest) => format!("~/{}", slash(rest)),
+        Err(_) => slash(path),
     }
 }
 
@@ -139,7 +140,7 @@ pub(crate) fn includes(global: &Path) -> GitResult<Vec<(String, String)>> {
 
 fn read(file: &Path, home: &Path, is_default: bool) -> GitResult<Profile> {
     Ok(Profile {
-        id: file.to_string_lossy().into_owned(),
+        id: slash(file),
         display_path: display(file, home),
         label: if is_default { "Default".into() } else { label_of(file) },
         user_name: file_get(file, "user.name")?,
@@ -157,7 +158,7 @@ pub fn list(global: &Path, home: &Path) -> GitResult<Vec<Profile>> {
     let mut extra: Vec<Profile> = vec![];
     for (cond, value) in includes(global)? {
         let file = expand(&value, home, global);
-        let id = file.to_string_lossy().into_owned();
+        let id = slash(&file);
         let idx = match extra.iter().position(|p| p.id == id) {
             Some(i) => i,
             None => {
@@ -249,7 +250,11 @@ fn backup(file: &Path) -> GitResult<()> {
 fn normalize_folders(folders: &[String]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for f in folders {
-        let f = f.trim().trim_end_matches('/').to_string();
+        // folder pickers on Windows return backslashes; git config wants "/".
+        // Elsewhere a backslash is a real character (and a wildcard to git).
+        let f = f.trim();
+        let f = if cfg!(windows) { f.replace('\\', "/") } else { f.to_string() };
+        let f = f.trim_end_matches('/').to_string();
         if !f.is_empty() && !out.contains(&f) {
             out.push(f);
         }
@@ -273,7 +278,7 @@ const GLOB_CHARS: &[char] = &['[', ']', '*', '?', '\\'];
 
 fn expand_folder(f: &str, home: &Path) -> String {
     match f.strip_prefix("~/") {
-        Some(rest) => home.join(rest).to_string_lossy().into_owned(),
+        Some(rest) => slash(&home.join(rest)),
         None => f.to_string(),
     }
 }
@@ -310,7 +315,7 @@ fn validate(global: &Path, home: &Path, own_id: Option<&str>, folders: &[String]
 }
 
 pub fn save(global: &Path, home: &Path, input: &ProfileInput) -> GitResult<Profile> {
-    let global_id = global.to_string_lossy().into_owned();
+    let global_id = slash(global);
     if input.id.as_deref() == Some(global_id.as_str()) {
         return Err(GitError::Failed(format!(
             "The Default profile is read-only here. Change it with `git config --global user.email …`, or edit {}.",
@@ -389,12 +394,12 @@ pub fn save(global: &Path, home: &Path, input: &ProfileInput) -> GitResult<Profi
     for f in folders.iter().filter(|f| !current.iter().any(|(_, _, c)| c == *f)) {
         git_file(global, &["--add", &include_key(f), &value])?;
     }
-    find(global, home, &file.to_string_lossy())
+    find(global, home, &slash(&file))
 }
 
 /// Remove a profile's includeIf entries. The profile file itself stays on disk.
 pub fn delete(global: &Path, home: &Path, id: &str) -> GitResult<()> {
-    if id == global.to_string_lossy() {
+    if id == slash(global) {
         return Err(GitError::Failed("The Default profile can't be deleted.".into()));
     }
     require_writable(global, home)?;
@@ -479,14 +484,14 @@ mod tests {
         let p = &list[1];
         assert!(!p.is_default);
         assert_eq!(p.label, "work");
-        assert_eq!(p.id, file.to_string_lossy());
+        assert_eq!(p.id, slash(&file));
         assert_eq!(p.display_path, "~/.gitconfig-work");
         assert_eq!(p.user_email.as_deref(), Some("w@x"));
         assert_eq!(
             p.accounts,
             vec![acct("github.com", "work-gh"), acct("gitlab.com", "work-gl")]
         );
-        assert_eq!(p.folders, vec![work.to_string_lossy().to_string()]);
+        assert_eq!(p.folders, vec![work.to_string_lossy().to_string().replace('\\', "/")]);
         assert!(p.writable);
     }
 
@@ -504,7 +509,7 @@ mod tests {
         assert_eq!(list.len(), 2, "two folders sharing one file make one profile");
         assert_eq!(
             list[1].folders,
-            vec![a.to_string_lossy().to_string(), c.to_string_lossy().to_string()]
+            vec![a.to_string_lossy().to_string().replace('\\', "/"), c.to_string_lossy().to_string().replace('\\', "/")]
         );
     }
 
@@ -558,22 +563,22 @@ mod tests {
         let h = home();
         let global = h.join(".gitconfig");
         let folder = h.join("clients/a");
-        let p = save(&global, &h, &input(None, "Client A", "a@x", "a-gh", vec![folder.to_string_lossy().into()])).unwrap();
+        let p = save(&global, &h, &input(None, "Client A", "a@x", "a-gh", vec![folder.to_string_lossy().replace('\\', "/").into()])).unwrap();
 
         let file = h.join(".gitconfig-client-a");
-        assert_eq!(p.id, file.to_string_lossy());
+        assert_eq!(p.id, slash(&file));
         assert_eq!(get(&file, "user.email").as_deref(), Some("a@x"));
         assert_eq!(get(&file, &account_key("github.com")).as_deref(), Some("a-gh"));
         let key = format!("includeIf.gitdir:{}/.path", folder.display());
         assert_eq!(get(&global, &key).as_deref(), Some("~/.gitconfig-client-a"));
-        assert_eq!(list(&global, &h).unwrap()[1].folders, vec![folder.to_string_lossy().to_string()]);
+        assert_eq!(list(&global, &h).unwrap()[1].folders, vec![folder.to_string_lossy().to_string().replace('\\', "/")]);
     }
 
     #[test]
     fn accounts_for_several_hosts_are_kept_separately() {
         let h = home();
         let global = h.join(".gitconfig");
-        let f = h.join("m").to_string_lossy().to_string();
+        let f = h.join("m").to_string_lossy().to_string().replace('\\', "/");
         let mut i = input(None, "multi", "m@x", "", vec![f.clone()]);
         i.accounts = vec![acct("github.com", "gh-me"), acct("gitlab.com", "gl-me"), acct("bitbucket.org", "bb-me")];
         let p = save(&global, &h, &i).unwrap();
@@ -591,7 +596,7 @@ mod tests {
     fn account_hosts_are_normalised() {
         let h = home();
         let global = h.join(".gitconfig");
-        let f = h.join("n").to_string_lossy().to_string();
+        let f = h.join("n").to_string_lossy().to_string().replace('\\', "/");
         let mut i = input(None, "norm", "n@x", "", vec![f]);
         i.accounts = vec![acct(" https://GitLab.com/ ", "me"), acct("", "nobody"), acct("github.com", "  ")];
         let p = save(&global, &h, &i).unwrap();
@@ -612,7 +617,7 @@ mod tests {
         let h = home();
         let global = h.join(".gitconfig");
         std::fs::write(h.join(".gitconfig-taken"), "").unwrap();
-        let dir = h.join("t").to_string_lossy().to_string();
+        let dir = h.join("t").to_string_lossy().to_string().replace('\\', "/");
         let err = save(&global, &h, &input(None, "taken", "t@x", "", vec![dir])).unwrap_err();
         assert!(err.to_string().contains("already exists"), "{err}");
     }
@@ -621,8 +626,8 @@ mod tests {
     fn edit_moves_folders_and_removes_dropped_accounts() {
         let h = home();
         let global = h.join(".gitconfig");
-        let a = h.join("a").to_string_lossy().to_string();
-        let b = h.join("b").to_string_lossy().to_string();
+        let a = h.join("a").to_string_lossy().to_string().replace('\\', "/");
+        let b = h.join("b").to_string_lossy().to_string().replace('\\', "/");
         let p = save(&global, &h, &input(None, "c", "c@x", "c-gh", vec![a.clone()])).unwrap();
         let p = save(&global, &h, &input(Some(p.id), "c", "c2@x", "", vec![b.clone()])).unwrap();
 
@@ -638,7 +643,7 @@ mod tests {
     fn folder_paths_always_get_a_trailing_slash() {
         let h = home();
         let global = h.join(".gitconfig");
-        let f = h.join("x").to_string_lossy().to_string();
+        let f = h.join("x").to_string_lossy().to_string().replace('\\', "/");
         save(&global, &h, &input(None, "x", "x@x", "", vec![format!("{f}/")])).unwrap();
         assert!(get(&global, &format!("includeIf.gitdir:{f}/.path")).is_some());
         assert!(get(&global, &format!("includeIf.gitdir:{f}//.path")).is_none());
@@ -649,7 +654,7 @@ mod tests {
         let h = home();
         let global = h.join(".gitconfig");
         set(&global, "user.email", "old@x");
-        let id = global.to_string_lossy().to_string();
+        let id = global.to_string_lossy().to_string().replace('\\', "/");
         let err = save(&global, &h, &input(Some(id), "Default", "new@x", "", vec![])).unwrap_err();
         assert!(err.to_string().contains("read-only"), "{err}");
         assert_eq!(get(&global, "user.email").as_deref(), Some("old@x"));
@@ -659,8 +664,13 @@ mod tests {
     fn glob_characters_in_folder_are_refused() {
         let h = home();
         let global = h.join(".gitconfig");
-        for bad in ["proj[1]", "a*b", "what?", "back\\slash"] {
-            let f = h.join(bad).to_string_lossy().to_string();
+        let mut bad_names = vec!["proj[1]", "a*b", "what?"];
+        if cfg!(unix) {
+            bad_names.push("back\\slash");
+        }
+        for bad in bad_names {
+            // raw path on purpose: the backslash case must reach the check unchanged
+            let f = slash(&h).to_string() + "/" + bad;
             let err = save(&global, &h, &input(None, "g", "g@x", "", vec![f])).unwrap_err();
             assert!(err.to_string().contains("wildcard"), "{bad}: {err}");
         }
@@ -671,8 +681,8 @@ mod tests {
     fn overlapping_folders_are_refused() {
         let h = home();
         let global = h.join(".gitconfig");
-        let client = h.join("code/client").to_string_lossy().to_string();
-        let code = h.join("code").to_string_lossy().to_string();
+        let client = h.join("code/client").to_string_lossy().to_string().replace('\\', "/");
+        let code = h.join("code").to_string_lossy().to_string().replace('\\', "/");
         save(&global, &h, &input(None, "client", "c@x", "", vec![client.clone()])).unwrap();
         for f in [code, client.clone(), format!("{client}/sub")] {
             let err = save(&global, &h, &input(None, "other", "o@x", "", vec![f.clone()])).unwrap_err();
@@ -680,7 +690,7 @@ mod tests {
         }
         assert!(!h.join(".gitconfig-other").exists());
         // a sibling folder is fine
-        save(&global, &h, &input(None, "other", "o@x", "", vec![h.join("code2").to_string_lossy().into()])).unwrap();
+        save(&global, &h, &input(None, "other", "o@x", "", vec![h.join("code2").to_string_lossy().replace('\\', "/").into()])).unwrap();
     }
 
     #[test]
@@ -689,12 +699,12 @@ mod tests {
         let global = h.join(".gitconfig");
         let file = h.join(".gitconfig-legacy");
         set(&file, "user.email", "l@x");
-        let a = h.join("a").to_string_lossy().to_string();
-        let b = h.join("b").to_string_lossy().to_string();
+        let a = h.join("a").to_string_lossy().to_string().replace('\\', "/");
+        let b = h.join("b").to_string_lossy().to_string().replace('\\', "/");
         // hand-written: no trailing slash, and an absolute path spelling for the same file
         set(&global, &format!("includeIf.gitdir:{a}.path"), "~/.gitconfig-legacy");
         set(&global, &format!("includeIf.gitdir:{b}/.path"), &file.to_string_lossy());
-        let id = file.to_string_lossy().to_string();
+        let id = file.to_string_lossy().to_string().replace('\\', "/");
 
         let p = save(&global, &h, &input(Some(id), "legacy", "l@x", "", vec![b.clone()])).unwrap();
         assert_eq!(p.folders, vec![b.clone()]);
@@ -706,10 +716,10 @@ mod tests {
     fn failed_validation_changes_nothing() {
         let h = home();
         let global = h.join(".gitconfig");
-        let ok = h.join("ok").to_string_lossy().to_string();
+        let ok = h.join("ok").to_string_lossy().to_string().replace('\\', "/");
         let p = save(&global, &h, &input(None, "v", "v@x", "", vec![ok.clone()])).unwrap();
         let before = std::fs::read_to_string(&p.id).unwrap();
-        let bad = h.join("bad*").to_string_lossy().to_string();
+        let bad = h.join("bad*").to_string_lossy().to_string().replace('\\', "/");
         assert!(save(&global, &h, &input(Some(p.id.clone()), "v", "changed@x", "", vec![ok, bad])).is_err());
         assert_eq!(std::fs::read_to_string(&p.id).unwrap(), before, "identity untouched");
     }
@@ -718,7 +728,7 @@ mod tests {
     fn delete_removes_includes_keeps_file() {
         let h = home();
         let global = h.join(".gitconfig");
-        let f = h.join("d").to_string_lossy().to_string();
+        let f = h.join("d").to_string_lossy().to_string().replace('\\', "/");
         let p = save(&global, &h, &input(None, "d", "d@x", "", vec![f.clone()])).unwrap();
         delete(&global, &h, &p.id).unwrap();
         assert_eq!(get(&global, &format!("includeIf.gitdir:{f}/.path")), None);
@@ -731,17 +741,18 @@ mod tests {
         let h = home();
         let global = h.join(".gitconfig");
         set(&global, "user.name", "Before");
-        save(&global, &h, &input(None, "e", "e@x", "", vec![h.join("e").to_string_lossy().into()])).unwrap();
+        save(&global, &h, &input(None, "e", "e@x", "", vec![h.join("e").to_string_lossy().replace('\\', "/").into()])).unwrap();
         let bak = std::fs::read_to_string(h.join(".gitconfig.repodeck-bak")).unwrap();
         assert!(bak.contains("Before") && !bak.contains("includeIf"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn unwritable_file_error_suggests_chown() {
         use std::os::unix::fs::PermissionsExt;
         let h = home();
         let global = h.join(".gitconfig");
-        let dir = h.join("ro").to_string_lossy().to_string();
+        let dir = h.join("ro").to_string_lossy().to_string().replace('\\', "/");
         let p = save(&global, &h, &input(None, "ro", "r@x", "", vec![dir.clone()])).unwrap();
         std::fs::set_permissions(&p.id, std::fs::Permissions::from_mode(0o444)).unwrap();
         let err = save(&global, &h, &input(Some(p.id.clone()), "ro", "r2@x", "", vec![dir])).unwrap_err();

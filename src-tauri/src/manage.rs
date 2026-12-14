@@ -34,19 +34,20 @@ fn ok_or_fail(args: &[&str]) -> GitResult<String> {
 }
 
 /// Clone `url` into `parent/name`. Returns the new repo path.
-pub fn clone(url: &str, parent: &str, name: &str) -> GitResult<String> {
+/// `account` is the connection id to authenticate with (None: git's normal credentials).
+pub fn clone(url: &str, parent: &str, name: &str, account: Option<&str>) -> GitResult<String> {
     check_folder_name(name)?;
     let dest = Path::new(parent).join(name);
     if dest.exists() {
         return Err(GitError::Failed(format!("{} already exists.", dest.display())));
     }
     std::fs::create_dir_all(parent)?;
-    let d = dest.to_string_lossy();
-    let (code, _) = git::run_plain_network(&["clone", "--", url.trim(), &d])?;
+    let d = crate::platform::slash(&dest);
+    let (code, _) = git::run_plain_network(url.trim(), account, &["clone", "--", url.trim(), &d])?;
     if code != 0 {
         return Err(GitError::Failed("git clone failed".into()));
     }
-    Ok(d.into_owned())
+    Ok(d)
 }
 
 /// Create a new repo at `path` (folders are created as needed).
@@ -57,7 +58,7 @@ pub fn init(path: &str) -> GitResult<String> {
     }
     std::fs::create_dir_all(&p)?;
     ok_or_fail(&["init", "-q", "-b", "main", path])?;
-    Ok(p.to_string_lossy().into_owned())
+    Ok(crate::platform::slash(&p))
 }
 
 /// The top folder of the repo containing `path`, if any.
@@ -97,13 +98,9 @@ pub fn parse_gh_repos(raw: &str) -> Vec<RemoteRepo> {
         .collect()
 }
 
-/// Full path of a Homebrew-installed CLI (gh, glab); GUI apps don't get the shell PATH.
+/// The command for a CLI tool (gh, glab); GUI apps on macOS don't get the shell PATH.
 pub fn cli_path(name: &str) -> String {
-    ["/opt/homebrew/bin", "/usr/local/bin"]
-        .iter()
-        .map(|d| format!("{d}/{name}"))
-        .find(|p| Path::new(p).exists())
-        .unwrap_or_else(|| name.to_string())
+    crate::platform::tool(name)
 }
 
 fn gh_binary() -> String {
@@ -111,7 +108,7 @@ fn gh_binary() -> String {
 }
 
 fn gh(args: &[&str]) -> GitResult<String> {
-    let out = Command::new(gh_binary())
+    let out = crate::platform::quiet(&mut Command::new(gh_binary()))
         .args(args)
         .env("GH_PROMPT_DISABLED", "1")
         .output()
@@ -167,8 +164,8 @@ mod tests {
         let h = home();
         let src = h.join("src-repo");
         make_repo(&src);
-        let dest = clone(&src.to_string_lossy(), &h.join("work").to_string_lossy(), "copy").unwrap();
-        assert_eq!(dest, h.join("work/copy").to_string_lossy());
+        let dest = clone(&src.to_string_lossy(), &h.join("work").to_string_lossy(), "copy", None).unwrap();
+        assert_eq!(dest, crate::platform::slash(&h.join("work/copy")));
         assert!(h.join("work/copy/.git").exists());
     }
 
@@ -178,14 +175,14 @@ mod tests {
         let src = h.join("src-repo");
         make_repo(&src);
         std::fs::create_dir_all(h.join("work/taken")).unwrap();
-        let err = clone(&src.to_string_lossy(), &h.join("work").to_string_lossy(), "taken").unwrap_err();
+        let err = clone(&src.to_string_lossy(), &h.join("work").to_string_lossy(), "taken", None).unwrap_err();
         assert!(err.to_string().contains("already exists"), "{err}");
     }
 
     #[test]
     fn clone_rejects_names_with_slashes() {
         let h = home();
-        let err = clone("https://example.com/a.git", &h.to_string_lossy(), "../evil").unwrap_err();
+        let err = clone("https://example.com/a.git", &h.to_string_lossy(), "../evil", None).unwrap_err();
         assert!(err.to_string().contains("folder name"), "{err}");
     }
 
@@ -196,7 +193,7 @@ mod tests {
         assert!(h.join("new/proj/.git").exists());
         let head = std::fs::read_to_string(h.join("new/proj/.git/HEAD")).unwrap();
         assert!(head.contains("refs/heads/main"), "{head}");
-        assert_eq!(path, h.join("new/proj").to_string_lossy());
+        assert_eq!(path, crate::platform::slash(&h.join("new/proj")));
     }
 
     #[test]
