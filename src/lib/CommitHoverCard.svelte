@@ -14,12 +14,17 @@
     commit,
     anchor,
     picture,
+    onenter,
+    onleave,
   }: {
     path: string;
     commit: { sha: string; author: string; email: string; time: number; subject: string; refs: string[]; parents: string[] };
     /** The hovered row (viewport coordinates) and where the pointer is. */
     anchor: { x: number; top: number; bottom: number };
     picture?: string;
+    /** The pointer moved onto the card (to scroll the message) or off it. */
+    onenter: () => void;
+    onleave: () => void;
   } = $props();
 
   let detail = $state<CommitDetail | null>(null);
@@ -40,13 +45,25 @@
   });
 
   const body = $derived(detail ? detail.message.split("\n").slice(1).join("\n").trim() : "");
+
+  // fade the last lines only while there is more to scroll to
+  let bodyEl = $state<HTMLPreElement>();
+  let more = $state(false);
+  function checkMore() {
+    if (bodyEl) more = bodyEl.scrollHeight - bodyEl.scrollTop - bodyEl.clientHeight > 2;
+  }
+  $effect(() => {
+    void [body, h];
+    checkMore();
+  });
+
   const refs = $derived(commit.refs.map((r) => r.replace(/^HEAD -> /, "").replace(/^tag: /, "")).filter((r) => r !== "origin/HEAD"));
   // keep the whole card inside the window: below the row, or above it when there's no room
   const left = $derived(Math.max(8, Math.min(anchor.x + 14, window.innerWidth - w - 8)));
   const top = $derived(anchor.bottom + h + 8 > window.innerHeight ? Math.max(8, anchor.top - h - 6) : anchor.bottom + 6);
 </script>
 
-<div class="card" style="left:{left}px; top:{top}px" bind:clientWidth={w} bind:clientHeight={h} role="tooltip">
+<div class="card" style="left:{left}px; top:{top}px" bind:clientWidth={w} bind:clientHeight={h} role="tooltip" onpointerenter={onenter} onpointerleave={onleave}>
   <div class="head">
     <Avatar name={commit.author} email={commit.email} {picture} size={30} />
     <div class="who">
@@ -56,7 +73,7 @@
     <code class="sha">{commit.sha.slice(0, 8)}</code>
   </div>
   <div class="subject">{commit.subject}</div>
-  {#if body}<pre class="body">{body}</pre>{/if}
+  {#if body}<pre class="body" class:more bind:this={bodyEl} onscroll={checkMore}>{body}</pre>{/if}
   <div class="foot">
     {#each refs as r (r)}<span class="ref">{r}</span>{/each}
     {#if detail}<span class="files">{detail.files.length} file{detail.files.length === 1 ? "" : "s"} changed</span>{/if}
@@ -79,7 +96,6 @@
     background: color-mix(in srgb, var(--panel) 92%, black);
     border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
     box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
-    pointer-events: none;
     animation: pop 0.14s ease-out;
   }
   @keyframes pop {
@@ -131,9 +147,12 @@
     color: color-mix(in srgb, var(--fg) 85%, transparent);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    overflow: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     min-height: 0;
     flex: 0 1 auto;
+  }
+  .body.more {
     mask-image: linear-gradient(to bottom, black 85%, transparent);
   }
   .foot {

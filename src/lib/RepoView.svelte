@@ -402,16 +402,29 @@
   // hovering a commit for a moment shows its full message in a floating card
   let hoverCard = $state<{ row: GraphRow; anchor: { x: number; top: number; bottom: number } } | null>(null);
   let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+  let hoverCloseTimer: ReturnType<typeof setTimeout> | undefined;
   function hoverStart(e: PointerEvent, row: GraphRow) {
     clearTimeout(hoverTimer);
+    // back from the card to its own row: leave the card where it is
+    if (hoverCard?.row.commit.sha === row.commit.sha) return hoverKeep();
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const x = e.clientX;
     hoverTimer = setTimeout(() => {
       if (!menu && !drag?.active) hoverCard = { row, anchor: { x, top: r.top, bottom: r.bottom } };
     }, 450);
   }
+  /** Left the row or the card: close after a moment, so the pointer can reach the card to scroll it. */
+  function hoverLeave() {
+    clearTimeout(hoverTimer);
+    clearTimeout(hoverCloseTimer);
+    hoverCloseTimer = setTimeout(hoverEnd, 300);
+  }
+  function hoverKeep() {
+    clearTimeout(hoverCloseTimer);
+  }
   function hoverEnd() {
     clearTimeout(hoverTimer);
+    clearTimeout(hoverCloseTimer);
     hoverCard = null;
   }
 
@@ -1255,7 +1268,7 @@
                 tabindex="-1"
                 onclick={() => (selected = c.sha)}
                 onpointerenter={(e) => hoverStart(e, row)}
-                onpointerleave={hoverEnd}
+                onpointerleave={hoverLeave}
                 onpointerdown={hoverEnd}
                 oncontextmenu={(e) => (hoverEnd(), commitMenu(e, row))}
                 onkeydown={() => {}}
@@ -1450,7 +1463,14 @@
 </section>
 
 {#if hoverCard}
-  <CommitHoverCard {path} commit={hoverCard.row.commit} anchor={hoverCard.anchor} picture={pictureOf(hoverCard.row.commit.email)} />
+  <CommitHoverCard
+    {path}
+    commit={hoverCard.row.commit}
+    anchor={hoverCard.anchor}
+    picture={pictureOf(hoverCard.row.commit.email)}
+    onenter={hoverKeep}
+    onleave={hoverLeave}
+  />
 {/if}
 
 {#if newWorktree}
