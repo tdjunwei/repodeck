@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- A new folder lists its files in the commit panel instead of showing as one row, so you can view,
+  stage or discard them one by one (with more than 300 new files, new folders still show as one row).
+
 ## 0.4.2 — 2026-12-15
 
 ### Added
