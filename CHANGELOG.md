@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.7 — 2026-12-15
 
 ### Fixed
 - Signing in with the browser: the code goes away and the account shows as connected once you approve it.
