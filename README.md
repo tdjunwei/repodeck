@@ -21,20 +21,23 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/repodeck-demo.gif" alt="RepoDeck demo: open a repo, read a diff, commit, rebase by dragging a branch, view a pull request, open a profile" width="100%">
-  <br><sub><a href="docs/media/repodeck-demo.mp4?raw=true">Download the full-quality video</a> (41 seconds, 2.5 MB). The repos and people shown are made up.</sub>
+  <img src="docs/media/repodeck-demo.gif" alt="RepoDeck demo: open a repo, read a diff, commit, rebase by dragging a branch, choose how to push when the remote differs, view a pull request, open a profile, decide whether to trust a repo" width="100%">
+  <br><sub><a href="docs/media/repodeck-demo.mp4?raw=true">Download the full-quality video</a> (59 seconds, 3.7 MB). The repos and people shown are made up.</sub>
 </p>
 
 - **Every repo in one list**, with its branch, changes, and commits ahead or behind.
 - **Commit graph** with search, commit details and full-width diffs.
 - **Drag a branch onto another** to fast-forward, merge, rebase, push, reset or open a pull request.
+- **Pull and push that ask** when both sides have new commits: merge, rebase, or a force push that overwrites
+  only what you were shown.
 - **Commit panel** with staging, amend, and optional AI commit messages and reviews.
 - **Pull requests** on GitHub and merge requests on GitLab, without leaving the app.
 - **Profiles**: the right name, email and account for each folder.
 - **Agents**: see what Claude Code and Codex are doing in each worktree.
+- **Trust**: a repo's own hooks and programs don't run until you allow it.
 
 Built with Tauri 2 (Rust) and Svelte 5. Git work is done by your own `git`, so `includeIf` identities,
-Keychain credentials, hooks and LFS behave exactly as in the terminal.
+Keychain credentials, LFS and (once you trust the repo) hooks behave exactly as in the terminal.
 
 <picture>
   <source srcset="docs/media/overview.webp" media="(prefers-color-scheme: dark)">
@@ -81,10 +84,14 @@ own groups. **Clone**, **Init** and **Open** at the top add more repos. **Fetch 
 
 Some repos bring programs of their own: hooks, or settings that name a program. RepoDeck lists what it found and
 asks whether you **trust** the repo before anything of it runs. Don't trust a folder you got from someone you don't know.
+You can trust one repo or everything in its folder, and take it back in Settings → Folders.
+
+![The question whether to trust a repo, with the programs its settings name](docs/media/trust.webp)
 
 ### Read the history
 
 Click a commit to see its message and files, then click a file to see its diff. Press `Esc` to go back.
+Hover a commit to read its full message.
 
 ![A file's diff next to the commit's details](docs/media/diff.webp)
 
@@ -101,9 +108,17 @@ onto `main`, or start a pull request from `feature` to `main`.
 
 ### When a branch and its remote differ
 
-If both have commits the other doesn't, **Pull** asks whether to merge or rebase. **Push** shows the commits on
+If both have commits the other doesn't, **Pull** asks whether to merge or rebase, once or always for that repo
+(if you have already set this in git, it doesn't ask). **Push** shows the commits on
 each side and offers to pull first or to force push. A force push replaces only what you were shown: if someone
 pushed in the meantime, it stops.
+
+![The push dialog with the commits on each side and the choices](docs/media/push-diverged.webp)
+
+### Resolve conflicts
+
+When a merge, rebase, cherry-pick or revert stops on a conflict, fix the files in your editor, click
+**Mark resolved** next to each one, then **Continue**. **Abort** goes back to where you started.
 
 ### Commit
 
@@ -158,6 +173,7 @@ Open Settings with the gear button.
 | Switch `gh` with the profile | Also changes the GitHub account `gh` uses in your terminal | off |
 | Authors' pictures | Loads them from GitHub and Gravatar, using a hash of each author's email | on |
 | Ask before discarding | Discarded changes can't be recovered | on |
+| Trusted to run their own programs and hooks | The repos and folders you trust, once there are any. **Remove** takes it back | none |
 | Commits loaded in the graph | Raise it to see and search older history (100–20,000) | 1,500 |
 
 ### Profiles
