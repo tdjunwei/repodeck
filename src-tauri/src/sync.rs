@@ -321,6 +321,10 @@ mod tests {
         w.g("peer", &["push", "-q"]);
         let e = crate::repo::push(&w.me()).unwrap_err().to_string();
         assert!(e.contains("[rejected]"), "{e}");
+        // nothing set here; on Windows git itself comes set to merge, which must not decide
+        let e = crate::repo::pull(&w.me()).unwrap_err().to_string().to_lowercase();
+        assert!(e.contains("not possible to fast-forward"), "{e}");
+        assert_eq!(w.g("me", &["log", "-1", "--format=%s"]), "mine", "nothing was merged");
         w.g("me", &["config", "pull.ff", "only"]);
         let e = crate::repo::pull(&w.me()).unwrap_err().to_string().to_lowercase();
         assert!(e.contains("not possible to fast-forward") || e.contains("divergent branches"), "{e}");

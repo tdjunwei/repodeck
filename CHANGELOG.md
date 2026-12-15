@@ -9,7 +9,8 @@
   would be lost need a separate tick; older versions of your own (after an amend or rebase) don't.
   If a rebase would drop a commit message you changed, the dialog says so first.
 - When a pull finds new commits on both sides, choose between merge and rebase, once or always for
-  that repo. If git is already set to one of them, that is used without asking.
+  that repo. If you have set git to one of them, that is used without asking (what Git for Windows comes
+  set to doesn't count).
 - Conflicted files have a **Mark resolved** button (it checks for leftover conflict markers), so a merge,
   rebase, cherry-pick or revert can be finished without a terminal.
 
@@ -29,6 +30,8 @@
 - Saving the settings no longer unpins repos you added by hand.
 - A file that is both staged and unstaged counts as one change; diffs have no extra last line.
 - Git errors show the command without RepoDeck's internal options.
+- Reading a repo's status starts git once instead of five times when nothing in its settings changed, which
+  is felt most on Windows.
 
 ### Security
 - RepoDeck asks before it touches a repo that brings programs of its own. One whose settings name programs

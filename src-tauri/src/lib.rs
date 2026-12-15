@@ -58,6 +58,10 @@ struct AppState {
 }
 
 fn config_dir(app: &AppHandle) -> std::path::PathBuf {
+    // a separate setup for trying things out; accounts and trust follow it too
+    if let Some(d) = std::env::var_os("REPODECK_CONFIG_DIR") {
+        return d.into();
+    }
     app.path()
         .app_config_dir()
         .unwrap_or_else(|_| std::env::temp_dir().join("repo-deck"))

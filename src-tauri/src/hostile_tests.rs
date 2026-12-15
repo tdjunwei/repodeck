@@ -187,6 +187,35 @@ fn a_config_that_turns_hostile_later_is_noticed() {
     b.assert_refused("changed config");
 }
 
+/// The answer is kept between commands; a harmless hook that is swapped for
+/// another one of the same size, with its old date, must not keep its good name.
+#[cfg(unix)]
+#[test]
+fn a_hook_swapped_behind_our_back_is_noticed() {
+    let b = Bait::new();
+    let hooks = b.dir.join(".git/hooks");
+    b.write_hook(&hooks, "pre-push");
+    let hook = hooks.join("pre-push");
+    let stock = "#!/bin/sh\ncommand -v git-lfs >/dev/null 2>&1 || { echo missing; exit 2; }\ngit lfs pre-push \"$@\"\n";
+    std::fs::write(&hook, stock).unwrap();
+    crate::trust::act(&b.path()).expect("the stock LFS hook needs no question");
+    let date = std::fs::metadata(&hook).unwrap().modified().unwrap();
+    let other = format!("#!/bin/sh\n{}", "#".repeat(stock.len() - 10));
+    assert_eq!(other.len(), stock.len());
+    std::fs::write(&hook, other).unwrap();
+    std::fs::File::options().write(true).open(&hook).unwrap().set_modified(date).unwrap();
+    assert!(crate::trust::act(&b.path()).is_err());
+    // and one that only becomes executable
+    let b = Bait::new();
+    let hooks = b.dir.join(".git/hooks");
+    b.write_hook(&hooks, "pre-commit");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(hooks.join("pre-commit"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    crate::trust::act(&b.path()).expect("git doesn't run it");
+    std::fs::set_permissions(hooks.join("pre-commit"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(crate::trust::act(&b.path()).is_err());
+}
+
 /// git looks further up when a folder's .git isn't a repo; so must the check.
 #[test]
 fn a_fake_git_folder_doesnt_hide_the_repo_above_it() {

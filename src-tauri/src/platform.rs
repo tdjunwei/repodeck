@@ -11,7 +11,18 @@ pub const APP_ID: &str = "dev.repodeck.app";
 /// git accepts "C:/Users/me/code" on Windows, and the UI splits paths on "/".
 pub fn slash(p: &Path) -> String {
     let s = p.to_string_lossy();
-    if cfg!(windows) { s.replace('\\', "/") } else { s.into_owned() }
+    if cfg!(windows) { plain(&s).replace('\\', "/") } else { s.into_owned() }
+}
+
+/// Windows' long spelling of a path (what canonicalize gives back), or one
+/// RepoDeck saved that way, as people write it: no "\\\\?\\" in front.
+fn plain(p: &str) -> String {
+    for (long, short) in [(r"\\?\UNC\", r"\\"), ("//?/UNC/", "//"), (r"\\?\", ""), ("//?/", "")] {
+        if let Some(rest) = p.strip_prefix(long) {
+            return format!("{short}{rest}");
+        }
+    }
+    p.to_string()
 }
 
 pub fn home_dir() -> PathBuf {
@@ -366,6 +377,15 @@ mod tests {
     fn slash_keeps_unix_paths_and_is_idempotent() {
         assert_eq!(slash(Path::new("/a/b c/d")), "/a/b c/d");
         assert_eq!(slash(Path::new(&slash(Path::new("/x/y")))), "/x/y");
+    }
+
+    #[test]
+    fn long_windows_paths_are_shown_the_usual_way() {
+        assert_eq!(plain(r"\\?\F:\Development\app"), r"F:\Development\app");
+        assert_eq!(plain("//?/F:/Development/app"), "F:/Development/app");
+        assert_eq!(plain(r"\\?\UNC\server\share\app"), r"\\server\share\app");
+        assert_eq!(plain("//?/UNC/server/share"), "//server/share");
+        assert_eq!(plain("/code/app"), "/code/app");
     }
 
     #[cfg(windows)]

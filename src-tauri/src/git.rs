@@ -98,7 +98,7 @@ fn base_command() -> Command {
 
 /// Programs that a repo's own config (not the user's) would start when its
 /// files are compared: a repo copied from somewhere, as in a zip, may bring any.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Untrusted {
     /// Config keys to blank, with their value.
     overrides: Vec<(String, String)>,
@@ -124,21 +124,15 @@ pub(crate) fn known_filter(value: &str) -> bool {
     installed && matches!(name.as_str(), "git-lfs" | "git-crypt")
 }
 
-/// Read `git config --show-scope -z --get-regexp` output.
-pub fn parse_untrusted(raw: &str) -> Untrusted {
+/// `own`: what the repo's own config sets.
+pub(crate) fn untrusted_in(own: &[(String, String)]) -> Untrusted {
     let mut out = Untrusted::default();
-    let t: Vec<&str> = raw.split('\0').collect();
-    let own: Vec<(&str, &str)> = t
-        .chunks_exact(2)
-        .filter(|c| c[0] == "local" || c[0] == "worktree")
-        .map(|c| c[1].split_once('\n').unwrap_or((c[1], "")))
-        .collect();
     // an LFS extension is a program too, started by git-lfs
     let lfs_extended = own.iter().any(|(k, _)| k.starts_with("lfs.extension."));
     for (k, v) in own {
-        if k.starts_with("diff.") {
+        if k.starts_with("diff.") && k.ends_with(".textconv") {
             out.textconv |= !known_filter(v);
-        } else if let Some((filter, _)) = k.strip_prefix("filter.").and_then(|_| k.rsplit_once('.')) {
+        } else if let Some((filter, _)) = k.strip_prefix("filter.").and_then(|_| k.rsplit_once('.')).filter(|(_, last)| matches!(*last, "clean" | "smudge" | "process")) {
             if lfs_extended || !known_filter(v) {
                 out.overrides.push((k.to_string(), String::new()));
                 out.overrides.push((format!("{filter}.required"), "false".into()));
@@ -146,16 +140,6 @@ pub fn parse_untrusted(raw: &str) -> Untrusted {
         }
     }
     out
-}
-
-fn untrusted(repo: &str) -> GitResult<Untrusted> {
-    let keys = r"^(filter\..*\.(clean|smudge|process)|diff\..*\.textconv|lfs\.extension\..*)$";
-    let out = command(repo, &["config", "--show-scope", "-z", "--get-regexp", keys])?.output()?;
-    match out.status.code() {
-        Some(0) => Ok(parse_untrusted(&String::from_utf8_lossy(&out.stdout))),
-        Some(1) => Ok(Untrusted::default()), // none set
-        _ => Err(describe_failure(&["config"], &out)),
-    }
 }
 
 /// `status`, `diff` or `show` without starting any program the repo's own config names.
@@ -166,7 +150,7 @@ pub fn run_looking(repo: &str, verb: &str, args: &[&str]) -> GitResult<String> {
 
 /// The same, giving up on output past `max` bytes (a whole log file as a diff).
 pub fn run_looking_up_to(repo: &str, verb: &str, args: &[&str], max: usize) -> GitResult<String> {
-    let found = untrusted(repo)?;
+    let found = crate::trust::known(repo)?.untrusted;
     let mut all = vec!["-c", "core.quotePath=false", "--literal-pathspecs", verb, "--ignore-submodules=dirty"];
     if verb != "status" {
         all.push("--no-ext-diff");
@@ -491,12 +475,12 @@ mod credential_tests {
 
     #[test]
     fn programs_in_a_repos_own_config_are_found_and_the_users_are_left_alone() {
-        let raw = "global\0filter.mine.clean\nrun-me\0local\0filter.lfs.clean\ngit-lfs clean -- %f\0local\0filter.a=b.process\nevil\0local\0diff.x.textconv\nevil\0";
-        let u = parse_untrusted(raw);
+        let own = |kv: &[(&str, &str)]| untrusted_in(&kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>());
+        let u = own(&[("filter.lfs.clean", "git-lfs clean -- %f"), ("filter.a=b.process", "evil"), ("filter.a=b.required", "true"), ("diff.x.textconv", "evil"), ("diff.renames", "true")]);
         assert_eq!(u.overrides, vec![("filter.a=b.process".into(), "".into()), ("filter.a=b.required".into(), "false".into())]);
         assert!(u.textconv);
-        assert_eq!(parse_untrusted("local\0filter.lfs.process\ngit-lfs filter-process\0"), Untrusted::default());
-        assert_eq!(parse_untrusted("local\0filter.lfs.process\ngit-lfs filter-process\0local\0lfs.extension.x.clean\nevil\0").overrides.len(), 2);
+        assert_eq!(own(&[("filter.lfs.process", "git-lfs filter-process")]), Untrusted::default());
+        assert_eq!(own(&[("filter.lfs.process", "git-lfs filter-process"), ("lfs.extension.x.clean", "evil")]).overrides.len(), 2);
         for bad in ["git-lfs clean; evil", "git-lfs $(evil)", "/tmp/repo/git-crypt clean", "./git-lfs clean", "\"git-crypt\" clean & evil"] {
             assert!(!known_filter(bad), "{bad}");
         }

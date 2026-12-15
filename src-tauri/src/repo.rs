@@ -274,8 +274,23 @@ pub fn branch_remote(repo: &str, push: bool) -> String {
     keys.iter().find_map(|k| config_value(repo, k)).unwrap_or_else(|| "origin".into())
 }
 
+/// Pull. When both sides have new commits and the user never told git whether to
+/// merge or rebase, git stops (and the page asks).
 pub fn pull(repo: &str) -> GitResult<String> {
-    git::run_network(repo, &branch_remote(repo, false), &["pull", "--no-edit"])
+    let branch = current_branch(repo).unwrap_or_default();
+    let set = git::run(repo, &["config", "--show-scope", "-z", "--get-regexp", r"^(pull\.(rebase|ff)|branch\..*\.rebase)$"]).unwrap_or_default();
+    let how = if chose_how_to_pull(&set, &branch) { "--no-edit" } else { "--ff-only" };
+    git::run_network(repo, &branch_remote(repo, false), &["pull", how])
+}
+
+/// From `git config --show-scope -z --get-regexp`: did the user decide? Git for
+/// Windows ships pull.rebase=false in its system config, which is nobody's decision.
+fn chose_how_to_pull(raw: &str, branch: &str) -> bool {
+    let t: Vec<&str> = raw.split('\0').collect();
+    t.chunks_exact(2).any(|c| {
+        let key = c[1].split('\n').next().unwrap_or_default();
+        c[0] != "system" && (key == "pull.rebase" || key == "pull.ff" || key == format!("branch.{branch}.rebase"))
+    })
 }
 
 pub fn push(repo: &str) -> GitResult<String> {
@@ -607,6 +622,16 @@ mod tests {
         g(&["config", "core.autocrlf", "false"]);
         g(&["commit", "-q", "--allow-empty", "-m", "first"]);
         (d.to_string_lossy().to_string(), g)
+    }
+
+    #[test]
+    fn only_the_users_own_settings_decide_how_to_pull() {
+        assert!(!chose_how_to_pull("", "main"));
+        assert!(!chose_how_to_pull("system\0pull.rebase\nfalse\0", "main"), "as Git for Windows comes");
+        assert!(chose_how_to_pull("system\0pull.rebase\nfalse\0global\0pull.rebase\nfalse\0", "main"));
+        assert!(chose_how_to_pull("local\0pull.ff\nonly\0", "main"));
+        assert!(chose_how_to_pull("local\0branch.main.rebase\ntrue\0", "main"));
+        assert!(!chose_how_to_pull("local\0branch.other.rebase\ntrue\0", "main"));
     }
 
     #[test]

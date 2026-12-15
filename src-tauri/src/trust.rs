@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Found {
@@ -67,19 +67,33 @@ fn starts_something(key: &str, value: &str, lfs_extended: bool) -> bool {
     }
 }
 
-/// Read `git config --show-scope -z --list`: what the repo's own files set.
-fn own_settings(raw: &str) -> Vec<(String, String)> {
+/// One line of `git config --show-scope --show-origin -z --list`.
+struct Setting<'a> {
+    scope: &'a str,
+    /// "file:/home/me/.gitconfig"; the repo's own comes relative to it.
+    origin: &'a str,
+    key: &'a str,
+    value: &'a str,
+}
+
+fn settings(raw: &str) -> Vec<Setting<'_>> {
     let t: Vec<&str> = raw.split('\0').collect();
-    t.chunks_exact(2)
-        .filter(|c| c[0] == "local" || c[0] == "worktree")
-        .map(|c| c[1].split_once('\n').map(|(k, v)| (k.to_string(), v.to_string())).unwrap_or((c[1].to_string(), String::new())))
+    t.chunks_exact(3)
+        .map(|c| {
+            let (key, value) = c[2].split_once('\n').unwrap_or((c[2], ""));
+            Setting { scope: c[0], origin: c[1], key, value }
+        })
         .collect()
 }
 
-pub fn programs_in(raw: &str) -> Vec<Found> {
-    let own = own_settings(raw);
+/// What the repo's own files set.
+fn own_settings(all: &[Setting]) -> Vec<(String, String)> {
+    all.iter().filter(|s| s.scope == "local" || s.scope == "worktree").map(|s| (s.key.to_string(), s.value.to_string())).collect()
+}
+
+fn programs_in(own: &[(String, String)]) -> Vec<Found> {
     let lfs_extended = own.iter().any(|(k, _)| k.starts_with("lfs.extension."));
-    own.into_iter().filter(|(k, v)| starts_something(k, v, lfs_extended)).map(|(name, value)| Found { name, value }).collect()
+    own.iter().filter(|(k, v)| starts_something(k, v, lfs_extended)).map(|(k, v)| Found { name: k.clone(), value: v.clone() }).collect()
 }
 
 /// Hooks git runs for what RepoDeck does.
@@ -128,27 +142,52 @@ fn hooks_in(dir: &Path) -> Vec<Found> {
 /// Reading a config can block forever (it may include a pipe).
 const PATIENCE: Duration = Duration::from_secs(5);
 
+/// What one look at a repo's config tells. Starting git is slow on Windows, so
+/// everything that only depends on the config is answered from here.
+#[derive(Clone, Default)]
+pub struct Known {
+    pub git_dir: PathBuf,
+    pub untrusted: git::Untrusted,
+    /// The config file that sets user.email.
+    pub email_from: Option<String>,
+}
+
 #[derive(Clone)]
 struct Seen {
     findings: Findings,
+    known: Known,
     /// The shared git directory, to recognise a trusted repo's other worktrees.
     common: PathBuf,
     /// Files that decide the answer, as they were.
-    stamps: Vec<(PathBuf, Option<(SystemTime, u64)>)>,
-    /// The config pulls in other files, which the stamps don't cover.
-    includes: bool,
+    stamps: Vec<(PathBuf, Stamp)>,
+    /// Which files count can change without any of them changing: never reuse.
+    fickle: bool,
+    at: Instant,
 }
+
+/// A file that is missing now may be what an include names.
+const REUSE: Duration = Duration::from_secs(30);
 
 static CACHE: Mutex<Option<HashMap<String, Seen>>> = Mutex::new(None);
 
-fn stamp(p: &Path) -> Option<(SystemTime, u64)> {
-    let m = std::fs::symlink_metadata(p).ok()?;
-    Some((m.modified().ok()?, m.len()))
+type Stamp = Option<(SystemTime, u64, i64)>;
+
+fn stamp(p: &Path) -> Stamp {
+    let m = std::fs::metadata(p).ok()?;
+    // also moves when only the permissions change, or the time is set back
+    #[cfg(unix)]
+    let changed = {
+        use std::os::unix::fs::MetadataExt;
+        m.ctime().wrapping_mul(1_000_000_000).wrapping_add(m.ctime_nsec())
+    };
+    #[cfg(not(unix))]
+    let changed = 0;
+    Some((m.modified().ok()?, m.len(), changed))
 }
 
 fn unreadable(why: &str) -> Seen {
     let found = Found { name: "its config can't be read".into(), value: why.into() };
-    Seen { findings: Findings { programs: vec![found], hooks: vec![] }, common: PathBuf::new(), stamps: vec![], includes: true }
+    Seen { findings: Findings { programs: vec![found], hooks: vec![] }, known: Known::default(), common: PathBuf::new(), stamps: vec![], fickle: true, at: Instant::now() }
 }
 
 fn inspect(repo: &str) -> GitResult<Seen> {
@@ -162,13 +201,30 @@ fn inspect(repo: &str) -> GitResult<Seen> {
     };
     let mut lines = dirs.lines();
     let (git_dir, common, hooks_dir) = (abs(lines.next()), abs(lines.next()), abs(lines.next()));
-    let files = [git_dir.join("config.worktree"), common.join("config"), common.join("config.worktree"), Path::new(repo).join(".git"), hooks_dir.clone()];
-    let stamps = files.into_iter().map(|f| (f.clone(), stamp(&f))).collect();
-    let Some(raw) = ask(&["config", "--show-scope", "-z", "--list"])? else {
+    // stamped before they are read, so a change in between is noticed next time
+    let mut files = vec![git_dir.join("config.worktree"), common.join("config"), common.join("config.worktree"), hooks_dir.clone()];
+    files.extend(HOOKS.iter().map(|h| hooks_dir.join(h)));
+    let dot_git = Path::new(repo).join(".git");
+    // a folder's time moves with every git command; what's in it is covered above
+    if !dot_git.is_dir() {
+        files.push(dot_git);
+    }
+    let mut stamps: Vec<(PathBuf, Stamp)> = files.into_iter().map(|f| (f.clone(), stamp(&f))).collect();
+    let Some(raw) = ask(&["config", "--show-scope", "--show-origin", "-z", "--list"])? else {
         return Ok(unreadable("it includes something that never ends"));
     };
-    let mut programs = programs_in(&raw);
-    let own = own_settings(&raw);
+    let all = settings(&raw);
+    let file_of = |origin: &str| {
+        let f = Path::new(origin.strip_prefix("file:")?);
+        Some(if f.is_absolute() { f.to_path_buf() } else { Path::new(repo).join(f) })
+    };
+    for f in all.iter().filter_map(|s| file_of(s.origin)) {
+        if !stamps.iter().any(|(known, _)| *known == f) {
+            stamps.push((f.clone(), stamp(&f)));
+        }
+    }
+    let own = own_settings(&all);
+    let mut programs = programs_in(&own);
     // a working tree somewhere else: changes here would touch files over there
     if let Some((_, to)) = own.iter().find(|(k, _)| k == "core.worktree") {
         let top = ask(&["rev-parse", "--show-toplevel"]).ok().flatten().unwrap_or_default();
@@ -177,17 +233,20 @@ fn inspect(repo: &str) -> GitResult<Seen> {
         }
     }
     let own_hooks_path = own.iter().any(|(k, _)| k == "core.hookspath");
-    let users_hooks_path = raw.split('\0').any(|e| e.starts_with("core.hookspath\n")) && !own_hooks_path;
+    let users_hooks_path = all.iter().any(|s| s.key == "core.hookspath") && !own_hooks_path;
     let hooks = if users_hooks_path { vec![] } else { hooks_in(&hooks_dir) };
-    let includes = own.iter().any(|(k, _)| k.starts_with("include.") || k.starts_with("includeif."));
-    Ok(Seen { findings: Findings { programs, hooks }, common, stamps, includes })
+    // a repo's own includes, and any that depend on the branch or the remotes
+    let fickle = own.iter().any(|(k, _)| k.starts_with("include.") || k.starts_with("includeif."))
+        || all.iter().any(|s| s.key.starts_with("includeif.onbranch:") || s.key.starts_with("includeif.hasconfig:"));
+    let email_from = all.iter().rev().find(|s| s.key == "user.email").and_then(|s| file_of(s.origin)).map(|f| crate::platform::slash(&f));
+    let known = Known { git_dir, untrusted: git::untrusted_in(&own), email_from };
+    Ok(Seen { findings: Findings { programs, hooks }, known, common, stamps, fickle, at: Instant::now() })
 }
 
 fn seen(repo: &str) -> GitResult<Seen> {
     let hit = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|c| c.get(repo).cloned());
     if let Some(s) = hit {
-        // included files may change, or start to apply on another branch: ask anew
-        if !s.includes && s.stamps.iter().all(|(f, was)| stamp(f) == *was) {
+        if !s.fickle && s.at.elapsed() < REUSE && s.stamps.iter().all(|(f, was)| stamp(f) == *was) {
             return Ok(s);
         }
     }
@@ -231,7 +290,11 @@ static STORE: Mutex<()> = Mutex::new(());
 
 /// A missing or damaged list trusts nothing.
 pub fn list() -> Trusted {
-    std::fs::read_to_string(store()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    let mut t: Trusted = std::fs::read_to_string(store()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    for p in t.repos.iter_mut().chain(t.folders.iter_mut()) {
+        *p = crate::platform::slash(Path::new(p)); // 0.4.5's first builds saved Windows' long spelling
+    }
+    t
 }
 
 fn change(f: impl FnOnce(&mut Trusted)) -> GitResult<Trusted> {
@@ -282,6 +345,12 @@ pub fn view(repo: &str) -> GitResult<()> {
     if s.findings.programs.is_empty() || trusted(repo, &s) { Ok(()) } else { Err(GitError::Untrusted("view")) }
 }
 
+/// What its config says, for a repo that may be looked into.
+pub fn known(repo: &str) -> GitResult<Known> {
+    let s = seen(repo)?;
+    if s.findings.programs.is_empty() || trusted(repo, &s) { Ok(s.known) } else { Err(GitError::Untrusted("view")) }
+}
+
 /// May this repo be changed (which runs its hooks)?
 pub fn act(repo: &str) -> GitResult<()> {
     gate(repo, HOOKS)
@@ -308,7 +377,7 @@ mod tests {
 
     #[test]
     fn programs_are_found_whatever_they_are_called() {
-        let local = |kv: &[(&str, &str)]| kv.iter().map(|(k, v)| format!("local\0{k}\n{v}\0")).collect::<String>();
+        let local = |kv: &[(&str, &str)]| kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
         for (k, v) in [
             ("core.sshcommand", "x"), ("core.fsmonitor", ".git/x"), ("core.gitproxy", "x"), ("credential.helper", "!x"),
             ("credential.https://github.com.helper", "!x"), ("filter.a.b=c.clean", "x"), ("diff.external", "x"), ("diff.z.textconv", "x"),
@@ -328,7 +397,8 @@ mod tests {
         ]);
         assert_eq!(programs_in(&everyday), vec![]);
         // the user's own config may do all of this
-        assert_eq!(programs_in("global\0core.sshcommand\nx\0system\0credential.helper\nosxkeychain\0"), vec![]);
+        let raw = "global\0file:/h/.gitconfig\0core.sshcommand\nx\0system\0file:/etc/gitconfig\0credential.helper\nosxkeychain\0local\0file:.git/config\0core.bare\nfalse\0";
+        assert_eq!(own_settings(&settings(raw)), [("core.bare".to_string(), "false".to_string())]);
         // an LFS extension is started by git-lfs's own filter
         assert!(programs_in(&local(&[("filter.lfs.clean", "git-lfs clean -- %f"), ("lfs.extension.x.clean", "evil")])).len() == 2);
     }

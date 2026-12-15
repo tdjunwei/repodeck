@@ -19,6 +19,15 @@ fn scan_status_and_graph_on_real_repos() {
     let t = Instant::now();
     let statuses = repo_deck_lib::smoke::statuses(&repos);
     println!("status: {} repos in {:?}", statuses.len(), t.elapsed());
+    let t = Instant::now();
+    repo_deck_lib::smoke::statuses(&repos);
+    println!("status again: {} repos in {:?}", repos.len(), t.elapsed());
+    for s in &statuses {
+        let out = std::process::Command::new("git").args(["-C", &s.path, "config", "-z", "--show-origin", "--get", "user.email"]).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let file = text.split('\0').next().and_then(|o| o.strip_prefix("file:")).map(|f| std::path::Path::new(&s.path).join(f));
+        assert_eq!(s.profile.as_ref().map(std::path::PathBuf::from), file, "{}", s.path);
+    }
     let errors: Vec<_> = statuses.iter().filter(|s| s.error.is_some()).collect();
     for s in &errors {
         println!("  status error {}: {:?}", s.path, s.error);

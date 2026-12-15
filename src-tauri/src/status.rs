@@ -2,7 +2,9 @@
 //! `git status --porcelain=v2 --branch -z`.
 
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Mutex;
 
 use crate::git::{self, GitResult};
 
@@ -124,14 +126,9 @@ fn change(xy: &str, path: &str, orig: Option<String>, conflicted: bool) -> FileC
     }
 }
 
-/// Which config file supplies user.email here. `-z` keeps git from quoting
-/// non-ASCII paths; the repo's own config comes back as a relative ".git/config".
+/// Which config file supplies user.email here.
 pub(crate) fn profile_origin(repo: &str) -> Option<String> {
-    let out = git::run(repo, &["config", "-z", "--show-origin", "--get", "user.email"]).ok()?;
-    let origin = out.split('\0').next()?.strip_prefix("file:")?;
-    let path = Path::new(origin);
-    let abs = if path.is_absolute() { path.to_path_buf() } else { Path::new(repo).join(path) };
-    Some(crate::platform::slash(&abs))
+    crate::trust::known(repo).ok()?.email_from
 }
 
 /// The profile whose accounts this repo uses: where user.email comes from in
@@ -160,8 +157,7 @@ pub(crate) fn account_profile_with(repo: &str, global: &Path) -> Option<String> 
 }
 
 fn operation_in_progress(repo: &str) -> Option<String> {
-    let git_dir = git::run(repo, &["rev-parse", "--absolute-git-dir"]).ok()?;
-    let dir = Path::new(git_dir.trim());
+    let dir = crate::trust::known(repo).ok()?.git_dir;
     if dir.join("rebase-merge").exists() || dir.join("rebase-apply").exists() {
         Some("rebase".into())
     } else if dir.join("MERGE_HEAD").exists() {
@@ -242,11 +238,21 @@ fn read_status(repo: &str, max_new: usize) -> GitResult<(BranchInfo, Vec<FileCha
 
 type Collected = (BranchInfo, Vec<FileChange>, Option<String>, Option<i64>);
 
+/// When a commit was made. That never changes, so git is asked once.
+fn commit_time(repo: &str, oid: &str) -> Option<i64> {
+    static TIMES: Mutex<Option<HashMap<String, i64>>> = Mutex::new(None);
+    let times = || TIMES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = times().as_ref().and_then(|m| m.get(oid).copied()) {
+        return Some(t);
+    }
+    let t = git::run(repo, &["log", "-1", "--format=%ct", oid]).ok()?.trim().parse().ok()?;
+    times().get_or_insert_with(HashMap::new).insert(oid.to_string(), t);
+    Some(t)
+}
+
 fn collect(repo: &str) -> GitResult<Collected> {
     let (branch, files) = read_status(repo, MAX_NEW_FILES)?;
-    let last = git::run(repo, &["log", "-1", "--format=%ct"])
-        .ok()
-        .and_then(|s| s.trim().parse().ok());
+    let last = branch.oid.as_deref().filter(|o| !o.starts_with('(')).and_then(|oid| commit_time(repo, oid));
     Ok((branch, files, operation_in_progress(repo), last))
 }
 
