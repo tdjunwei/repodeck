@@ -5,91 +5,173 @@
   </picture>
 </p>
 
-# RepoDeck
+<h1 align="center">RepoDeck</h1>
 
-A lightweight GitKraken-style desktop app for managing many local git repos.
+<p align="center">
+  A lightweight GitKraken-style desktop app for managing many local git repos.<br>
+  macOS and Windows.
+</p>
 
-- **Overview**: every repo under the configured folders, with branch, changes, ahead/behind.
-- **Repo view**: commit graph, commit details, changed files and diffs (diff fills the window).
-- **Drag a branch onto another branch** for fast-forward, merge, rebase, push to its remote, reset, or a pull request.
-- **Basics**: fetch, pull, push, checkout, create/delete branches, open in VS Code / Terminal / Finder.
+<p align="center">
+  <a href="https://github.com/tdjunwei/repodeck/releases/latest"><strong>Download</strong></a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#using-repodeck">Guide</a> ·
+  <a href="#settings">Settings</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-Built with Tauri 2 (Rust) and Svelte 5. Git work is done by the system `git` binary, so
-`includeIf` identities, Keychain credentials, hooks and LFS behave exactly as in the terminal.
+<p align="center">
+  <a href="docs/media/repodeck-demo.mp4"><img src="docs/media/repodeck-demo.gif" alt="RepoDeck demo: open a repo, read a diff, commit, rebase by dragging a branch, view a pull request, open a profile" width="100%"></a>
+  <br><sub>Click for the full-quality video (42 seconds). The repos and people shown are made up.</sub>
+</p>
 
-## Accounts
+- **Every repo in one list**, with its branch, changes, and commits ahead or behind.
+- **Commit graph** with search, commit details and full-width diffs.
+- **Drag a branch onto another** to fast-forward, merge, rebase, push, reset or open a pull request.
+- **Commit panel** with staging, amend, and optional AI commit messages and reviews.
+- **Pull requests** on GitHub and merge requests on GitLab, without leaving the app.
+- **Profiles**: the right name, email and account for each folder.
+- **Agents**: see what Claude Code and Codex are doing in each worktree.
 
-Settings → Accounts connects GitHub, GitLab (gitlab.com or your own server), Bitbucket and Azure
-DevOps. Choose per account:
+Built with Tauri 2 (Rust) and Svelte 5. Git work is done by your own `git`, so `includeIf` identities,
+Keychain credentials, hooks and LFS behave exactly as in the terminal.
 
-- **Sign in with browser** (GitHub, GitLab): OAuth device flow. RepoDeck shows a short code, you
-  approve it on the real site. No client secret is shipped; the public client IDs are in
-  `src-tauri/src/accounts/providers.rs`.
-- **Use gh / glab**: RepoDeck asks your already signed-in CLI for credentials and never sees a token.
-- **Use token**: Bitbucket API token (Bitbucket Cloud has no secret-free browser sign-in), Azure DevOps
-  PAT, or a GitHub/GitLab token.
+<picture>
+  <source srcset="docs/media/overview.webp" media="(prefers-color-scheme: dark)">
+  <img src="docs/media/overview-light.webp" alt="The main window: repo list, branches, commit graph and commit details">
+</picture>
 
-Tokens live only in the macOS Keychain / Windows Credential Manager. Connected accounts are used to list repositories in the Clone
-dialog and for RepoDeck's own fetch, pull, push and clone: RepoDeck runs those commands with its own
-credential helper first and your usual helpers after it. Git in Terminal is unchanged. When several
-accounts are connected for one host, the repo's profile decides which one is used (Settings → Profiles,
-push accounts); without that RepoDeck falls back to your normal git credentials rather than guess.
+## Install
 
-## Hosting services
+You need `git` on your PATH. On Windows, install [Git for Windows](https://git-scm.com/download/win).
 
-Cloning, fetching, pulling and pushing work with any git remote. "Open pull request" opens the right
-page for GitHub, GitLab (including self-managed), Bitbucket and Azure DevOps; other hosts such as
-Gitea or Forgejo get a GitHub-style compare page. The Clone dialog can list your GitHub repositories
-through the GitHub CLI (`gh auth login`); for other services paste the clone URL.
+Download from the [latest release](https://github.com/tdjunwei/repodeck/releases/latest):
 
-## Updates
+| System | File |
+| --- | --- |
+| macOS (Apple silicon and Intel) | `RepoDeck_<version>_universal.dmg` |
+| Windows 10/11 | `RepoDeck_<version>_x64-setup.exe` (or the `.msi`) |
 
-RepoDeck checks GitHub Releases for a newer version a few seconds after start and offers
-"Install & restart". Settings → About checks on demand.
+The builds are not code-signed yet, so the first start needs one extra step:
 
-## Platforms
+- **macOS**: try to open the app once, then go to System Settings → Privacy & Security and click
+  **Open Anyway**. On macOS 14 and older, you can right-click the app and choose **Open** instead.
+- **Windows**: in the SmartScreen window, click **More info** → **Run anyway**.
 
-macOS (Apple silicon and Intel) and Windows 10/11. RepoDeck uses the `git` on your PATH, so install
-[Git for Windows](https://git-scm.com/download/win) on Windows. Secrets go to the macOS Keychain or the
-Windows Credential Manager. Builds are not code-signed yet: macOS asks once to open the app
-(right-click → Open), Windows SmartScreen may show "More info → Run anyway".
+RepoDeck checks for a new version shortly after it starts and offers **Install & restart**.
 
-## Develop
+## Quick start
 
-```bash
-pnpm install
-pnpm tauri dev
-```
+1. **Choose your folders.** On first start, click **Choose folders…** and pick the folders that hold your
+   repos, for example `~/code`. RepoDeck finds the repos inside, up to 3 levels deep.
+2. **Open a repo.** Click it in the list. Click its star to pin it to the top.
+3. **Connect an account** (optional). Go to Settings → Profiles, pick a profile, and click
+   **Sign in with browser** next to GitHub or GitLab. This is for pull requests and for listing your
+   repositories when you clone.
+4. **Set up AI** (optional). If Claude Code or Codex is installed and signed in, RepoDeck uses it.
+   Otherwise add an API key in Settings → AI.
 
-## Test
+## Using RepoDeck
 
-```bash
-pnpm test                                   # drop-menu logic (vitest)
-cd src-tauri && cargo test                  # parsers and graph layout
-cd src-tauri && cargo test --release --test real_repos -- --ignored --nocapture   # smoke test on local repos
-```
+### Find and group repos
 
-## Build
+Each repo shows its branch and, when there are any, `●` changed files, `↑` commits to push and `↓` commits
+to pull. Tick **Only with changes** to hide the rest, or group the list by folder, by profile, or into your
+own groups. **Clone**, **Init** and **Open** at the top add more repos. **Fetch all** fetches every repo.
 
-```bash
-pnpm tauri build --bundles app
-```
+### Read the history
 
-The app is written to `src-tauri/target/release/bundle/macos/RepoDeck.app`.
+Click a commit to see its message and files, then click a file to see its diff. Press `Esc` to go back.
+
+![A file's diff next to the commit's details](docs/media/diff.webp)
+
+- Press `⌘F` / `Ctrl+F` to search by message, author, SHA or date.
+- Right-click a commit to cherry-pick, revert, reset, tag, create a worktree or save it as a patch.
+
+### Work with branches
+
+Double-click a branch to check it out. Drag one branch onto another to see what you can do with the two.
+For example, check out `feature` and drag it onto `main` to merge `main` into `feature`, rebase `feature`
+onto `main`, or start a pull request from `feature` to `main`.
+
+![The menu shown after dropping a feature branch on main](docs/media/drag-menu.webp)
+
+### Commit
+
+Select the **// WIP** row to see your changes. Stage all of them, or tick the files you want, then write a
+message and commit. **& Push** commits and pushes in one go. **AI** drafts the message from the staged
+changes, and **AI review** checks them for problems.
+
+![The commit panel with staged files and an AI-drafted message](docs/media/commit.webp)
+
+### Pull requests
+
+The branch panel lists the repo's open pull requests (merge requests on GitLab). Click one to see its checks,
+files and conversation, and to comment, check it out, merge or close it. The **+** button creates a new one.
+
+![A pull request with its checks, files and conversation](docs/media/pull-request.webp)
+
+### Agents, stashes, worktrees and tags
+
+These have their own sections in the branch panel:
+
+- **Agents** shows the Claude Code and Codex sessions in each worktree: working, needs you, your turn or
+  ended. Start or resume one and it opens in your terminal.
+- **Stashes**: click one to see its changes, then pop, apply or delete it.
+- **Worktrees**: add, open or remove one.
+- **Tags & releases**: jump to a tag's commit or read the notes of a GitHub release.
+
+### Keyboard shortcuts
+
+| Action | macOS | Windows |
+| --- | --- | --- |
+| Search the history | `⌘F` | `Ctrl+F` |
+| Refresh | `⌘R` or `F5` | `Ctrl+R` or `F5` |
+| Show or hide the repo list | `⌘\` | `Ctrl+\` |
+| Settings | `⌘,` | `Ctrl+,` |
+| Close a diff or dialog | `Esc` | `Esc` |
 
 ## Settings
 
-On first run RepoDeck asks which folders to scan. Folders, scan depth and how many commits the
-graph loads can be changed later in Settings → Folders. They are stored in
-`~/Library/Application Support/dev.repodeck.app/settings.json`.
+Open Settings with the gear button.
 
-## Profiles
+### Folders
 
-A profile decides who commits in a folder: `user.name`, `user.email`, and optionally the username
-git uses for HTTPS pushes on each hosting service (GitHub, GitLab, Bitbucket, Azure DevOps, your own
-Gitea…). RepoDeck does not invent its own profile system: it manages git's
-own [`includeIf`](https://git-scm.com/docs/git-config#_conditional_includes) entries, so every
-profile also works in the terminal and for repos cloned later.
+![Settings, Folders tab](docs/media/settings-folders.webp)
+
+| Setting | What it does | Default |
+| --- | --- | --- |
+| Folders to scan | Where RepoDeck looks for repos | chosen on first start |
+| Scan depth | How many folder levels to search (1–6) | 3 |
+| Text size | Size of the text and interface (85–120%) | 100% |
+| Repo list shows | All repos, or only the current profile's | All repos |
+| Switch `gh` with the profile | Also changes the GitHub account `gh` uses in your terminal | off |
+| Authors' pictures | Loads them from GitHub and Gravatar, using a hash of each author's email | on |
+| Ask before discarding | Discarded changes can't be recovered | on |
+| Commits loaded in the graph | Raise it to see and search older history (100–20,000) | 1,500 |
+
+### Profiles
+
+A profile decides who you commit as in a folder, and which accounts RepoDeck uses there.
+
+![Settings, Profiles tab](docs/media/settings-profiles.webp)
+
+To keep work and personal repos apart:
+
+1. Click **+ New profile**.
+2. Enter the name and email for your commits.
+3. Add the folders it applies to, for example `~/code/work`. Every repo inside uses this profile,
+   including ones you clone later.
+4. Save, then connect the profile's accounts.
+
+The toolbar of each repo shows who you commit as. Click it to edit that profile.
+
+<details>
+<summary>How profiles are stored</summary>
+
+RepoDeck manages git's own
+[`includeIf`](https://git-scm.com/docs/git-config#_conditional_includes) entries, so profiles also work in
+the terminal:
 
 ```ini
 # ~/.gitconfig
@@ -106,13 +188,73 @@ profile also works in the terminal and for repos cloned later.
     username = your-work-gitlab
 ```
 
-In Settings → Profiles you can create, edit and remove profiles. RepoDeck:
+RepoDeck:
 
 - writes only through `git config`, and copies each file to `<file>.repodeck-bak` before changing it;
 - always adds the trailing `/` that `gitdir:` needs to match a folder;
 - shows other conditions (`onbranch:`, `gitdir/i:` …) read-only;
-- never reads, stores or asks for passwords or tokens. The first HTTPS push with a new account asks
-  for a username and personal access token in Terminal; the OS keychain remembers it.
+- shows the default identity from `~/.gitconfig` read-only.
 
-Each repo in the list shows its profile, and the toolbar shows who you commit as; click it to edit
-that profile.
+</details>
+
+### Accounts
+
+Accounts belong to a profile. Connect GitHub or GitLab (gitlab.com) in one of three ways:
+
+- **Sign in with browser**: RepoDeck shows a short code and you approve it on the real site.
+- **Use gh / glab**: RepoDeck uses the account already signed in to that command-line tool.
+- **Use token**: paste a personal access token.
+
+Tokens that RepoDeck saves are kept only in the macOS Keychain or Windows Credential Manager. RepoDeck uses
+your accounts for its own fetch, pull, push and clone. An account can also have its own **SSH key** for SSH
+remotes; your `~/.ssh/config` is not changed.
+
+Cloning, fetching, pulling and pushing work with any git remote, using your normal git credentials.
+
+### AI
+
+AI is optional and only makes suggestions: nothing is committed, pushed or posted until you press the button.
+
+![Settings, AI tab](docs/media/settings-ai.webp)
+
+- **Use**: Claude Code, Codex, or an Anthropic or OpenAI API key. *Automatic* takes the first one available.
+- **Model**: leave it empty for the provider's default. OpenAI needs a model name.
+- **AI per profile**: turn it off for a profile and nothing from its repos is sent.
+- **Also never send**: file patterns to leave out. Files such as `.env`, keys and certificates are always
+  left out.
+
+Click **Test** to check that it works.
+
+### Where settings are stored
+
+- macOS: `~/Library/Application Support/dev.repodeck.app/settings.json`
+- Windows: `%APPDATA%\dev.repodeck.app\settings.json`
+
+## Develop
+
+You need Node 22, pnpm 10, stable Rust and the
+[Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system.
+
+```bash
+pnpm install
+pnpm tauri dev
+```
+
+Run the checks:
+
+```bash
+pnpm check                                  # types
+pnpm test                                   # frontend logic (vitest)
+cd src-tauri && cargo test                  # parsers and graph layout
+cd src-tauri && cargo test --release --test real_repos -- --ignored --nocapture   # smoke test on local repos
+```
+
+Build the macOS app into `src-tauri/target/release/bundle/macos/RepoDeck.app`:
+
+```bash
+pnpm build:local
+```
+
+## License
+
+[MIT](LICENSE)
