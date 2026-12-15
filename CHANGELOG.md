@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.6 — 2026-12-15
 
 ### Added
 - RepoDeck speaks English, Simplified Chinese, Traditional Chinese, Japanese and Korean: the window, the
@@ -10,8 +10,8 @@
 
 ### Fixed
 - The card shown when hovering a commit opens again when you move from one commit to the next (since 0.4.5
-  it only did after leaving the list).
-  Near the window's right edge it now opens beside the pointer instead of under it.
+  it only did after leaving the list). Near the window's right edge it opens beside the pointer instead
+  of under it.
 - The settings fit a low window: they scroll instead of running off the screen.
 
 ## 0.4.5 — 2026-12-15
