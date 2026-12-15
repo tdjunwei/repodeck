@@ -11,6 +11,7 @@
   const COMMON_HOSTS = ["github.com", "gitlab.com", "bitbucket.org", "dev.azure.com"];
   import { app } from "./store.svelte";
   import AccountsPanel from "./AccountsPanel.svelte";
+  import { signIn } from "./signInNow";
 
   let { initialId, origin }: { initialId?: string; origin?: string } = $props();
 
@@ -57,10 +58,12 @@
     load(p);
   }
 
-  // open on the requested profile; when the repo's identity is not a profile, open on nothing
+  // open on the requested profile, or the one a browser sign-in waits for; when the repo's
+  // identity is not a profile, open on nothing
   untrack(() => {
-    const first = initialId ? app.profiles.find((p) => p.id === initialId) : origin ? undefined : app.profiles[0];
-    if (first) load(first);
+    const byId = (id?: string) => app.profiles.find((p) => p.id === id);
+    const first = initialId ? byId(initialId) : origin ? undefined : (byId(signIn.waiting?.profile.id) ?? app.profiles[0]);
+    if (first) select(first);
     else selectedId = null;
   });
 

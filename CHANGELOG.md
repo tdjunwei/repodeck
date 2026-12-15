@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- The code and the Cancel button of a browser sign-in are still there after you open another profile or
+  close the settings while it waits. When it is declined or runs out meanwhile, a message says so.
+
 ## 0.4.7 — 2026-12-15
 
 ### Added
