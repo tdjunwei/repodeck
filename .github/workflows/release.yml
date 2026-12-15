@@ -31,9 +31,32 @@ jobs:
     permissions:
       contents: read
 
-  # Nothing is built or published unless the checks pass on every platform
-  release:
+  # Nothing is built unless the checks pass on every platform.
+  # One draft for both builds to upload to; a re-run picks up the same draft.
+  draft:
     needs: [version, ci]
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.draft.outputs.id }}
+    steps:
+      - id: draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! is_draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+              --title "RepoDeck $GITHUB_REF_NAME" --notes "See CHANGELOG.md for what changed."
+          elif [ "$is_draft" != "true" ]; then
+            echo "$GITHUB_REF_NAME is already published"
+            exit 1
+          fi
+          id=$(gh release view "$GITHUB_REF_NAME" --json databaseId --jq .databaseId)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: draft
     strategy:
       fail-fast: false
       matrix:
@@ -70,10 +93,32 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "RepoDeck ${{ github.ref_name }}"
+          releaseId: ${{ needs.draft.outputs.id }}
+          # shown as the notes in latest.json
           releaseBody: "See CHANGELOG.md for what changed."
-          releaseDraft: false
           # Windows updates install through the NSIS setup.exe (per-user, no admin prompt)
           updaterJsonPreferNsis: true
           args: ${{ matrix.args }}
+
+  # Runs only when every platform was built and uploaded; until then the release stays a draft
+  publish:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish when every platform is there
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          assets=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
+          for ext in .dmg .app.tar.gz -setup.exe .msi; do
+            grep -q -- "${ext//./\\.}\$" <<< "$assets" || { echo "No $ext file in the release"; exit 1; }
+          done
+          # both builds write latest.json, so make sure neither one's entries got lost
+          gh release download "$GITHUB_REF_NAME" --pattern latest.json --output latest.json
+          for platform in darwin-aarch64 darwin-x86_64 windows-x86_64; do
+            jq -e --arg p "$platform" '.platforms[$p] | .url and .signature' latest.json > /dev/null \
+              || { echo "latest.json has no $platform"; exit 1; }
+          done
+          gh release edit "$GITHUB_REF_NAME" --draft=false
