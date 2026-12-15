@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t, dateTime } from "./i18n/index.svelte";
-  import { ask } from "./dialog";
+  import { ask } from "./dialog.svelte";
   // One pull request: description, checks, files, conversation and actions.
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { api, errorText, type PullDetail } from "./api";
@@ -21,7 +21,7 @@
   let pr = $state<PullDetail | null>(null);
   const site = $derived(siteOf(path));
   const ref = $derived(refOf(site, number));
-  let error = $state<string | null>(null);
+  let error = $state<unknown>(null); // as it came, so it follows the language
   let busy = $state<string | null>(null);
   let method = $state("merge");
   let reply = $state("");
@@ -57,7 +57,7 @@
       pr = got;
       if (!got.mergeMethods.includes(method)) method = got.mergeMethods[0] ?? "merge";
     } catch (e) {
-      error = errorText(e);
+      error = e;
     }
   }
   $effect(() => {
@@ -141,7 +141,7 @@
   </div>
 
   {#if error}
-    <div class="error">{error}</div>
+    <div class="error">{errorText(error)}</div>
   {:else if !pr}
     <div class="muted small">{t("common.loading")}</div>
   {:else}

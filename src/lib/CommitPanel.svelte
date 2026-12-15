@@ -6,7 +6,7 @@
 <script lang="ts">
   import { t } from "./i18n/index.svelte";
   import Rich from "./Rich.svelte";
-  import { ask } from "./dialog";
+  import { ask } from "./dialog.svelte";
   import FileList from "./FileList.svelte";
   import FileViewControls from "./FileViewControls.svelte";
   import { ui } from "./ui.svelte";

@@ -10,6 +10,8 @@
   import SettingsDialog from "#lib/SettingsDialog.svelte";
   import DivergedDialog from "#lib/DivergedDialog.svelte";
   import TrustQuestion from "#lib/TrustQuestion.svelte";
+  import ConfirmDialog from "#lib/ConfirmDialog.svelte";
+  import { asking } from "#lib/dialog.svelte.ts";
   import Splitter from "#lib/Splitter.svelte";
   import { ui } from "#lib/ui.svelte.ts";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -55,9 +57,17 @@
     };
   });
 
+  const watched = $derived(app.selected && !isUntrusted(app.statuses[app.selected]?.error) ? app.selected : null);
   $effect(() => {
-    const p = app.selected;
-    if (p && !isUntrusted(app.statuses[p]?.error)) api.watchRepo(p).catch(() => {}); // without a watch, focus and Refresh still update
+    const p = watched;
+    if (!p) return;
+    // It wasn't watched until now: read what changed meanwhile, once nothing more can be missed.
+    api
+      .watchRepo(p)
+      .catch(() => {}) // without a watch, focus and Refresh still update
+      .then(() => {
+        if (p === app.selected) return app.refreshOne(p);
+      });
   });
 
   function onFocus() {
@@ -177,12 +187,16 @@
   <DivergedDialog {...app.diverged} onclose={() => (app.diverged = null)} />
 {/if}
 
+{#if asking.now}
+  {#key asking.now}<ConfirmDialog question={asking.now} />{/key}
+{/if}
+
 {#if app.update}
   <div class="update">
     <div>
       <Rich k="main.available" args={{ version: app.update.version }} />
       {#if app.updateState === "downloading"}<span class="muted">{t("main.downloading", { percent: app.updateProgress })}</span>{/if}
-      {#if app.updateState === "error" && app.updateMessage}<div class="err">{app.updateMessage}</div>{/if}
+      {#if app.updateState === "error" && app.updateMessage}<div class="err">{app.updateMessage()}</div>{/if}
     </div>
     <button class="primary" onclick={() => app.installUpdate()} disabled={app.updateState === "downloading"}>
       {t("main.install")}

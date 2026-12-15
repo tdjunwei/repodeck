@@ -203,7 +203,7 @@
             <button class="primary" onclick={() => app.installUpdate()}>{t("settings.install", { version: app.update.version })}</button>
           {/if}
         </div>
-        {#if app.updateMessage}<p class="label">{app.updateMessage}</p>{/if}
+        {#if app.updateMessage}<p class="label">{app.updateMessage()}</p>{/if}
       </div>
     {/if}
   </div>
@@ -277,6 +277,13 @@
     border-radius: 6px;
     font-family: var(--mono);
     font-size: 12px;
+  }
+  .root span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .root button {
+    flex: none;
   }
   input[type="number"] {
     width: 120px;

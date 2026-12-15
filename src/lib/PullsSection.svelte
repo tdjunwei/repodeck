@@ -1,6 +1,6 @@
 <script lang="ts" module>
   // last answer per repo: shown at once while a fresh one loads quietly
-  const cache = new Map<string, { list: import("./api").PullSummary[]; error: string | null }>();
+  const cache = new Map<string, { list: import("./api").PullSummary[]; error: unknown }>();
 </script>
 
 <script lang="ts">
@@ -30,15 +30,15 @@
   } = $props();
 
   let list = $state<PullSummary[]>([]);
-  let error = $state<string | null>(null);
+  let error = $state<unknown>(null); // as it came, so it follows the language
   let loaded = $state(false);
 
   async function load(p: string) {
-    let next: { list: PullSummary[]; error: string | null };
+    let next: { list: PullSummary[]; error: unknown };
     try {
       next = { list: await api.prList(p), error: null };
     } catch (e) {
-      next = { list: [], error: errorText(e) };
+      next = { list: [], error: e };
     }
     cache.set(p, next);
     if (p !== path) return;
@@ -86,7 +86,7 @@
 {#if !closed}
   <div class="sec-body">
   {#if error}
-    <div class="note">{error}</div>
+    <div class="note">{errorText(error)}</div>
   {:else if !shown.length}
     <!-- same height while loading and when empty, so nothing below jumps -->
     <div class="note">{loaded ? (filter ? t("pulls.noMatch", { noun: nounOf(site) }) : t("pulls.empty", { noun: nounOf(site) })) : t("pulls.loading", { noun: nounOf(site) })}</div>
@@ -115,7 +115,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 9px 12px 5px;
+    padding: 9px 6px 5px 12px; /* a button follows */
     color: var(--muted);
     cursor: pointer;
     font-size: 11px;

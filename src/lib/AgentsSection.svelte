@@ -183,7 +183,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 9px 12px 5px;
+    padding: 9px 6px 5px 12px; /* a button follows */
     color: var(--muted);
     cursor: pointer;
     font-size: 11px;

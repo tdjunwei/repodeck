@@ -14,7 +14,7 @@
   }: { path: string; issueKey: string; onbranch: (name: string) => void; onclose: () => void } = $props();
 
   let issue = $state<JiraIssue | null>(null);
-  let error = $state<string | null>(null);
+  let error = $state<unknown>(null); // as it came, so it follows the language
 
   $effect(() => {
     const k = issueKey;
@@ -23,7 +23,7 @@
     error = null;
     api.jiraIssue(p, k).then(
       (i) => k === issueKey && (issue = i),
-      (e) => k === issueKey && (error = errorText(e)),
+      (e) => k === issueKey && (error = e),
     );
   });
 
@@ -39,7 +39,7 @@
   </div>
 
   {#if error}
-    <div class="error">{error}</div>
+    <div class="error">{errorText(error)}</div>
   {:else if !issue}
     <div class="muted small">{t("common.loading")}</div>
   {:else}

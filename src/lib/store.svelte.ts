@@ -38,7 +38,7 @@ class AppStore {
   update = $state<{ version: string; notes?: string; handle: Update } | null>(null);
   updateState = $state<"idle" | "checking" | "downloading" | "error">("idle");
   updateProgress = $state(0);
-  updateMessage = $state<string | null>(null);
+  updateMessage = $state<(() => string) | null>(null);
   /** Settings dialog: which tab, and which profile to select. */
   settingsOpen = $state<{ tab: "folders" | "profiles" | "ai" | "about"; profileId?: string; origin?: string } | null>(null);
 
@@ -113,10 +113,10 @@ class AppStore {
       const u = await check();
       this.update = u ? { version: u.version, notes: u.body ?? undefined, handle: u } : null;
       this.updateState = "idle";
-      if (!u && !silent) this.updateMessage = t("update.latest");
+      if (!u && !silent) this.updateMessage = () => t("update.latest");
     } catch (e) {
       this.updateState = silent ? "idle" : "error";
-      if (!silent) this.updateMessage = t("update.cantCheck", { error: errorText(e) });
+      if (!silent) this.updateMessage = () => t("update.cantCheck", { error: errorText(e) });
     }
   }
 
@@ -137,7 +137,7 @@ class AppStore {
       await relaunch();
     } catch (e) {
       this.updateState = "error";
-      this.updateMessage = t("update.failed", { error: errorText(e) });
+      this.updateMessage = () => t("update.failed", { error: errorText(e) });
     }
   }
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t, backendText } from "./i18n/index.svelte";
   import Rich from "./Rich.svelte";
-  import { ask } from "./dialog";
+  import { ask } from "./dialog.svelte";
   // SSH key of one connected account (GitHub / GitLab): generate, use an existing one, add it to the account.
   import { open } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";

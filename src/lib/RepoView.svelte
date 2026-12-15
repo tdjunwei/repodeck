@@ -5,7 +5,7 @@
 
 <script lang="ts">
   import { t } from "./i18n/index.svelte";
-  import { ask } from "./dialog";
+  import { ask } from "./dialog.svelte";
   import { tick, untrack } from "svelte";
   import { authorsOf, emptyFilter, isActive, matcher, type HistoryFilter } from "./historyFilter";
   import { fileManagerName, operationName, profileName } from "./names";
@@ -52,6 +52,7 @@
   import { HoverIntent } from "./hoverIntent";
   import type { Release, Stash, Tag } from "./api";
   import { stashAction } from "./stashActions";
+  import { shortcut } from "./platform";
   import { nounOf, siteOf } from "./site.svelte";
 
   let props: { path: string } = $props();
@@ -69,7 +70,7 @@
   let graph = $state<Graph | null>(null);
   let identity = $state<Identity | null>(null);
   let branches = $state<Branch[]>([]);
-  let loadError = $state<string | null>(null);
+  let loadError = $state<unknown>(null); // as it came, so it follows the language
   let loading = $state(false);
 
   // selection: "WIP" or a commit sha
@@ -254,7 +255,7 @@
       if (selected && selected !== "WIP" && !g.rows.some((r) => r.commit.sha === selected)) selected = null;
       if (!selected) selected = wipCount ? "WIP" : (g.rows[0]?.commit.sha ?? null);
     } catch (e) {
-      if (mine === loads) loadError = errorText(e);
+      if (mine === loads) loadError = e;
     } finally {
       if (mine === loads) loading = false;
     }
@@ -702,7 +703,7 @@
         run: () => openNewPull(defaultBase(), remote),
       });
     }
-    items.push({ separator: true }, { label: t("repo.copyBranch"), hint: "⌘C / Ctrl+C", run: () => copyBranchName(ref.name) });
+    items.push({ separator: true }, { label: t("repo.copyBranch"), hint: shortcut("C"), run: () => copyBranchName(ref.name) });
     if (!ref.remote && !isHead) {
       items.push({
         label: t("action.delete", { name: ref.name }),
@@ -999,7 +1000,7 @@
       <button onclick={popNow} disabled={!!busy || !stashCount} title={t("repo.popTip")}
         ><Icon name="pop" /> <span class="lbl">{t("repo.pop")}</span></button
       >
-      <button onclick={openFind} class:on={findOpen} title={t("repo.searchTip")}
+      <button onclick={openFind} class:on={findOpen} title={t("repo.searchTip", { key: shortcut("F") })}
         ><Icon name="search" /> <span class="lbl">{t("repo.search")}</span></button
       >
       <span class="divider"></span>
@@ -1192,7 +1193,7 @@
       </div>
       </div>
       {#if loadError}
-        <div class="note error">{loadError}</div>
+        <div class="note error">{errorText(loadError)}</div>
       {:else if loading && !graph}
         <div class="note late">{t("repo.loadingHistory")}</div>
       {/if}

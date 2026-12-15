@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "./i18n/index.svelte";
-  import { ask } from "./dialog";
+  import { ask } from "./dialog.svelte";
   // Stashes and worktrees of the repo, in the branch panel.
   import { api, errorText, relativeTime, type Stash, type Worktree } from "./api";
   import { app } from "./store.svelte";

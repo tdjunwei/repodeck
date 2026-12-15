@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "./i18n/index.svelte";
   import Rich from "./Rich.svelte";
-  import { ask } from "./dialog";
+  import { ask } from "./dialog.svelte";
   import { profileName } from "./names";
   import { toSlash } from "./platform";
   import { open } from "@tauri-apps/plugin-dialog";

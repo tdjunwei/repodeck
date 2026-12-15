@@ -39,15 +39,18 @@
   }
 }
 
-/* Chinese, Japanese and Korean share characters that each draws its own way */
+/* Chinese, Japanese and Korean share characters that each draws its own way. Windows'
+   monospace font for Simplified Chinese and Japanese is an old one, so code names another. */
 :root:lang(zh-Hans) {
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --mono: "SF Mono", Menlo, Consolas, "Microsoft YaHei UI", monospace;
 }
 :root:lang(zh-Hant) {
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Segoe UI", "Microsoft JhengHei UI", sans-serif;
 }
 :root:lang(ja) {
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans", "Segoe UI", "Yu Gothic UI", sans-serif;
+  --mono: "SF Mono", Menlo, Consolas, "Yu Gothic UI", monospace;
 }
 :root:lang(ko) {
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "Segoe UI", "Malgun Gothic", sans-serif;

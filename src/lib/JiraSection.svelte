@@ -1,6 +1,6 @@
 <script lang="ts" module>
   // last answer per repo: shown at once while a fresh one loads quietly
-  const cache = new Map<string, { connected: boolean; list: import("./api").JiraIssue[]; error: string | null }>();
+  const cache = new Map<string, { connected: boolean; list: import("./api").JiraIssue[]; error: unknown }>();
 </script>
 
 <script lang="ts">
@@ -30,16 +30,16 @@
 
   let connected = $state(false);
   let list = $state<JiraIssue[]>([]);
-  let error = $state<string | null>(null);
+  let error = $state<unknown>(null); // as it came, so it follows the language
   let loaded = $state(false);
 
   async function load(p: string) {
-    let next: { connected: boolean; list: JiraIssue[]; error: string | null };
+    let next: { connected: boolean; list: JiraIssue[]; error: unknown };
     try {
       const r = await api.jiraMyIssues(p);
       next = { connected: r.connected, list: r.issues, error: null };
     } catch (e) {
-      next = { connected: true, list: [], error: errorText(e) };
+      next = { connected: true, list: [], error: e };
     }
     cache.set(p, next);
     if (p !== path) return;
@@ -93,7 +93,7 @@
         </button>
       {/if}
       {#if error}
-        <div class="note">{error}</div>
+        <div class="note">{errorText(error)}</div>
       {:else if !shown.length}
         <div class="note">{loaded ? (filter ? t("jira.noMatch") : t("jira.empty")) : t("jira.loading")}</div>
       {/if}

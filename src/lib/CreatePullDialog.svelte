@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "./i18n/index.svelte";
-  import { ask } from "./dialog";
+  import { ask } from "./dialog.svelte";
   import { nounOf, refOf, siteOf } from "./site.svelte";
   // Create a pull request (merge request on GitLab); a branch that was never pushed is pushed first.
   import { openUrl } from "@tauri-apps/plugin-opener";

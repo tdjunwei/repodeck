@@ -12,7 +12,8 @@ export interface Layout {
   detailW: number;
 }
 
-const DEFAULTS: Layout = { sidebarW: 270, branchesW: 200, refsW: 180, graphW: 160, detailW: 380 };
+// branchesW: "PULL REQUESTS" and "MERGE REQUESTS" fit with their count and button
+const DEFAULTS: Layout = { sidebarW: 270, branchesW: 236, refsW: 180, graphW: 160, detailW: 380 };
 
 function read(): { layout?: Partial<Layout>; collapsed?: Record<string, boolean>; fileView?: FileView; fileSort?: FileSort } {
   try {
@@ -22,8 +23,14 @@ function read(): { layout?: Partial<Layout>; collapsed?: Record<string, boolean>
   }
 }
 
+/** The saved widths; one that is still the old default (up to 0.4.7) gets the new one. */
+function savedLayout(): Partial<Layout> {
+  const { branchesW, ...rest } = read().layout ?? {};
+  return branchesW === undefined || branchesW === 200 ? rest : { ...rest, branchesW };
+}
+
 class UiState {
-  layout = $state<Layout>({ ...DEFAULTS, ...read().layout });
+  layout = $state<Layout>({ ...DEFAULTS, ...savedLayout() });
   collapsed = $state<Record<string, boolean>>(read().collapsed ?? {});
   /** The repo list folded into a narrow strip of icons. */
   rail = $state<boolean>(!!(read() as { rail?: boolean }).rail);

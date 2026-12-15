@@ -1,11 +1,12 @@
 <script lang="ts">
   import { t } from "./i18n/index.svelte";
-  import { ask } from "./dialog";
+  import { ask } from "./dialog.svelte";
   import { fileManagerName, operationName, profileName } from "./names";
   import { toSlash } from "./platform";
   import { open } from "@tauri-apps/plugin-dialog";
   import { app } from "./store.svelte";
   import { ui } from "./ui.svelte";
+  import { shortcut } from "./platform";
   import { changeCount, api, errorText, isUntrusted, type RepoStatus } from "./api";
   import { shortName, buildGroups, orderBy, type GroupMode, type RepoGroup } from "./grouping";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
@@ -309,7 +310,7 @@
 
 {#if ui.railShown}
   <aside class="rail">
-    <button class="r-btn toggle-side" onclick={() => ui.toggleRail()} title={t("sidebar.showTip")} aria-label={t("sidebar.show")}
+    <button class="r-btn toggle-side" onclick={() => ui.toggleRail()} title={t("sidebar.showTip", { key: shortcut("\\") })} aria-label={t("sidebar.show")}
       ><Icon name="sidebar" size={18} /></button
     >
     <button
@@ -354,11 +355,11 @@
     <button class="r-btn" onclick={() => (dialog = "clone")} title={t("sidebar.clone")}><Icon name="clone" size={17} /></button>
     <button class="r-btn" onclick={() => (dialog = "init")} title={t("sidebar.init")}><Icon name="plus" size={17} /></button>
     <button class="r-btn" onclick={browse} title={t("sidebar.open")}><Icon name="open" size={17} /></button>
-    <button class="r-btn" onclick={() => app.refreshAll(true)} title={t("sidebar.refreshTip")}
+    <button class="r-btn" onclick={() => app.refreshAll(true)} title={t("sidebar.refreshTip", { key: shortcut("R") })}
       ><span class:spin={app.refreshing}><Icon name="refresh" size={17} /></span></button
     >
     <button class="r-btn" onclick={() => app.fetchAll()} title={t("sidebar.fetchAllTip")}><Icon name="fetch" size={17} /></button>
-    <button class="r-btn" onclick={onsettings} title={t("sidebar.settingsTip")}><Icon name="gear" size={17} /></button>
+    <button class="r-btn" onclick={onsettings} title={t("sidebar.settingsTip", { key: shortcut(",") })}><Icon name="gear" size={17} /></button>
     <div class="r-sep"></div>
     {#if peek}
       {@const ps = app.statuses[peek.path]}
@@ -401,7 +402,7 @@
   <div class="top">
     <div class="bar">
       <span class="bar-title">{t("sidebar.title")}</span>
-      <button class="toggle-side" onclick={() => ui.toggleRail()} title={t("sidebar.hideTip")} aria-label={t("sidebar.hide")}
+      <button class="toggle-side" onclick={() => ui.toggleRail()} title={t("sidebar.hideTip", { key: shortcut("\\") })} aria-label={t("sidebar.hide")}
         ><Icon name="sidebar" size={17} /></button
       >
     </div>
@@ -426,11 +427,11 @@
     </div>
     <input class="search" placeholder={t("sidebar.filter")} bind:value={query} />
     <div class="row">
-      <button onclick={() => app.refreshAll(true)} disabled={app.refreshing} title={t("sidebar.refreshLongTip")}>
+      <button onclick={() => app.refreshAll(true)} disabled={app.refreshing} title={t("sidebar.refreshLongTip", { key: shortcut("R") })}>
         <span class:spin={app.refreshing}><Icon name="refresh" /></span> {t("sidebar.refresh")}
       </button>
       <button onclick={() => app.fetchAll()} title={t("sidebar.fetchAllLongTip")}><Icon name="fetch" /> {t("sidebar.fetchAll")}</button>
-      <button class="gear" onclick={onsettings} title={t("sidebar.settingsTip")} aria-label={t("common.settings")}><Icon name="gear" size={18} /></button>
+      <button class="gear" onclick={onsettings} title={t("sidebar.settingsTip", { key: shortcut(",") })} aria-label={t("common.settings")}><Icon name="gear" size={18} /></button>
     </div>
     <div class="filters">
       <label class="toggle">

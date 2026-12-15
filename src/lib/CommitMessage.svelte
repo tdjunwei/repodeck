@@ -20,7 +20,7 @@
   let body = $state("");
   let info = $state<{ after: number; pushed: boolean; blocked: string | null } | null>(null);
   let busy = $state<"save" | "ai" | null>(null);
-  let error = $state<string | null>(null);
+  let error = $state<unknown>(null); // as it came, so it follows the language
   let aiSent = $state<AiSent | null>(null);
 
   // entering edit mode (from here or the commit's menu) loads the message and what it would change
@@ -68,7 +68,7 @@
       app.toast("success", t("message.changed"));
       ondone();
     } catch (e) {
-      error = errorText(e);
+      error = e;
     } finally {
       busy = null;
     }
@@ -85,7 +85,7 @@
       body = d.body;
       aiSent = d.sent;
     } catch (e) {
-      error = errorText(e);
+      error = e;
     } finally {
       busy = null;
     }
@@ -122,7 +122,7 @@
         {#if info.pushed}<span class="warn">{" "}{t("message.pushed")}</span>{/if}
       </div>
     {/if}
-    {#if error}<div class="error">{error}</div>{/if}
+    {#if error}<div class="error">{errorText(error)}</div>{/if}
     <div class="buttons">
       <button class="update" onclick={save} disabled={!!busy || !summary.trim() || !!info?.blocked}
         >{busy === "save" ? t("message.updating") : t("message.update")}</button

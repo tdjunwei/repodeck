@@ -1,7 +1,7 @@
 // Pop / apply / delete a stash, with the question before deleting. Shared by
 // the branch panel and the stash detail.
 import { t } from "./i18n/index.svelte";
-import { ask } from "./dialog";
+import { ask } from "./dialog.svelte";
 import { api, errorText, type Stash } from "./api";
 import { app } from "./store.svelte";
 

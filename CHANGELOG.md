@@ -2,9 +2,19 @@
 
 ## Unreleased
 
+### Changed
+- Questions such as "Discard the changes?" are asked in RepoDeck's own window. When something could be lost,
+  Enter means no; the system's question box took it for yes.
+- The branch panel starts a little wider, so its section titles fit. A width you set yourself stays.
+
 ### Fixed
 - The code and the Cancel button of a browser sign-in are still there after you open another profile or
-  close the settings while it waits, from the moment you start it. When it is declined or runs out meanwhile, a message says so.
+  close the settings while it waits, from the moment you start it. When it is declined or runs out
+  meanwhile, a message says so.
+- Opening a repo shows what other programs changed in it while another one was open.
+- Error messages on screen follow when you change the language.
+- A long folder path no longer pushes **Remove** out of the settings.
+- Windows: tips show Ctrl instead of ⌘, and Chinese and Japanese text in diffs uses a modern font.
 
 ## 0.4.7 — 2026-12-15
 

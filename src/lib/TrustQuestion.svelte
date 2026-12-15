@@ -17,13 +17,13 @@
   const name = $derived(path.split("/").pop());
   const parent = $derived(path.split("/").slice(0, -1).join("/"));
   let found = $state<TrustFindings | null>(null);
-  let error = $state<string | null>(null);
+  let error = $state<unknown>(null); // as it came, so it follows the language
   let busy = $state(false);
 
   $effect(() => {
     api.trustFindings(path).then(
       (f) => (found = f),
-      (e) => (error = errorText(e)),
+      (e) => (error = e),
     );
   });
 
@@ -34,7 +34,7 @@
       await api.trustAdd(folder ? parent : path, folder);
       onanswer(true);
     } catch (e) {
-      error = errorText(e);
+      error = e;
     } finally {
       busy = false;
     }
@@ -58,7 +58,7 @@
     </div>
   {/if}
   <p class="muted">{t("trust.advice")}</p>
-  {#if error}<p class="error">{error}</p>{/if}
+  {#if error}<p class="error">{errorText(error)}</p>{/if}
   <div class="actions">
     {#if !view}<button onclick={() => onanswer(false)} disabled={busy}>{t("common.cancel")}</button>{/if}
     {#if parent}<button onclick={() => trust(true)} disabled={busy} title={parent}>{t("trust.folder", { folder: parent.split("/").pop() ?? parent })}</button>{/if}
