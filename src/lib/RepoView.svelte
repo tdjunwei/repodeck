@@ -208,6 +208,8 @@
   const status = $derived(app.statuses[path]);
   const head = $derived(status?.branch.head ?? null);
   const wipCount = $derived(changeCount(status));
+  /** The checked-out branch. The status knows a switch first; the list follows a moment later. */
+  const isCurrent = (b: Branch) => (status && !status.error ? !b.remote && b.name === head : b.isHead);
   const busy = $derived(app.busy[path]);
 
   const localNames = $derived(new Set(branches.filter((b) => !b.remote).map((b) => b.name)));
@@ -247,11 +249,13 @@
     loadError = null;
     const limit = app.settings?.graphLimit ?? 1500;
     try {
-      const [g, b, id] = await Promise.all([api.loadGraph(path, limit), api.listBranches(path), api.identity(path)]);
+      // who commits here takes longest to find out, and nothing else waits for it
+      const who = api.identity(path);
+      who.then((id) => mine === loads && (identity = id)).catch(() => {}); // the rest says what is wrong
+      const [g, b] = await Promise.all([api.loadGraph(path, limit), api.listBranches(path)]);
       if (mine !== loads) return;
       graph = g;
       branches = b;
-      identity = id;
       if (selected && selected !== "WIP" && !g.rows.some((r) => r.commit.sha === selected)) selected = null;
       if (!selected) selected = wipCount ? "WIP" : (g.rows[0]?.commit.sha ?? null);
     } catch (e) {
@@ -925,28 +929,29 @@
 
 {#snippet branchRow(b: Branch, prefix: string, nested: boolean)}
   {@const ref = refOfBranch(b)}
+  {@const current = isCurrent(b)}
   <div
     class="branch"
     class:nested
-    class:head={b.isHead}
+    class:head={current}
     class:drop={hoverTarget === refKey(ref)}
     class:switching={switching === refKey(ref)}
-    class:arrived={b.isHead && arrived === b.name}
-    aria-current={b.isHead ? "true" : undefined}
+    class:arrived={current && arrived === b.name}
+    aria-current={current ? "true" : undefined}
     data-ref={JSON.stringify(ref)}
     role="button"
     tabindex="0"
     onpointerdown={(e) => startDrag(e, ref)}
     onmousedown={noTextSelect}
     onclick={() => scrollToSha(b.sha)}
-    ondblclick={() => !b.isHead && checkoutRef(ref)}
+    ondblclick={() => checkoutRef(ref)}
     oncontextmenu={(e) => branchMenu(e, ref)}
     onkeydown={(e) => onBranchKey(e, b)}
     title={`${b.name}\n${t("repo.branchTip")}`}
   >
-    {#if b.isHead}<span class="here" aria-hidden="true"></span>{/if}
+    {#if current}<span class="here" aria-hidden="true"></span>{/if}
     <span class="bname">{b.name.slice(prefix.length)}</span>
-    {#if b.isHead}<span class="here-tag">{t("repo.current")}</span>{/if}
+    {#if current}<span class="here-tag">{t("repo.current")}</span>{/if}
     {#if b.track}<span class="track">{b.track.replace(/[[\]]/g, "").replace("ahead ", "↑").replace("behind ", "↓").replace("gone", t("repo.gone"))}</span>{/if}
   </div>
 {/snippet}

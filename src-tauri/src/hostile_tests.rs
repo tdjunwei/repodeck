@@ -288,6 +288,13 @@ fn a_config_that_never_ends_doesnt_hold_up_the_list() {
     let e = crate::status::repo_status(&b.path()).error.unwrap_or_default();
     assert!(e.contains("REPODECK_UNTRUSTED"), "{e}");
     assert!(t.elapsed().as_secs() < 30, "{:?}", t.elapsed());
+    // and not again each time the list is refreshed
+    let t = std::time::Instant::now();
+    assert!(crate::status::repo_status(&b.path()).error.unwrap_or_default().contains("REPODECK_UNTRUSTED"));
+    assert!(t.elapsed().as_secs() < 2, "{:?}", t.elapsed());
+    // but as soon as its config is mended
+    std::fs::write(&cfg, text).unwrap();
+    assert_eq!(crate::status::repo_status(&b.path()).error, None);
 }
 
 #[test]

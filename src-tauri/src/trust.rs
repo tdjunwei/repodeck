@@ -139,8 +139,9 @@ fn hooks_in(dir: &Path) -> Vec<Found> {
 
 // ---------------------------------------------------------------- looking, carefully
 
-/// Reading a config can block forever (it may include a pipe).
-const PATIENCE: Duration = Duration::from_secs(5);
+/// Reading a config can block forever (it may include a pipe). Long enough for
+/// git to start on a very busy computer: a repo that isn't read in time asks to be trusted.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 /// What one look at a repo's config tells. Starting git is slow on Windows, so
 /// everything that only depends on the config is answered from here.
@@ -185,15 +186,17 @@ fn stamp(p: &Path) -> Stamp {
     Some((m.modified().ok()?, m.len(), changed))
 }
 
-fn unreadable(why: &str) -> Seen {
+/// Kept for a moment like any other answer, or every look at the repo would wait again.
+fn unreadable(repo: &str, why: &str) -> Seen {
+    let config = Path::new(repo).join(".git").join("config");
     let found = Found { name: "its config can't be read".into(), value: why.into() };
-    Seen { findings: Findings { programs: vec![found], hooks: vec![] }, known: Known::default(), common: PathBuf::new(), stamps: vec![], fickle: true, at: Instant::now() }
+    Seen { findings: Findings { programs: vec![found], hooks: vec![] }, known: Known::default(), common: PathBuf::new(), stamps: vec![(config.clone(), stamp(&config))], fickle: false, at: Instant::now() }
 }
 
 fn inspect(repo: &str) -> GitResult<Seen> {
     let ask = |args: &[&str]| git::run_bare(repo, args, PATIENCE);
     let Some(dirs) = ask(&["rev-parse", "--absolute-git-dir", "--git-common-dir", "--git-path", "hooks"])? else {
-        return Ok(unreadable("git didn't answer"));
+        return Ok(unreadable(repo, "git didn't answer"));
     };
     let abs = |l: Option<&str>| {
         let p = Path::new(l.unwrap_or_default());
@@ -211,7 +214,7 @@ fn inspect(repo: &str) -> GitResult<Seen> {
     }
     let mut stamps: Vec<(PathBuf, Stamp)> = files.into_iter().map(|f| (f.clone(), stamp(&f))).collect();
     let Some(raw) = ask(&["config", "--show-scope", "--show-origin", "-z", "--list"])? else {
-        return Ok(unreadable("it includes something that never ends"));
+        return Ok(unreadable(repo, "it includes something that never ends"));
     };
     let all = settings(&raw);
     let file_of = |origin: &str| {
