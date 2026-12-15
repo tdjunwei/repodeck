@@ -80,7 +80,55 @@ pub fn quiet(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
+/// A folder for Windows Terminal's command line, where ";" starts another command.
+#[cfg(any(windows, test))]
+fn wt_dir(dir: &str) -> String {
+    dir.replace('/', "\\").replace(';', "\\;")
+}
+
+/// Windows Terminal in `dir`, else a plain console. The folder never passes
+/// through cmd.exe, which would run what follows an "&" in its name.
+#[cfg(windows)]
+fn windows_terminal(dir: &str, run: &[&str]) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    let mut wt = Command::new("wt.exe");
+    wt.args(["-d", &wt_dir(dir)]).args(run);
+    if quiet(&mut wt).status().is_ok_and(|s| s.success()) {
+        return Ok(());
+    }
+    let mut c = Command::new("cmd.exe");
+    c.args(run.iter().skip(1)).current_dir(dir).env("PATH", search_path()).creation_flags(CREATE_NEW_CONSOLE);
+    c.spawn().map(|_| ())
+}
+
 /// Open a folder in VS Code, a terminal, or the file manager.
+#[cfg(windows)]
+pub fn open_in(app: &str, path: &str) -> std::io::Result<bool> {
+    let native = path.replace('/', "\\");
+    match app {
+        "vscode" => {
+            // named in full, so that Rust escapes the folder for a batch file
+            let mut dirs: Vec<PathBuf> = std::env::split_paths(&search_path()).filter(|d| d.is_absolute()).collect();
+            dirs.extend(std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Programs/Microsoft VS Code/bin")));
+            let code = dirs
+                .iter()
+                .map(|d| d.join("code.cmd"))
+                .find(|p| p.is_file())
+                .ok_or_else(|| std::io::Error::other("VS Code's \"code\" command was not found."))?;
+            Ok(quiet(Command::new(code).arg(&native)).status()?.success())
+        }
+        "terminal" => windows_terminal(path, &[]).map(|_| true),
+        _ => {
+            // explorer exits 1 even on success
+            quiet(Command::new("explorer").arg(&native)).status()?;
+            Ok(true)
+        }
+    }
+}
+
+/// Open a folder in VS Code, a terminal, or the file manager.
+#[cfg(not(windows))]
 pub fn open_in(app: &str, path: &str) -> std::io::Result<bool> {
     let mut cmd;
     if cfg!(target_os = "macos") {
@@ -90,32 +138,6 @@ pub fn open_in(app: &str, path: &str) -> std::io::Result<bool> {
             "terminal" => cmd.args(["-a", "Terminal", path]),
             _ => cmd.arg(path),
         };
-    } else if cfg!(windows) {
-        let native = path.replace('/', "\\");
-        match app {
-            "vscode" => {
-                cmd = Command::new("cmd");
-                cmd.args(["/C", "code", &native]);
-            }
-            "terminal" => {
-                // Windows Terminal when present, else a plain console in that folder
-                cmd = Command::new("cmd");
-                cmd.args(["/C", "start", "", "/D", &native, "wt.exe", "-d", &native]);
-                if !quiet(&mut cmd).status().map(|s| s.success()).unwrap_or(false) {
-                    cmd = Command::new("cmd");
-                    cmd.args(["/C", "start", "", "/D", &native, "cmd.exe"]);
-                } else {
-                    return Ok(true);
-                }
-            }
-            _ => {
-                cmd = Command::new("explorer");
-                cmd.arg(&native);
-                // explorer exits 1 even on success
-                quiet(&mut cmd).status()?;
-                return Ok(true);
-            }
-        }
     } else {
         cmd = Command::new(match app {
             "vscode" => "code",
@@ -149,16 +171,7 @@ pub fn run_in_terminal(dir: &str, line: &str) -> std::io::Result<()> {
 /// Open the user's terminal in `dir` and run `line` there (an agent CLI).
 #[cfg(windows)]
 pub fn run_in_terminal(dir: &str, line: &str) -> std::io::Result<()> {
-    let native = dir.replace('/', "\\");
-    let mut wt = Command::new("cmd");
-    wt.args(["/C", "start", "", "/D", &native, "wt.exe", "-d", &native, "cmd", "/k", line]);
-    if quiet(&mut wt).status().map(|s| s.success()).unwrap_or(false) {
-        return Ok(());
-    }
-    let mut c = Command::new("cmd");
-    c.args(["/C", "start", "", "/D", &native, "cmd", "/k", line]);
-    quiet(&mut c).status()?;
-    Ok(())
+    windows_terminal(dir, &["cmd", "/k", line])
 }
 
 /// Open the user's terminal in `dir` and run `line` there (an agent CLI).
@@ -180,6 +193,11 @@ mod tests {
         assert!(s.contains("cd '/w/it'\\''s here' || exit 1"), "{s}");
         assert!(s.contains("\n'/bin/claude' --resume abc\n"));
         assert!(s.trim_end().ends_with("-l"), "a shell stays open afterwards");
+    }
+
+    #[test]
+    fn a_folder_name_cannot_start_a_second_terminal_command() {
+        assert_eq!(wt_dir("C:/code/a;calc & b"), r"C:\code\a\;calc & b");
     }
 
     #[test]

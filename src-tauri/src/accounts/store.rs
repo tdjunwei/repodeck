@@ -94,6 +94,13 @@ pub fn load(dir: &Path) -> Vec<Connection> {
     load_checked(dir).unwrap_or_default()
 }
 
+impl Connection {
+    /// Connected at a plain-http address (a Bitbucket server on an intranet).
+    pub fn allows_http(&self) -> bool {
+        self.base_url.as_deref().is_some_and(|u| u.starts_with("http://"))
+    }
+}
+
 /// For read-modify-write: a damaged file is an error, never an empty list
 /// that the next save would turn into "all accounts gone".
 pub fn load_checked(dir: &Path) -> GitResult<Vec<Connection>> {

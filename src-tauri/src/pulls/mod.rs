@@ -341,6 +341,7 @@ pub fn create(repo: &str, base: &str, head: &str, title: &str, body: &str, draft
     if title.trim().is_empty() {
         return Err(GitError::Failed("A pull request needs a title.".into()));
     }
+    git::check_name(head)?;
     let c = ctx(repo)?;
     if !git::succeeds(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{head}")]) {
         git::run_network(repo, "origin", &["push", "-u", "origin", head])?;
@@ -402,42 +403,49 @@ pub fn pull_ref(kind: Kind, number: u64) -> Option<String> {
     }
 }
 
-/// The git commands that check out a PR: its branch when it lives in this
-/// repo, else the host's pull ref as local branch pr/<n>.
-pub fn checkout_commands(same_repo: bool, head: &str, number: u64, local_exists: bool, pull_ref: Option<&str>) -> GitResult<Vec<Vec<String>>> {
-    let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    if same_repo {
-        let switch = if local_exists {
-            v(&["switch", head])
-        } else {
-            v(&["switch", "-c", head, "--track", &format!("origin/{head}")])
-        };
-        return Ok(vec![v(&["fetch", "origin", head]), switch]);
-    }
-    let local = format!("pr/{number}");
-    if local_exists {
-        return Ok(vec![v(&["switch", &local])]);
-    }
-    let r = pull_ref.ok_or_else(|| GitError::Failed("This host keeps no branch for pull requests from forks, so RepoDeck can't check this one out.".into()))?;
-    Ok(vec![v(&["fetch", "origin", &format!("{r}:{local}")]), v(&["switch", &local])])
-}
-
 /// "origin/feat/x" (a remote branch from the graph) -> "feat/x".
 pub fn branch_name(b: &str) -> &str {
     b.strip_prefix("origin/").unwrap_or(b)
 }
 
+/// Check out a PR at its latest version: its own branch when it lives in this
+/// repo, else local branch pr/<n> from the host's pull ref.
 pub fn checkout(repo: &str, number: u64, head: &str, same_repo: bool) -> GitResult<String> {
     let kind = crate::accounts::service::forge_kind(repo);
-    let local = if same_repo { head.to_string() } else { format!("pr/{number}") };
-    let exists = git::succeeds(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{local}")]);
-    for cmd in checkout_commands(same_repo, head, number, exists, pull_ref(kind, number).as_deref())? {
-        let args: Vec<&str> = cmd.iter().map(String::as_str).collect();
-        if args[0] == "fetch" {
-            git::run_network(repo, "origin", &args)?;
-        } else {
-            git::run_verbose(repo, &args)?;
-        }
+    checkout_from(repo, number, head, same_repo, pull_ref(kind, number).as_deref())
+}
+
+fn checkout_from(repo: &str, number: u64, head: &str, same_repo: bool, pull_ref: Option<&str>) -> GitResult<String> {
+    git::check_name(head)?;
+    // where the PR is kept between checkouts, to tell its commits from the user's
+    let (local, source, kept) = if same_repo {
+        (head.to_string(), format!("refs/heads/{head}"), format!("refs/remotes/origin/{head}"))
+    } else {
+        let r = pull_ref.ok_or_else(|| GitError::Failed("This host keeps no branch for pull requests from forks, so RepoDeck can't check this one out.".into()))?;
+        (format!("pr/{number}"), format!("refs/{r}"), format!("refs/repodeck/pull/{number}"))
+    };
+    let rev = |r: &str| git::run(repo, &["rev-parse", "--verify", "--quiet", r]).ok().map(|s| s.trim().to_string());
+    let before = rev(&kept);
+    git::run_network(repo, "origin", &["fetch", "origin", &format!("+{source}:{kept}")])?;
+    if rev(&format!("refs/heads/{local}")).is_none() {
+        let track = if same_repo { "--track" } else { "--no-track" };
+        git::run_verbose(repo, &["switch", "-c", &local, track, &kept])?;
+        return Ok(local);
+    }
+    git::run_verbose(repo, &["switch", &local])?;
+    let (mine, new) = (rev("HEAD"), rev(&kept));
+    let contains = |a: &str, b: &str| git::succeeds(repo, &["merge-base", "--is-ancestor", b, a]);
+    if contains("HEAD", &kept) {
+        // up to date, maybe with commits of the user's on top
+    } else if contains(&kept, "HEAD") {
+        git::run_verbose(repo, &["merge", "--ff-only", &kept])?;
+    } else if mine.is_some() && mine == before && new.is_some() {
+        // the PR was rewritten and nothing was added here; --keep refuses to lose unsaved changes
+        git::run_verbose(repo, &["reset", "--keep", &kept])?;
+    } else {
+        return Err(GitError::Failed(format!(
+            "Checked out {local}, but it is not the pull request's latest version: it has commits the pull request doesn't. Merge or delete {local}, then check out again."
+        )));
     }
     Ok(local)
 }
@@ -447,16 +455,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn checkout_fetches_the_branch_or_the_pull_ref() {
-        let s = |v: GitResult<Vec<Vec<String>>>| v.unwrap().iter().map(|c| c.join(" ")).collect::<Vec<_>>();
-        let gh = Some("pull/7/head");
-        assert_eq!(s(checkout_commands(true, "feat/login", 7, false, gh)), vec!["fetch origin feat/login", "switch -c feat/login --track origin/feat/login"]);
-        assert_eq!(s(checkout_commands(true, "feat/login", 7, true, gh)), vec!["fetch origin feat/login", "switch feat/login"]);
-        assert_eq!(s(checkout_commands(false, "main", 7, false, gh)), vec!["fetch origin pull/7/head:pr/7", "switch pr/7"]);
-        assert_eq!(s(checkout_commands(false, "main", 7, true, gh)), vec!["switch pr/7"], "existing pr branch is not overwritten");
-        assert_eq!(s(checkout_commands(false, "x", 3, false, pull_ref(Kind::Gitlab, 3).as_deref())), vec!["fetch origin merge-requests/3/head:pr/3", "switch pr/3"]);
-        assert_eq!(s(checkout_commands(false, "x", 3, false, pull_ref(Kind::BitbucketServer, 3).as_deref()))[0], "fetch origin pull-requests/3/from:pr/3");
-        assert!(checkout_commands(false, "x", 3, false, pull_ref(Kind::BitbucketCloud, 3).as_deref()).is_err(), "no ref to fetch: say so");
+    fn checking_out_a_pull_request_again_brings_its_latest_version() {
+        let base = crate::profiles::testutil::home();
+        let g = |d: &str, a: &[&str]| {
+            let o = std::process::Command::new("git").arg("-C").arg(base.join(d)).args(["-c", "user.name=T", "-c", "user.email=t@x", "-c", "commit.gpgsign=false"]).args(a).output().unwrap();
+            assert!(o.status.success(), "git {a:?}: {}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        std::fs::create_dir_all(base.join("author")).unwrap();
+        g("author", &["init", "-q", "-b", "main"]);
+        g("author", &["commit", "-q", "--allow-empty", "-m", "base"]);
+        g(".", &["clone", "-q", "--bare", "author", "hub.git"]);
+        g(".", &["clone", "-q", "hub.git", "me"]);
+        g("author", &["remote", "add", "origin", "../hub.git"]);
+        let me = base.join("me").to_string_lossy().to_string();
+        let push = |msg: &str, amend: bool| {
+            let mut c = vec!["commit", "-q", "--allow-empty", "-m", msg];
+            if amend {
+                c.push("--amend");
+            }
+            g("author", &c);
+            g("author", &["push", "-qf", "origin", "HEAD:refs/pull/7/head", "HEAD:refs/heads/feat/x"]);
+        };
+        let top = || g("me", &["log", "-1", "--format=%s"]);
+        for (same, local) in [(false, "pr/7"), (true, "feat/x")] {
+            let co = || checkout_from(&me, 7, "feat/x", same, Some("pull/7/head"));
+            push("v1", false);
+            assert_eq!(co().unwrap(), local);
+            assert_eq!(top(), "v1");
+            g("me", &["switch", "-q", "main"]);
+            push("v2", false);
+            co().unwrap();
+            assert_eq!(top(), "v2", "new commits arrive");
+            push("v2 rewritten", true);
+            co().unwrap();
+            assert_eq!(top(), "v2 rewritten", "a force push too");
+            g("me", &["commit", "-q", "--allow-empty", "-m", "mine"]);
+            co().unwrap();
+            assert_eq!(top(), "mine", "own commits on top stay");
+            push("v3", true);
+            assert!(co().unwrap_err().to_string().contains("not the pull request's latest"));
+            assert_eq!(top(), "mine", "own commits are never thrown away");
+        }
+        assert!(checkout_from(&me, 3, "x", false, None).is_err(), "no ref to fetch: say so");
+        assert!(checkout_from(&me, 3, "--upload-pack=x", true, None).is_err(), "a name is never an option");
+        assert_eq!(pull_ref(Kind::Gitlab, 3).unwrap(), "merge-requests/3/head");
+        assert!(pull_ref(Kind::BitbucketCloud, 3).is_none());
+        let graph = crate::graph::load(&me, 50).unwrap();
+        assert!(graph.rows.iter().all(|r| r.commit.refs.iter().all(|x| !x.contains("repodeck"))));
     }
 
     #[test]

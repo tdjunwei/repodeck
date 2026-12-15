@@ -200,7 +200,7 @@ pub fn layout(commits: Vec<Commit>) -> (Vec<GraphRow>, usize) {
 pub fn load(repo: &str, limit: usize) -> GitResult<Graph> {
     let fmt = log_format();
     let n = format!("-n{}", limit + 1);
-    let raw = git::run(repo, &["log", "--all", "--topo-order", "--decorate=full", &n, &fmt])
+    let raw = git::run(repo, &["log", "--exclude=refs/repodeck/*", "--all", "--decorate-refs-exclude=refs/repodeck", "--topo-order", "--decorate=full", &n, &fmt])
         .or_else(|e| {
             // An empty repo has no HEAD; show an empty graph instead of an error.
             if git::succeeds(repo, &["rev-parse", "--verify", "HEAD"]) {

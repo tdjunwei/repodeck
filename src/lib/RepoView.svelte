@@ -112,7 +112,9 @@
 
   async function popNow() {
     try {
-      await api.stashApply(path, "stash@{0}", true);
+      const [latest] = await api.stashList(path);
+      if (!latest) return;
+      await api.stashApply(path, latest.sha, true);
       app.toast("success", "Stash popped");
     } catch (e) {
       app.toast("error", errorText(e));
@@ -1792,7 +1794,6 @@
   }
   /* the checked-out branch: a lit pill with a beacon, unlike any other row */
   .branch.head {
-    --glow: #8b5cf6;
     position: relative;
     overflow: hidden;
     margin: 2px 6px;
@@ -1802,10 +1803,8 @@
     border-radius: 7px;
     font-weight: 700;
     color: white;
-    background: linear-gradient(100deg, #2f6fed, #7c4ddb);
-    box-shadow:
-      0 0 0 1px color-mix(in srgb, var(--glow) 60%, transparent),
-      0 2px 12px color-mix(in srgb, var(--accent) 45%, transparent);
+    background: var(--head);
+    box-shadow: 0 1px 8px color-mix(in srgb, var(--head) 40%, transparent);
   }
   .branch.head.nested {
     padding-left: 25px;
@@ -1904,7 +1903,7 @@
     from {
       box-shadow:
         0 0 0 0 #6dffc0,
-        0 0 26px 6px #8b5cf6;
+        0 0 22px 5px var(--head);
     }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -1987,7 +1986,8 @@
     align-items: center;
     justify-content: flex-end;
     overflow: hidden;
-    padding: 0 8px;
+    /* room for the ring around the checked-out branch */
+    padding: 4px 8px;
     min-width: 0;
   }
   /* while the stack is open it replaces the cell's own labels */
@@ -1996,6 +1996,7 @@
   }
   .graph-head .c-refs {
     justify-content: flex-start;
+    padding-block: 0;
     padding-left: 12px;
   }
   .c-graph {
@@ -2083,10 +2084,11 @@
     position: relative;
     overflow: hidden;
     color: white;
-    background: linear-gradient(100deg, #2f6fed, #7c4ddb);
+    background: var(--head);
+    /* a ring set off from the label: no lane colour has one */
     box-shadow:
-      0 0 0 1.5px #a78bfa,
-      0 0 10px 1px color-mix(in srgb, #8b5cf6 65%, transparent);
+      0 0 0 1.5px var(--bg),
+      0 0 0 3px var(--head);
   }
   .chip.tag {
     color: var(--fg);

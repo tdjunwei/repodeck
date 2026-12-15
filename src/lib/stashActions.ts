@@ -9,8 +9,8 @@ export async function stashAction(path: string, s: Stash, kind: "apply" | "pop" 
     return false;
   let done = false;
   try {
-    if (kind === "drop") await api.stashDrop(path, s.name);
-    else await api.stashApply(path, s.name, kind === "pop");
+    if (kind === "drop") await api.stashDrop(path, s.sha);
+    else await api.stashApply(path, s.sha, kind === "pop");
     app.toast("success", kind === "drop" ? "Stash deleted" : kind === "pop" ? "Stash popped" : "Stash applied");
     done = true;
   } catch (e) {

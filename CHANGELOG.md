@@ -6,11 +6,26 @@
 - ⌘C / Ctrl+C on a selected branch copies its name; copying a branch name now confirms it.
 
 ### Changed
-- The checked-out branch stands out: a glowing label with a beacon in the branch panel and the graph.
+- The checked-out branch stands out: a solid blue label in the branch panel (with a beacon) and the graph.
   A branch shimmers while it is being checked out and lights up when it becomes the current one.
 
 ### Fixed
 - Double-clicking a branch no longer selects its name as text.
+- Discarding, staging or unstaging a file with brackets or a star in its name, such as `[id].ts`, no
+  longer touches other files that the name happens to match. Discarding could delete their changes.
+- Deleting, popping or applying a stash acts on the stash you picked, even when another program has
+  stashed something since.
+- Discarding or unstaging a renamed file brings the old file back too.
+- Checking out a pull request again brings its latest version.
+- Fetch uses the right account for each remote, and one failing remote doesn't stop the others. Pull
+  and push use the branch's own remote.
+
+### Security
+- Finding, opening and reading a repo no longer starts programs named in that repo's own config.
+- Accounts' tokens are only sent over HTTPS (except to a server connected over plain HTTP) and only to
+  their own host.
+- Branch names can't be read as git options, and on Windows a folder's name can't run commands.
+- The window has a content security policy: only RepoDeck's own scripts run.
 
 ## 0.4.3 — 2026-12-15
 

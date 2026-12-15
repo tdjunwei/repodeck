@@ -3,7 +3,9 @@
 use crate::git::{self, GitError, GitResult};
 
 fn with_paths<'a>(head: &[&'a str], paths: &'a [String]) -> Vec<&'a str> {
-    let mut v: Vec<&str> = head.to_vec();
+    // file names are names, not patterns: "[id].ts" must never also mean "i.ts"
+    let mut v: Vec<&str> = vec!["--literal-pathspecs"];
+    v.extend(head);
     v.push("--");
     v.extend(paths.iter().map(String::as_str));
     v
@@ -17,14 +19,26 @@ pub fn stage(repo: &str, paths: &[String]) -> GitResult<()> {
     git::run(repo, &with_paths(&["add", "-A"], paths)).map(|_| ())
 }
 
+/// The old names of those `paths` that are staged renames. Undoing a rename has
+/// to undo both halves, or the old file stays deleted.
+fn renamed_from(repo: &str, paths: &[String]) -> GitResult<Vec<String>> {
+    let raw = git::run(repo, &["diff", "--cached", "--name-status", "-z", "--find-renames", "--diff-filter=R", "HEAD"])?;
+    let t: Vec<&str> = raw.split('\0').collect();
+    Ok(t.chunks_exact(3).filter(|c| paths.iter().any(|p| p == c[2])).map(|c| c[1].to_string()).collect())
+}
+
 /// Take files out of the index, keeping the working tree.
 pub fn unstage(repo: &str, paths: &[String]) -> GitResult<()> {
     if paths.is_empty() {
         return Ok(());
     }
     let has_head = git::succeeds(repo, &["rev-parse", "--verify", "--quiet", "HEAD"]);
+    let mut all = paths.to_vec();
+    if has_head {
+        all.extend(renamed_from(repo, paths)?);
+    }
     let args = if has_head {
-        with_paths(&["restore", "--staged"], paths)
+        with_paths(&["restore", "--staged"], &all)
     } else {
         // nothing committed yet: there is no HEAD to restore from
         with_paths(&["rm", "--cached", "-r", "-q"], paths)
@@ -38,6 +52,7 @@ pub fn unstage(repo: &str, paths: &[String]) -> GitResult<()> {
 pub fn discard(repo: &str, tracked: &[String], untracked: &[String]) -> GitResult<()> {
     if !tracked.is_empty() {
         let has_head = git::succeeds(repo, &["rev-parse", "--verify", "--quiet", "HEAD"]);
+        let old_names = if has_head { renamed_from(repo, tracked)? } else { vec![] };
         // files staged as new have nothing in HEAD to go back to: unstage, then delete
         let (in_head, new): (Vec<String>, Vec<String>) = tracked.iter().cloned().partition(|p| {
             has_head && git::succeeds(repo, &["cat-file", "-e", &format!("HEAD:{p}")])
@@ -48,6 +63,15 @@ pub fn discard(repo: &str, tracked: &[String], untracked: &[String]) -> GitResul
         if !new.is_empty() {
             git::run(repo, &with_paths(&["rm", "--cached", "-r", "-q", "--ignore-unmatch"], &new))?;
             git::run(repo, &with_paths(&["clean", "-f", "-q"], &new))?;
+        }
+        // a renamed file comes back under its old name, unless something new sits there
+        let (taken, free): (Vec<String>, Vec<String>) =
+            old_names.into_iter().partition(|p| std::path::Path::new(repo).join(p).symlink_metadata().is_ok());
+        if !free.is_empty() {
+            git::run(repo, &with_paths(&["restore", "--source=HEAD", "--staged", "--worktree"], &free))?;
+        }
+        if !taken.is_empty() {
+            git::run(repo, &with_paths(&["restore", "--staged"], &taken))?;
         }
     }
     if !untracked.is_empty() {
@@ -349,6 +373,55 @@ mod tests {
         assert!(!p("new.txt").exists() && !p("staged-new.txt").exists());
         assert!(p("keep.txt").exists(), "only the named files");
         assert!(staged(&r).is_empty());
+    }
+
+    #[test]
+    fn brackets_and_stars_in_a_file_name_are_not_patterns() {
+        let r = repo();
+        let read = |f: &str| std::fs::read_to_string(std::path::Path::new(&r).join(f)).ok();
+        for f in ["[id].ts", "i.ts", "d.ts"] {
+            commit_file(&r, f, "1", f);
+            write(&r, f, "edited");
+        }
+        write(&r, "[ab].txt", "new");
+        write(&r, "a.txt", "precious");
+        stage(&r, &["[id].ts".into()]).unwrap();
+        assert_eq!(staged(&r), vec!["[id].ts"]);
+        stage(&r, &["i.ts".into()]).unwrap();
+        unstage(&r, &["[id].ts".into()]).unwrap();
+        assert_eq!(staged(&r), vec!["i.ts"]);
+        discard(&r, &["[id].ts".into()], &["[ab].txt".into()]).unwrap();
+        assert_eq!(read("[id].ts").as_deref(), Some("1"));
+        assert_eq!(read("i.ts").as_deref(), Some("edited"));
+        assert_eq!(read("d.ts").as_deref(), Some("edited"));
+        assert!(read("[ab].txt").is_none());
+        assert_eq!(read("a.txt").as_deref(), Some("precious"));
+        // a new folder listed as one row
+        std::fs::create_dir_all(std::path::Path::new(&r).join("dir/sub")).unwrap();
+        write(&r, "dir/sub/x", "x");
+        discard(&r, &[], &["dir/".into()]).unwrap();
+        assert!(read("dir/sub/x").is_none());
+    }
+
+    #[test]
+    fn a_staged_rename_is_undone_as_a_whole() {
+        let r = repo();
+        let read = |f: &str| std::fs::read_to_string(std::path::Path::new(&r).join(f)).ok();
+        commit_file(&r, "old.txt", "hello\nworld\n", "one");
+        git(&r, &["mv", "old.txt", "new.txt"]);
+        unstage(&r, &["new.txt".into()]).unwrap();
+        assert!(staged(&r).is_empty(), "both halves are unstaged");
+        assert!(read("new.txt").is_some());
+        git(&r, &["add", "-A"]);
+        discard(&r, &["new.txt".into()], &[]).unwrap();
+        assert!(read("old.txt").is_some_and(|s| s.starts_with("hello")));
+        assert!(read("new.txt").is_none());
+        assert!(repo_status(&r).files.is_empty());
+        // a new file that took the old name is not overwritten
+        git(&r, &["mv", "old.txt", "new.txt"]);
+        write(&r, "old.txt", "something new");
+        discard(&r, &["new.txt".into()], &[]).unwrap();
+        assert_eq!(read("old.txt").as_deref(), Some("something new"));
     }
 
     #[test]

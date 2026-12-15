@@ -35,7 +35,110 @@ fn base_command() -> Command {
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("LC_ALL", "C");
+    // RepoDeck looks into every repo it finds, and these two let a repo's own
+    // config start a program just by being looked at
+    cmd.args(["-c", "core.fsmonitor=false", "-c", "log.showSignature=false"]);
     cmd
+}
+
+// ---------------------------------------------------------------- programs named by a repo's own config
+
+/// Programs that a repo's own config (not the user's) would start when its
+/// files are compared: a repo copied from somewhere, as in a zip, may bring any.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Untrusted {
+    /// Config keys to blank, with their value.
+    overrides: Vec<(String, String)>,
+    textconv: bool,
+}
+
+/// git-lfs and git-crypt put their filters in the repo's config themselves.
+fn known_filter(value: &str) -> bool {
+    let v = value.trim();
+    let (program, rest) = match v.strip_prefix('"') {
+        Some(r) => r.split_once('"').unwrap_or((r, "")),
+        None => v.split_once(' ').unwrap_or((v, "")),
+    };
+    if !rest.chars().all(|c| c.is_ascii_alphanumeric() || " -_=.%".contains(c)) {
+        return false;
+    }
+    let path = std::path::Path::new(program);
+    let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let installed = match path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        None => true, // found on the user's PATH
+        Some(dir) => std::env::split_paths(&crate::platform::search_path()).any(|d| d.is_absolute() && d == dir),
+    };
+    installed && matches!(name.as_str(), "git-lfs" | "git-crypt")
+}
+
+/// Read `git config --show-scope -z --get-regexp` output.
+pub fn parse_untrusted(raw: &str) -> Untrusted {
+    let mut out = Untrusted::default();
+    let t: Vec<&str> = raw.split('\0').collect();
+    let own: Vec<(&str, &str)> = t
+        .chunks_exact(2)
+        .filter(|c| c[0] == "local" || c[0] == "worktree")
+        .map(|c| c[1].split_once('\n').unwrap_or((c[1], "")))
+        .collect();
+    // an LFS extension is a program too, started by git-lfs
+    let lfs_extended = own.iter().any(|(k, _)| k.starts_with("lfs.extension."));
+    for (k, v) in own {
+        if k.starts_with("diff.") {
+            out.textconv |= !known_filter(v);
+        } else if let Some((filter, _)) = k.strip_prefix("filter.").and_then(|_| k.rsplit_once('.')) {
+            if lfs_extended || !known_filter(v) {
+                out.overrides.push((k.to_string(), String::new()));
+                out.overrides.push((format!("{filter}.required"), "false".into()));
+            }
+        }
+    }
+    out
+}
+
+fn untrusted(repo: &str) -> GitResult<Untrusted> {
+    let keys = r"^(filter\..*\.(clean|smudge|process)|diff\..*\.textconv|lfs\.extension\..*)$";
+    let out = command(repo, &["config", "--show-scope", "-z", "--get-regexp", keys]).output()?;
+    match out.status.code() {
+        Some(0) => Ok(parse_untrusted(&String::from_utf8_lossy(&out.stdout))),
+        Some(1) => Ok(Untrusted::default()), // none set
+        _ => Err(describe_failure(&["config"], &out)),
+    }
+}
+
+/// `status` or `diff` without starting any program the repo's own config names.
+/// Nested repos are not looked into: each has a config of its own.
+pub fn run_looking(repo: &str, verb: &str, args: &[&str]) -> GitResult<String> {
+    let found = untrusted(repo)?;
+    let mut all = vec!["--literal-pathspecs", verb, "--ignore-submodules=dirty"];
+    if verb == "diff" {
+        all.push("--no-ext-diff");
+        if found.textconv {
+            all.push("--no-textconv");
+        }
+    }
+    all.extend_from_slice(args);
+    let mut cmd = command(repo, &all);
+    // in the environment, not as -c: a filter's name may contain "="
+    cmd.env("GIT_CONFIG_COUNT", found.overrides.len().to_string());
+    for (i, (k, v)) in found.overrides.iter().enumerate() {
+        cmd.env(format!("GIT_CONFIG_KEY_{i}"), k).env(format!("GIT_CONFIG_VALUE_{i}"), v);
+    }
+    let out = cmd.output()?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(describe_failure(&all, &out))
+    }
+}
+
+/// A branch, tag or commit as an argument. Names come from other people (a pull
+/// request's branch may be called "--upload-pack=…"), and git would read one
+/// that starts with a dash as an option.
+pub fn check_name(name: &str) -> GitResult<()> {
+    if name.starts_with('-') {
+        return Err(GitError::Failed(format!("\"{name}\" starts with a dash, which git would read as an option.")));
+    }
+    Ok(())
 }
 
 fn describe_failure(args: &[&str], out: &Output) -> GitError {
@@ -94,15 +197,17 @@ pub fn run_plain(args: &[&str]) -> GitResult<(i32, String)> {
 /// the token to the user's other helpers (no copies in osxkeychain or
 /// ~/.git-credentials). The username pins which account answers.
 /// Nothing here contains a secret: the helper fetches it from the Keychain.
-pub fn credential_args(exe: &str, account_id: &str, username: &str, azure: bool) -> Vec<String> {
+/// They apply to `site` ("https://github.com") alone; any other host a command
+/// reaches keeps the user's own credentials.
+pub fn credential_args(exe: &str, account_id: &str, username: &str, azure: bool, site: &str) -> Vec<String> {
     let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     let mut out: Vec<String> = vec![
         "-c".into(),
-        "credential.helper=".into(),
+        format!("credential.{site}.helper="),
         "-c".into(),
-        format!("credential.helper=!{} credential --account {}", q(exe), q(account_id)),
+        format!("credential.{site}.helper=!{} credential --account {}", q(exe), q(account_id)),
         "-c".into(),
-        format!("credential.username={username}"),
+        format!("credential.{site}.username={username}"),
     ];
     if azure {
         out.push("-c".into());
@@ -117,6 +222,13 @@ pub fn remote_host_path(url: &str) -> Option<(String, String)> {
     let (auth, path) = rest.split_once('/').unwrap_or((rest, ""));
     let host = auth.rsplit('@').next()?.split(':').next()?.to_lowercase();
     (!host.is_empty()).then(|| (host, path.to_string()))
+}
+
+/// "https://host:port" of an HTTP(S) remote, without any user name in it.
+fn site_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.trim().split_once("://")?;
+    let host = rest.split('/').next()?.rsplit('@').next()?;
+    (matches!(scheme, "https" | "http") && !host.is_empty()).then(|| format!("{scheme}://{}", host.to_lowercase()))
 }
 
 /// The options for a network command, or none (git behaves as in Terminal)
@@ -160,7 +272,13 @@ pub fn options_for(c: &crate::accounts::Connection, url: &str, exe: &str) -> Vec
             None => vec![],
         };
     }
-    credential_args(exe, &c.id, &c.username, c.host == "dev.azure.com")
+    match site_of(url) {
+        // never a token over plain http, unless the account itself was connected that way
+        Some(site) if site.starts_with("https://") || c.allows_http() => {
+            credential_args(exe, &c.id, &c.username, c.host == "dev.azure.com", &site)
+        }
+        _ => vec![],
+    }
 }
 
 /// fetch / pull / push in a repo against `remote`, with RepoDeck's account when it has one.
@@ -186,13 +304,13 @@ mod credential_tests {
 
     #[test]
     fn only_repodeck_answers_and_names_the_exact_account() {
-        let args = credential_args("/Apps/Repo Deck.app/Contents/MacOS/repo-deck", "/h/.gitconfig-j|github.com/alice", "alice", false);
+        let args = credential_args("/Apps/Repo Deck.app/Contents/MacOS/repo-deck", "/h/.gitconfig-j|github.com/alice", "alice", false, "https://github.com");
         assert_eq!(
             args,
             vec![
-                "-c", "credential.helper=",
-                "-c", "credential.helper=!'/Apps/Repo Deck.app/Contents/MacOS/repo-deck' credential --account '/h/.gitconfig-j|github.com/alice'",
-                "-c", "credential.username=alice",
+                "-c", "credential.https://github.com.helper=",
+                "-c", "credential.https://github.com.helper=!'/Apps/Repo Deck.app/Contents/MacOS/repo-deck' credential --account '/h/.gitconfig-j|github.com/alice'",
+                "-c", "credential.https://github.com.username=alice",
             ]
         );
     }
@@ -217,21 +335,63 @@ mod credential_tests {
             options_for(&c, "git@github.com:o/r.git", "/x/repo-deck"),
             vec!["-c", "core.sshCommand=ssh -i '/h/.ssh/k' -o IdentitiesOnly=yes"]
         );
-        assert_eq!(options_for(&c, "https://github.com/o/r.git", "/x/repo-deck")[1], "credential.helper=");
+        assert_eq!(options_for(&c, "https://me@github.com/o/r.git", "/x/repo-deck")[1], "credential.https://github.com.helper=");
+        assert!(options_for(&c, "http://github.com/o/r.git", "/x/repo-deck").is_empty(), "no token over plain http");
         c.ssh_key = None;
         assert!(options_for(&c, "git@github.com:o/r.git", "/x/repo-deck").is_empty(), "no key: ssh as in Terminal");
     }
 
     #[test]
     fn azure_adds_use_http_path_only_for_its_own_command() {
-        let args = credential_args("/x/repo-deck", "id", "me@corp", true);
+        let args = credential_args("/x/repo-deck", "id", "me@corp", true, "https://dev.azure.com");
         assert_eq!(&args[6..], ["-c", "credential.https://dev.azure.com.useHttpPath=true"]);
     }
 
     #[test]
     fn quotes_single_quotes_in_the_path() {
-        let args = credential_args("/x/it's/repo-deck", "/h/it's|github.com/a", "a", false);
-        assert_eq!(args[3], "credential.helper=!'/x/it'\\''s/repo-deck' credential --account '/h/it'\\''s|github.com/a'");
+        let args = credential_args("/x/it's/repo-deck", "/h/it's|github.com/a", "a", false, "https://github.com");
+        assert_eq!(args[3], "credential.https://github.com.helper=!'/x/it'\\''s/repo-deck' credential --account '/h/it'\\''s|github.com/a'");
+    }
+
+    #[test]
+    fn other_hosts_keep_the_users_own_credentials() {
+        use std::io::Write;
+        let cfg = crate::profiles::testutil::home().join("cfg");
+        crate::profiles::testutil::set(&cfg, "credential.helper", "!f() { echo username=mine; echo password=own; }; f");
+        let fill = |host: &str| {
+            let mut args = credential_args("true", "id", "alice", false, "https://github.com");
+            args[3] = "credential.https://github.com.helper=!f() { echo password=repodeck; }; f".into();
+            let mut p = Command::new("git")
+                .args(&args)
+                .args(["credential", "fill"])
+                .env("GIT_CONFIG_GLOBAL", &cfg)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            p.stdin.take().unwrap().write_all(format!("protocol=https\nhost={host}\n\n").as_bytes()).unwrap();
+            String::from_utf8(p.wait_with_output().unwrap().stdout).unwrap()
+        };
+        let ours = fill("github.com");
+        assert!(ours.contains("username=alice") && ours.contains("password=repodeck"), "{ours}");
+        let other = fill("other.example");
+        assert!(other.contains("username=mine") && other.contains("password=own"), "{other}");
+    }
+
+    #[test]
+    fn programs_in_a_repos_own_config_are_found_and_the_users_are_left_alone() {
+        let raw = "global\0filter.mine.clean\nrun-me\0local\0filter.lfs.clean\ngit-lfs clean -- %f\0local\0filter.a=b.process\nevil\0local\0diff.x.textconv\nevil\0";
+        let u = parse_untrusted(raw);
+        assert_eq!(u.overrides, vec![("filter.a=b.process".into(), "".into()), ("filter.a=b.required".into(), "false".into())]);
+        assert!(u.textconv);
+        assert_eq!(parse_untrusted("local\0filter.lfs.process\ngit-lfs filter-process\0"), Untrusted::default());
+        assert_eq!(parse_untrusted("local\0filter.lfs.process\ngit-lfs filter-process\0local\0lfs.extension.x.clean\nevil\0").overrides.len(), 2);
+        for bad in ["git-lfs clean; evil", "git-lfs $(evil)", "/tmp/repo/git-crypt clean", "./git-lfs clean", "\"git-crypt\" clean & evil"] {
+            assert!(!known_filter(bad), "{bad}");
+        }
+        assert!(known_filter("\"git-crypt\" clean") && known_filter("git-crypt clean --key-name=k"));
     }
 
     #[test]

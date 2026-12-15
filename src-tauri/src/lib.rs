@@ -164,6 +164,12 @@ async fn git_action(path: String, action: String, args: Vec<String>) -> GitResul
                 .map(String::as_str)
                 .ok_or_else(|| GitError::Failed(format!("{action}: missing argument {i}")))
         };
+        // every argument is a name or a mode, except a tag's message
+        for (i, name) in args.iter().enumerate() {
+            if !(action == "createTag" && i == 2) {
+                git::check_name(name)?;
+            }
+        }
         match action.as_str() {
             "fetch" => repo::fetch(&path),
             "pull" => repo::pull(&path),
@@ -432,13 +438,13 @@ async fn stash_push(path: String, message: String, untracked: bool) -> GitResult
 }
 
 #[tauri::command]
-async fn stash_apply(path: String, name: String, pop: bool) -> GitResult<String> {
-    blocking(move || if pop { stash::pop(&path, &name) } else { stash::apply(&path, &name) }).await
+async fn stash_apply(path: String, sha: String, pop: bool) -> GitResult<String> {
+    blocking(move || if pop { stash::pop(&path, &sha) } else { stash::apply(&path, &sha) }).await
 }
 
 #[tauri::command]
-async fn stash_drop(path: String, name: String) -> GitResult<String> {
-    blocking(move || stash::drop_stash(&path, &name)).await
+async fn stash_drop(path: String, sha: String) -> GitResult<String> {
+    blocking(move || stash::drop_stash(&path, &sha)).await
 }
 
 #[tauri::command]

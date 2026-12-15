@@ -152,11 +152,11 @@ pub fn commit_detail(repo: &str, sha: &str) -> GitResult<CommitDetail> {
         return Err(GitError::Failed(format!("unexpected output for {sha}")));
     }
     let base = base_of(repo, sha);
-    let names = git::run(repo, &["diff", "--name-status", "-z", "-M", &base, sha])?;
+    let names = git::run_looking(repo, "diff", &["--name-status", "-z", "-M", &base, sha])?;
     let mut files = parse_name_status(&names);
     // a stash keeps the new files it saved in a commit of their own
     if let Some(u) = stash_untracked(repo, sha) {
-        let added = git::run(repo, &["diff", "--name-status", "-z", EMPTY_TREE, &u])?;
+        let added = git::run_looking(repo, "diff", &["--name-status", "-z", EMPTY_TREE, &u])?;
         files.extend(parse_name_status(&added).into_iter().filter(|f| !files.iter().any(|x| x.path == f.path)).collect::<Vec<_>>());
     }
     Ok(CommitDetail {
@@ -201,25 +201,25 @@ fn cap(mut s: String) -> String {
 /// Unified diff of one file in a commit (first-parent diff for merges).
 pub fn commit_file_diff(repo: &str, sha: &str, path: &str, orig: Option<&str>) -> GitResult<String> {
     if let Some(u) = stash_untracked(repo, sha) {
-        let ls = git::run(repo, &["ls-tree", "--name-only", &u, "--", path]).unwrap_or_default();
+        let ls = git::run(repo, &["--literal-pathspecs", "ls-tree", "--name-only", &u, "--", path]).unwrap_or_default();
         if !ls.trim().is_empty() {
-            return git::run(repo, &["diff", EMPTY_TREE, &u, "--", path]).map(cap);
+            return git::run_looking(repo, "diff", &[EMPTY_TREE, &u, "--", path]).map(cap);
         }
     }
     let base = base_of(repo, sha);
-    let mut args = vec!["diff", "-M", &base, sha, "--"];
+    let mut args = vec!["-M", &base, sha, "--"];
     if let Some(o) = orig {
         args.push(o);
     }
     args.push(path);
-    git::run(repo, &args).map(cap)
+    git::run_looking(repo, "diff", &args).map(cap)
 }
 
 /// Diff of an uncommitted file against HEAD (staged + unstaged together).
 pub fn worktree_file_diff(repo: &str, path: &str, untracked: bool) -> GitResult<String> {
     if untracked {
         // --no-index exits 1 when the files differ, which is the normal case here.
-        let out = git::run_verbose(repo, &["diff", "--no-index", "--", "/dev/null", path]);
+        let out = git::run_looking(repo, "diff", &["--no-index", "--", "/dev/null", path]);
         return Ok(cap(match out {
             Ok(s) => s,
             Err(GitError::Failed(msg)) => msg
@@ -231,23 +231,51 @@ pub fn worktree_file_diff(repo: &str, path: &str, untracked: bool) -> GitResult<
     }
     let has_head = git::succeeds(repo, &["rev-parse", "--verify", "--quiet", "HEAD"]);
     let base = if has_head { "HEAD" } else { EMPTY_TREE };
-    git::run(repo, &["diff", base, "--", path]).map(cap)
+    git::run_looking(repo, "diff", &[base, "--", path]).map(cap)
 }
 
 // ---------------------------------------------------------------- operations
 
+/// Fetch every remote, each with the account that belongs to its own host.
+/// One that fails doesn't keep the others from being fetched.
 pub fn fetch(repo: &str) -> GitResult<String> {
-    git::run_network(repo, "origin", &["fetch", "--all", "--prune"])
+    let names = git::run(repo, &["remote"])?;
+    let (mut done, mut failed) = (vec![], vec![]);
+    for name in names.lines().filter(|n| !n.is_empty()) {
+        let skip = |key: &str| git::run(repo, &["config", "--type=bool", "--get", &format!("remote.{name}.{key}")]).is_ok_and(|v| v.trim() == "true");
+        if skip("skipFetchAll") || skip("skipDefaultUpdate") {
+            continue;
+        }
+        match git::run_network(repo, name, &["fetch", "--prune", "--", name]) {
+            Ok(out) => done.push(out),
+            Err(e) => failed.push(format!("{name}: {e}")),
+        }
+    }
+    if !failed.is_empty() {
+        return Err(GitError::Failed(failed.join("\n")));
+    }
+    done.retain(|o| !o.is_empty());
+    Ok(done.join("\n"))
+}
+
+/// The remote the checked-out branch pulls from, or pushes to.
+fn branch_remote(repo: &str, push: bool) -> String {
+    let b = current_branch(repo).unwrap_or_default();
+    let mut keys = vec![format!("branch.{b}.remote")];
+    if push {
+        keys.splice(0..0, [format!("branch.{b}.pushRemote"), "remote.pushDefault".into()]);
+    }
+    keys.iter().find_map(|k| config_value(repo, k)).unwrap_or_else(|| "origin".into())
 }
 
 pub fn pull(repo: &str) -> GitResult<String> {
-    git::run_network(repo, "origin", &["pull", "--no-edit"])
+    git::run_network(repo, &branch_remote(repo, false), &["pull", "--no-edit"])
 }
 
 pub fn push(repo: &str) -> GitResult<String> {
     let has_upstream = git::succeeds(repo, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
     if has_upstream {
-        git::run_network(repo, "origin", &["push"])
+        git::run_network(repo, &branch_remote(repo, true), &["push"])
     } else {
         git::run_network(repo, "origin", &["push", "-u", "origin", "HEAD"])
     }
@@ -566,6 +594,29 @@ mod tests {
     }
 
     #[test]
+    fn fetch_gets_every_remote_even_when_one_is_broken() {
+        let (r, g) = git_repo();
+        g(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        let base = crate::profiles::testutil::home();
+        for n in ["a", "c"] {
+            let d = base.join(format!("{n}.git"));
+            g(&["clone", "-q", "--bare", ".", &d.to_string_lossy()]);
+            g(&["remote", "add", n, &d.to_string_lossy()]);
+        }
+        g(&["remote", "add", "b", &base.join("missing.git").to_string_lossy()]);
+        let e = fetch(&r).unwrap_err().to_string();
+        assert!(e.contains("b: ") && !e.contains("a: "), "{e}");
+        g(&["rev-parse", "--verify", "refs/remotes/a/main"]);
+        g(&["rev-parse", "--verify", "refs/remotes/c/main"]);
+        g(&["config", "remote.b.skipFetchAll", "true"]);
+        fetch(&r).unwrap();
+        g(&["config", "branch.main.remote", "a"]);
+        assert_eq!((branch_remote(&r, false), branch_remote(&r, true)), ("a".to_string(), "a".to_string()));
+        g(&["config", "remote.pushDefault", "c"]);
+        assert_eq!((branch_remote(&r, false), branch_remote(&r, true)), ("a".to_string(), "c".to_string()));
+    }
+
+    #[test]
     fn cherry_pick_copies_a_commit_from_another_branch() {
         let (r, g) = git_repo();
         g(&["switch", "-q", "-c", "feature"]);
@@ -617,7 +668,7 @@ mod tests {
         assert!(commit_file_diff(&r, &s.sha, "new.txt", None).unwrap().contains("+fresh"));
         assert!(commit_file_diff(&r, &s.sha, "kept.txt", None).unwrap().contains("+two"));
         // and pop brings both back
-        crate::stash::pop(&r, &s.name).unwrap();
+        crate::stash::pop(&r, &s.sha).unwrap();
         assert_eq!(std::fs::read_to_string(p("kept.txt")).unwrap(), "two\n");
         assert_eq!(std::fs::read_to_string(p("new.txt")).unwrap(), "fresh\n");
         assert!(crate::stash::list(&r).unwrap().is_empty(), "pop removes the stash");

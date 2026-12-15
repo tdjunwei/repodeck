@@ -46,11 +46,6 @@ pub fn push(repo: &str, message: &str, untracked: bool) -> GitResult<String> {
     git::run_verbose(repo, &args)
 }
 
-fn check_ref(r: &str) -> GitResult<()> {
-    let ok = r.starts_with("stash@{") && r.ends_with('}') && r[7..r.len() - 1].chars().all(|c| c.is_ascii_digit());
-    if ok { Ok(()) } else { Err(GitError::Failed(format!("Not a stash: {r}"))) }
-}
-
 /// Restore the staged state too (--index); only when git says that can't be
 /// done does it try again without. Any other failure (a conflict, unsaved
 /// changes in the way) is reported as it is: a second try would pile onto it.
@@ -72,19 +67,27 @@ fn with_index_or_not(repo: &str, verb: &str, r: &str) -> GitResult<String> {
     }
 }
 
-pub fn apply(repo: &str, r: &str) -> GitResult<String> {
-    check_ref(r)?;
-    with_index_or_not(repo, "apply", r)
+/// Where the stash with this commit is now. Numbers shift whenever anyone (a
+/// terminal, an agent in another worktree) stashes, so they are looked up at
+/// the last moment and never taken from the page.
+fn find(repo: &str, sha: &str) -> GitResult<String> {
+    list(repo)?
+        .into_iter()
+        .find(|s| s.sha == sha)
+        .map(|s| s.name)
+        .ok_or_else(|| GitError::Failed("That stash is no longer there. Nothing was changed.".into()))
 }
 
-pub fn pop(repo: &str, r: &str) -> GitResult<String> {
-    check_ref(r)?;
-    with_index_or_not(repo, "pop", r)
+pub fn apply(repo: &str, sha: &str) -> GitResult<String> {
+    with_index_or_not(repo, "apply", &find(repo, sha)?)
 }
 
-pub fn drop_stash(repo: &str, r: &str) -> GitResult<String> {
-    check_ref(r)?;
-    git::run_verbose(repo, &["stash", "drop", r])
+pub fn pop(repo: &str, sha: &str) -> GitResult<String> {
+    with_index_or_not(repo, "pop", &find(repo, sha)?)
+}
+
+pub fn drop_stash(repo: &str, sha: &str) -> GitResult<String> {
+    git::run_verbose(repo, &["stash", "drop", &find(repo, sha)?])
 }
 
 // ---------------------------------------------------------------- worktrees
@@ -136,6 +139,8 @@ pub fn add_worktree(repo: &str, path: &str, branch: &str, new_branch: bool, base
     if std::path::Path::new(path).exists() {
         return Err(GitError::Failed(format!("{path} already exists.")));
     }
+    git::check_name(branch)?;
+    git::check_name(base)?;
     if new_branch {
         git::run_verbose(repo, &["worktree", "add", "-b", branch, path, base])
     } else {
@@ -175,6 +180,9 @@ mod tests {
         assert!(o.status.success(), "git {a:?}: {}", String::from_utf8_lossy(&o.stderr));
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     }
+    fn top(r: &str) -> String {
+        list(r).unwrap()[0].sha.clone()
+    }
     fn read(r: &str, f: &str) -> Option<String> {
         std::fs::read_to_string(std::path::Path::new(r).join(f)).ok()
     }
@@ -199,7 +207,7 @@ mod tests {
         let stashes = list(&r).unwrap();
         assert_eq!(stashes.len(), 1);
         assert_eq!(stashes[0].message, "my work");
-        pop(&r, "stash@{0}").unwrap();
+        pop(&r, &top(&r)).unwrap();
         assert_eq!(read(&r, "a.txt").as_deref(), Some("2"));
         assert_eq!(read(&r, "new.txt").as_deref(), Some("n"));
         assert!(list(&r).unwrap().is_empty());
@@ -212,7 +220,7 @@ mod tests {
         push(&r, "mine", false).unwrap();
         std::fs::write(std::path::Path::new(&r).join("a.txt"), "committed").unwrap();
         git(&r, &["commit", "-qam", "two"]);
-        let err = pop(&r, "stash@{0}").unwrap_err().to_string();
+        let err = pop(&r, &top(&r)).unwrap_err().to_string();
         assert!(err.to_lowercase().contains("conflict"), "{err}");
         assert_eq!(list(&r).unwrap().len(), 1, "a stash that didn't apply cleanly is kept");
         let a = read(&r, "a.txt").unwrap();
@@ -225,8 +233,24 @@ mod tests {
         std::fs::write(std::path::Path::new(&r).join("a.txt"), "stashed").unwrap();
         push(&r, "mine", false).unwrap();
         std::fs::write(std::path::Path::new(&r).join("a.txt"), "typing").unwrap();
-        assert!(pop(&r, "stash@{0}").is_err());
+        assert!(pop(&r, &top(&r)).is_err());
         assert_eq!(read(&r, "a.txt").as_deref(), Some("typing"), "the unsaved work is untouched");
+        assert_eq!(list(&r).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_stash_made_meanwhile_does_not_change_which_one_is_deleted() {
+        let r = repo();
+        let write = |s: &str| std::fs::write(std::path::Path::new(&r).join("a.txt"), s).unwrap();
+        write("mine");
+        push(&r, "mine", false).unwrap();
+        let mine = top(&r);
+        write("other");
+        push(&r, "from an agent", false).unwrap();
+        drop_stash(&r, &mine).unwrap();
+        let left = list(&r).unwrap();
+        assert_eq!((left.len(), left[0].message.as_str()), (1, "from an agent"));
+        assert!(drop_stash(&r, &mine).is_err() && pop(&r, &mine).is_err(), "gone: say so, touch nothing");
         assert_eq!(list(&r).unwrap().len(), 1);
     }
 
@@ -235,10 +259,10 @@ mod tests {
         let r = repo();
         std::fs::write(std::path::Path::new(&r).join("a.txt"), "2").unwrap();
         push(&r, "", false).unwrap();
-        apply(&r, "stash@{0}").unwrap();
+        apply(&r, &top(&r)).unwrap();
         assert_eq!(read(&r, "a.txt").as_deref(), Some("2"));
         assert_eq!(list(&r).unwrap().len(), 1);
-        drop_stash(&r, "stash@{0}").unwrap();
+        drop_stash(&r, &top(&r)).unwrap();
         assert!(list(&r).unwrap().is_empty());
         assert!(push(&r, "", false).is_ok(), "nothing to stash is not an error worth a crash");
     }

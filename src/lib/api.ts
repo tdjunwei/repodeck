@@ -355,8 +355,8 @@ export const api = {
     invoke<{ added: boolean; message: string; manualUrl: string; publicKey: string }>("ssh_add_to_account", { id, title }),
   stashList: (path: string) => invoke<Stash[]>("stash_list", { path }),
   stashPush: (path: string, message: string, untracked: boolean) => invoke<string>("stash_push", { path, message, untracked }),
-  stashApply: (path: string, name: string, pop: boolean) => invoke<string>("stash_apply", { path, name, pop }),
-  stashDrop: (path: string, name: string) => invoke<string>("stash_drop", { path, name }),
+  stashApply: (path: string, sha: string, pop: boolean) => invoke<string>("stash_apply", { path, sha, pop }),
+  stashDrop: (path: string, sha: string) => invoke<string>("stash_drop", { path, sha }),
   worktreeList: (path: string) => invoke<Worktree[]>("worktree_list", { path }),
   worktreeAdd: (path: string, dir: string, branch: string, newBranch: boolean, base: string) =>
     invoke<string>("worktree_add", { path, dir, branch, newBranch, base }),

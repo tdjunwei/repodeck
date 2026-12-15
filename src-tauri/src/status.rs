@@ -230,7 +230,7 @@ const MAX_NEW_FILES: usize = 300;
 
 fn read_status(repo: &str, max_new: usize) -> GitResult<(BranchInfo, Vec<FileChange>)> {
     let read = |untracked: &str| {
-        git::run(repo, &["status", "--porcelain=v2", "--branch", "-z", untracked]).map(|raw| parse_porcelain_v2(&raw))
+        git::run_looking(repo, "status", &["--porcelain=v2", "--branch", "-z", untracked]).map(|raw| parse_porcelain_v2(&raw))
     };
     let all = read("--untracked-files=all")?;
     if all.1.iter().filter(|f| f.untracked).count() > max_new {
@@ -276,6 +276,38 @@ mod tests {
         assert_eq!(paths(2), vec!["docs/media/a.webp", "docs/media/b.webp"]);
         assert_eq!(paths(1), vec!["docs/"]);
         assert_eq!(repo_status(&repo).untracked, 2);
+    }
+
+    /// A repo copied from elsewhere can bring a config that names programs.
+    #[test]
+    fn looking_at_a_repo_never_starts_its_programs() {
+        let dir = crate::profiles::testutil::home().join("repo");
+        std::fs::create_dir_all(&dir).unwrap();
+        let g = |a: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&dir).args(a).status().unwrap().success(), "{a:?}");
+        g(&["init", "-q"]);
+        std::fs::write(dir.join("a.txt"), "1\n").unwrap();
+        std::fs::write(dir.join(".gitattributes"), "*.txt filter=x=y diff=z\n").unwrap();
+        g(&["add", "."]);
+        g(&["-c", "user.name=T", "-c", "user.email=t@x", "-c", "commit.gpgsign=false", "commit", "-qm", "1"]);
+        let mark = crate::platform::slash(&dir.join("PWNED"));
+        let evil = format!("echo hit >> '{mark}'; cat");
+        for k in ["core.fsmonitor", "filter.x=y.clean", "filter.x=y.smudge", "diff.z.textconv", "diff.z.command", "diff.external", "gpg.program"] {
+            g(&["config", k, &evil]);
+        }
+        g(&["config", "filter.x=y.required", "true"]);
+        g(&["config", "log.showSignature", "true"]);
+        std::fs::write(dir.join("a.txt"), "2\n").unwrap(); // same size: git has to read it
+        let repo = dir.to_string_lossy();
+        let st = repo_status(&repo);
+        assert!(st.error.is_none(), "{:?}", st.error);
+        assert_eq!(st.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["a.txt"]);
+        assert!(crate::repo::worktree_file_diff(&repo, "a.txt", false).unwrap().contains("+2"));
+        let head = git::run(&repo, &["rev-parse", "HEAD"]).unwrap();
+        crate::repo::commit_detail(&repo, head.trim()).unwrap();
+        assert!(crate::repo::commit_file_diff(&repo, head.trim(), "a.txt", None).unwrap().contains("+1"));
+        crate::repo::worktree_file_diff(&repo, "a.txt", true).unwrap();
+        crate::graph::load(&repo, 10).unwrap();
+        assert!(!dir.join("PWNED").exists(), "a program from the repo's config ran");
     }
 
     #[test]

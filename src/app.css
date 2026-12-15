@@ -8,6 +8,7 @@
   --fg: #dde3ee;
   --muted: #8892a6;
   --accent: #4f8cff;
+  --head: #2667e0; /* the checked-out branch, behind white text */
   --good: #3ccf8e;
   --warn: #f5a524;
   --bad: #ff5d5d;

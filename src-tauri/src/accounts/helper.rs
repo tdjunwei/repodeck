@@ -120,6 +120,9 @@ pub fn answer(
     let Some(c) = list.iter().find(|c| c.id == id && c.host.eq_ignore_ascii_case(&r.host) && !c.needs_reconnect) else {
         return Reply::Nothing;
     };
+    if r.protocol != "https" && !c.allows_http() {
+        return Reply::Nothing; // a token must not cross the network in the clear
+    }
     if c.method == Method::Cli {
         return Reply::DelegateCli(c.provider);
     }
@@ -305,6 +308,8 @@ mod tests {
         assert_eq!(answer(&list, &store, &NEVER, Some("/h/.gitconfig|github.com/tdjunwei"), &q, 0), Reply::Nothing, "flagged");
         assert_eq!(answer(&list, &store, &NEVER, None, &q, 0), Reply::Nothing, "no account named: never guess");
         assert_eq!(answer(&list, &store, &NEVER, Some(id), &req("gitlab.com", None, None), 0), Reply::Nothing, "other host");
+        let plain = Request { protocol: "http".into(), ..q };
+        assert_eq!(answer(&list, &store, &NEVER, Some(id), &plain, 0), Reply::Nothing, "plain http");
     }
 
     #[test]
