@@ -12,6 +12,10 @@ pub enum GitError {
     Spawn(#[from] std::io::Error),
     #[error("{0}")]
     Failed(String),
+    /// The repo may start programs of its own and the user hasn't trusted it
+    /// ("view": not looked into, "act": not changed). The page asks them.
+    #[error("REPODECK_UNTRUSTED:{0}")]
+    Untrusted(&'static str),
 }
 
 impl serde::Serialize for GitError {
@@ -22,10 +26,59 @@ impl serde::Serialize for GitError {
 
 pub type GitResult<T> = Result<T, GitError>;
 
-pub fn command(repo: &str, args: &[&str]) -> Command {
+/// A git command in a repo the user trusts, or one with nothing to distrust.
+pub fn command(repo: &str, args: &[&str]) -> GitResult<Command> {
+    crate::trust::view(repo)?;
+    Ok(unchecked(repo, args))
+}
+
+fn unchecked(repo: &str, args: &[&str]) -> Command {
     let mut cmd = base_command();
     cmd.arg("-C").arg(repo).args(args);
     cmd
+}
+
+/// For trust.rs alone: ask git about a repo nobody vouched for. Only for
+/// commands that start nothing (rev-parse, config). None: no answer in time.
+pub(crate) fn run_bare(repo: &str, args: &[&str], patience: std::time::Duration) -> GitResult<Option<String>> {
+    let mut cmd = unchecked(repo, args);
+    cmd.env("GIT_NO_LAZY_FETCH", "1");
+    let Some(out) = output_within(cmd, patience)? else { return Ok(None) };
+    if out.status.success() { Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned())) } else { Err(describe_failure(args, &out)) }
+}
+
+/// One repo that can't be read must not hold up the others in the list.
+const STATUS_PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Run to the end, or None when that takes longer than `patience` (then it is stopped).
+fn output_within(mut cmd: Command, patience: std::time::Duration) -> GitResult<Option<Output>> {
+    let mut child = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    let collect = |from: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut all = vec![];
+            let _ = from.map(|mut f| std::io::Read::read_to_end(&mut f, &mut all));
+            all
+        })
+    };
+    let out = collect(child.stdout.take().map(|s| Box::new(s) as _));
+    let err = collect(child.stderr.take().map(|s| Box::new(s) as _));
+    let until = std::time::Instant::now() + patience;
+    let status = loop {
+        if let Some(s) = child.try_wait()? {
+            break s;
+        }
+        if std::time::Instant::now() > until {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    };
+    Ok(Some(Output { status, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() }))
 }
 
 fn base_command() -> Command {
@@ -53,7 +106,7 @@ pub struct Untrusted {
 }
 
 /// git-lfs and git-crypt put their filters in the repo's config themselves.
-fn known_filter(value: &str) -> bool {
+pub(crate) fn known_filter(value: &str) -> bool {
     let v = value.trim();
     let (program, rest) = match v.strip_prefix('"') {
         Some(r) => r.split_once('"').unwrap_or((r, "")),
@@ -97,7 +150,7 @@ pub fn parse_untrusted(raw: &str) -> Untrusted {
 
 fn untrusted(repo: &str) -> GitResult<Untrusted> {
     let keys = r"^(filter\..*\.(clean|smudge|process)|diff\..*\.textconv|lfs\.extension\..*)$";
-    let out = command(repo, &["config", "--show-scope", "-z", "--get-regexp", keys]).output()?;
+    let out = command(repo, &["config", "--show-scope", "-z", "--get-regexp", keys])?.output()?;
     match out.status.code() {
         Some(0) => Ok(parse_untrusted(&String::from_utf8_lossy(&out.stdout))),
         Some(1) => Ok(Untrusted::default()), // none set
@@ -105,30 +158,71 @@ fn untrusted(repo: &str) -> GitResult<Untrusted> {
     }
 }
 
-/// `status` or `diff` without starting any program the repo's own config names.
+/// `status`, `diff` or `show` without starting any program the repo's own config names.
 /// Nested repos are not looked into: each has a config of its own.
 pub fn run_looking(repo: &str, verb: &str, args: &[&str]) -> GitResult<String> {
+    run_looking_up_to(repo, verb, args, usize::MAX)
+}
+
+/// The same, giving up on output past `max` bytes (a whole log file as a diff).
+pub fn run_looking_up_to(repo: &str, verb: &str, args: &[&str], max: usize) -> GitResult<String> {
     let found = untrusted(repo)?;
-    let mut all = vec!["--literal-pathspecs", verb, "--ignore-submodules=dirty"];
-    if verb == "diff" {
+    let mut all = vec!["-c", "core.quotePath=false", "--literal-pathspecs", verb, "--ignore-submodules=dirty"];
+    if verb != "status" {
         all.push("--no-ext-diff");
         if found.textconv {
             all.push("--no-textconv");
         }
     }
     all.extend_from_slice(args);
-    let mut cmd = command(repo, &all);
+    let mut cmd = command(repo, &all)?;
+    if verb == "status" {
+        // asked of every repo found: no downloading what a partial clone left out
+        cmd.env("GIT_NO_LAZY_FETCH", "1");
+    }
     // in the environment, not as -c: a filter's name may contain "="
     cmd.env("GIT_CONFIG_COUNT", found.overrides.len().to_string());
     for (i, (k, v)) in found.overrides.iter().enumerate() {
         cmd.env(format!("GIT_CONFIG_KEY_{i}"), k).env(format!("GIT_CONFIG_VALUE_{i}"), v);
     }
-    let out = cmd.output()?;
-    if out.status.success() {
+    let (out, cut) = if verb == "status" {
+        match output_within(cmd, STATUS_PATIENCE)? {
+            Some(out) => (out, false),
+            None => return Err(GitError::Failed("git status took too long and was stopped.".into())),
+        }
+    } else {
+        output_up_to(cmd, max)?
+    };
+    if cut || out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         Err(describe_failure(&all, &out))
     }
+}
+
+/// Run to the end, or until it has printed `max` bytes (then it is stopped).
+fn output_up_to(mut cmd: Command, max: usize) -> GitResult<(Output, bool)> {
+    use std::io::Read;
+    if max == usize::MAX {
+        return Ok((cmd.output()?, false));
+    }
+    let mut child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+    let err = child.stderr.take();
+    let err = std::thread::spawn(move || {
+        let mut v = vec![];
+        let _ = err.map(|e| e.take(1 << 20).read_to_end(&mut v));
+        v
+    });
+    let mut stdout = vec![];
+    if let Some(o) = child.stdout.take() {
+        o.take(max as u64 + 1).read_to_end(&mut stdout)?;
+    }
+    let cut = stdout.len() > max;
+    if cut {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    Ok((Output { status, stdout, stderr: err.join().unwrap_or_default() }, cut))
 }
 
 /// A branch, tag or commit as an argument. Names come from other people (a pull
@@ -161,7 +255,7 @@ fn describe_failure(args: &[&str], out: &Output) -> GitError {
 
 /// Run git and return stdout; a non-zero exit becomes an error carrying stderr.
 pub fn run(repo: &str, args: &[&str]) -> GitResult<String> {
-    let out = command(repo, args).output()?;
+    let out = command(repo, args)?.output()?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -172,7 +266,7 @@ pub fn run(repo: &str, args: &[&str]) -> GitResult<String> {
 /// Run git where both stdout and stderr are useful to show the user
 /// (fetch/pull/push print progress on stderr).
 pub fn run_verbose(repo: &str, args: &[&str]) -> GitResult<String> {
-    let out = command(repo, args).output()?;
+    let out = command(repo, args)?.output()?;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     if out.status.success() {
@@ -184,10 +278,7 @@ pub fn run_verbose(repo: &str, args: &[&str]) -> GitResult<String> {
 
 /// Run git and report only whether it succeeded (for probes like `rev-parse --verify`).
 pub fn succeeds(repo: &str, args: &[&str]) -> bool {
-    command(repo, args)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    command(repo, args).and_then(|mut c| Ok(c.output()?)).is_ok_and(|o| o.status.success())
 }
 
 /// Run git outside any repo (for `git config --file …`). Returns the exit code

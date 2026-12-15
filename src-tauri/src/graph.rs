@@ -9,8 +9,6 @@ use serde::Serialize;
 
 use crate::git::{self, GitResult};
 
-const FIELD: char = '\u{1f}';
-const RECORD: char = '\u{1e}';
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -52,33 +50,25 @@ pub struct Graph {
     pub truncated: bool,
 }
 
+/// Seven fields, NUL between them and (with -z) after the last. NUL is the one
+/// character a commit can't contain, so no author name can pass for other fields.
+const FIELDS: usize = 7;
+
 pub fn log_format() -> String {
-    format!("--format=%H{f}%P{f}%an{f}%ae{f}%at{f}%D{f}%s{r}", f = FIELD, r = RECORD)
+    "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%D%x00%s".into()
 }
 
 pub fn parse_log(raw: &str) -> Vec<Commit> {
-    raw.split(RECORD)
-        .map(|r| r.trim_start_matches('\n'))
-        .filter(|r| !r.trim().is_empty())
-        .filter_map(|r| {
-            let f: Vec<&str> = r.splitn(7, FIELD).collect();
-            if f.len() < 7 {
-                return None;
-            }
-            Some(Commit {
-                sha: f[0].to_string(),
-                parents: f[1].split_whitespace().map(str::to_string).collect(),
-                author: f[2].to_string(),
-                email: f[3].to_string(),
-                time: f[4].parse().unwrap_or(0),
-                refs: f[5]
-                    .split(", ")
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-                    .collect(),
-                subject: f[6].trim_end().to_string(),
-            })
+    let all: Vec<&str> = raw.split('\0').collect();
+    all.chunks_exact(FIELDS)
+        .map(|f| Commit {
+            sha: f[0].to_string(),
+            parents: f[1].split_whitespace().map(str::to_string).collect(),
+            author: f[2].to_string(),
+            email: f[3].to_string(),
+            time: f[4].parse().unwrap_or(0),
+            refs: f[5].split(", ").map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect(),
+            subject: f[6].trim_end().to_string(),
         })
         .collect()
 }
@@ -200,7 +190,7 @@ pub fn layout(commits: Vec<Commit>) -> (Vec<GraphRow>, usize) {
 pub fn load(repo: &str, limit: usize) -> GitResult<Graph> {
     let fmt = log_format();
     let n = format!("-n{}", limit + 1);
-    let raw = git::run(repo, &["log", "--exclude=refs/repodeck/*", "--all", "--decorate-refs-exclude=refs/repodeck", "--topo-order", "--decorate=full", &n, &fmt])
+    let raw = git::run(repo, &["log", "--exclude=refs/repodeck/*", "--all", "--decorate-refs-exclude=refs/repodeck", "--topo-order", "--decorate=full", "-z", &n, &fmt])
         .or_else(|e| {
             // An empty repo has no HEAD; show an empty graph instead of an error.
             if git::succeeds(repo, &["rev-parse", "--verify", "HEAD"]) {
@@ -321,11 +311,7 @@ mod tests {
 
     #[test]
     fn parses_log_records_and_decorations() {
-        let raw = format!(
-            "aaa{f}bbb ccc{f}Jun{f}j@x{f}1700000000{f}HEAD -> refs/heads/main, refs/remotes/origin/main, tag: refs/tags/v1{f}Merge branch 'x'{r}\nbbb{f}{f}Jun{f}j@x{f}1600000000{f}{f}init{r}\n",
-            f = FIELD,
-            r = RECORD
-        );
+        let raw = "aaa|bbb ccc|Jun|j@x|1700000000|HEAD -> refs/heads/main, refs/remotes/origin/main, tag: refs/tags/v1|Merge branch 'x'|bbb||Jun|j@x|1600000000||init|".replace('|', "\0");
         let commits = parse_log(&raw);
         assert_eq!(commits.len(), 2);
         assert_eq!(commits[0].parents, vec!["bbb", "ccc"]);

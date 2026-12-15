@@ -230,7 +230,7 @@ pub fn diff(c: &Ctx, repo: &str, number: u64) -> GitResult<String> {
             GitError::Failed("Azure DevOps keeps no merge result for this pull request from a fork (it may have conflicts), so it can't be reviewed here.".into())
         })?;
     }
-    git::run(repo, &["diff", &format!("{dst}...{src}")])
+    git::run_looking(repo, "diff", &[&format!("{dst}...{src}")])
 }
 
 pub fn create(c: &Ctx, base: &str, head: &str, title: &str, body: &str, draft: bool) -> GitResult<PullSummary> {

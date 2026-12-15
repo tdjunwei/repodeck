@@ -8,6 +8,7 @@ use crate::git::{self, GitError, GitResult};
 
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const MAX_DIFF_BYTES: usize = 1_500_000;
+const MAX_NEW_FILE_BYTES: u64 = 20 << 20;
 const SKIP_DIRS: &[&str] = &["node_modules", "vendor", "target", "dist", "build", "Library"];
 
 // ---------------------------------------------------------------- discovery
@@ -146,8 +147,8 @@ fn stash_untracked(repo: &str, sha: &str) -> Option<String> {
 }
 
 pub fn commit_detail(repo: &str, sha: &str) -> GitResult<CommitDetail> {
-    let meta = git::run(repo, &["show", "-s", "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%B", sha])?;
-    let f: Vec<&str> = meta.splitn(6, '\u{1f}').collect();
+    let meta = git::run(repo, &["show", "-s", "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%B", sha])?;
+    let f: Vec<&str> = meta.splitn(6, '\0').collect();
     if f.len() < 6 {
         return Err(GitError::Failed(format!("unexpected output for {sha}")));
     }
@@ -203,7 +204,7 @@ pub fn commit_file_diff(repo: &str, sha: &str, path: &str, orig: Option<&str>) -
     if let Some(u) = stash_untracked(repo, sha) {
         let ls = git::run(repo, &["--literal-pathspecs", "ls-tree", "--name-only", &u, "--", path]).unwrap_or_default();
         if !ls.trim().is_empty() {
-            return git::run_looking(repo, "diff", &[EMPTY_TREE, &u, "--", path]).map(cap);
+            return git::run_looking_up_to(repo, "diff", &[EMPTY_TREE, &u, "--", path], MAX_DIFF_BYTES).map(cap);
         }
     }
     let base = base_of(repo, sha);
@@ -212,14 +213,19 @@ pub fn commit_file_diff(repo: &str, sha: &str, path: &str, orig: Option<&str>) -
         args.push(o);
     }
     args.push(path);
-    git::run_looking(repo, "diff", &args).map(cap)
+    git::run_looking_up_to(repo, "diff", &args, MAX_DIFF_BYTES).map(cap)
 }
 
 /// Diff of an uncommitted file against HEAD (staged + unstaged together).
 pub fn worktree_file_diff(repo: &str, path: &str, untracked: bool) -> GitResult<String> {
     if untracked {
+        // git reads the whole file into memory first
+        let size = std::fs::symlink_metadata(PathBuf::from(repo).join(path)).map(|m| m.len()).unwrap_or(0);
+        if size > MAX_NEW_FILE_BYTES {
+            return Ok(format!("This new file is too large to show ({} MB).\n", size >> 20));
+        }
         // --no-index exits 1 when the files differ, which is the normal case here.
-        let out = git::run_looking(repo, "diff", &["--no-index", "--", "/dev/null", path]);
+        let out = git::run_looking_up_to(repo, "diff", &["--no-index", "--", "/dev/null", path], MAX_DIFF_BYTES);
         return Ok(cap(match out {
             Ok(s) => s,
             Err(GitError::Failed(msg)) => msg
@@ -231,7 +237,7 @@ pub fn worktree_file_diff(repo: &str, path: &str, untracked: bool) -> GitResult<
     }
     let has_head = git::succeeds(repo, &["rev-parse", "--verify", "--quiet", "HEAD"]);
     let base = if has_head { "HEAD" } else { EMPTY_TREE };
-    git::run_looking(repo, "diff", &[base, "--", path]).map(cap)
+    git::run_looking_up_to(repo, "diff", &[base, "--", path], MAX_DIFF_BYTES).map(cap)
 }
 
 // ---------------------------------------------------------------- operations

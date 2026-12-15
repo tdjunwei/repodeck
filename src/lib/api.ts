@@ -1,4 +1,25 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as call } from "@tauri-apps/api/core";
+
+// A repo that brings its own programs isn't touched before the user trusts it
+// (trust.rs). When that stops something the user just asked for, ask them and,
+// if they agree, do it after all.
+const UNTRUSTED = "REPODECK_UNTRUSTED";
+export const isUntrusted = (error: string | null | undefined): boolean => !!error?.startsWith(UNTRUSTED);
+let askTrust: ((path: string) => Promise<boolean>) | null = null;
+export function onTrustNeeded(ask: (path: string) => Promise<boolean>) {
+  askTrust = ask;
+}
+
+async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await call<T>(cmd, args);
+  } catch (e) {
+    const path = args?.path ?? args?.dir;
+    if (e !== `${UNTRUSTED}:act` || typeof path !== "string" || !askTrust) throw e;
+    if (await askTrust(path)) return call<T>(cmd, args);
+    throw "Nothing was done: this repo isn't trusted.";
+  }
+}
 
 export interface Settings {
   roots: string[];
@@ -339,6 +360,15 @@ export interface SshInfo {
   terminal: boolean;
 }
 
+export interface TrustFindings {
+  programs: { name: string; value: string }[];
+  hooks: { name: string; value: string }[];
+}
+export interface Trusted {
+  repos: string[];
+  folders: string[];
+}
+
 export interface DeviceStart {
   deviceCode: string;
   userCode: string;
@@ -451,6 +481,12 @@ export const api = {
     invoke<string>("worktree_file_diff", { path, file, untracked }),
   action: (path: string, action: string, args: string[] = []) =>
     invoke<string>("git_action", { path, action, args }),
+  /** Fetch without asking anything: for many repos at once. */
+  fetchQuietly: (path: string) => call<string>("git_action", { path, action: "fetch", args: [] }),
+  trustFindings: (path: string) => call<TrustFindings>("trust_findings", { path }),
+  trustList: () => call<Trusted>("trust_list"),
+  trustAdd: (path: string, folder: boolean) => call<Trusted>("trust_add", { path, folder }),
+  trustRemove: (path: string) => call<Trusted>("trust_remove", { path }),
   identity: (path: string) => invoke<Identity>("repo_identity", { path }),
   pullRequestUrl: (path: string, base: string, head: string) =>
     invoke<string>("pull_request_url", { path, base, head }),
@@ -458,6 +494,7 @@ export const api = {
 };
 
 export function errorText(e: unknown): string {
+  if (typeof e === "string" && isUntrusted(e)) return "This repo brings its own programs and isn't trusted yet.";
   if (typeof e === "string") return e;
   if (e instanceof Error) return e.message;
   return JSON.stringify(e);

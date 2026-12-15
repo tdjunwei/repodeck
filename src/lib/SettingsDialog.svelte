@@ -4,6 +4,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
   import { app, UI_SCALE_MAX, UI_SCALE_MIN } from "./store.svelte";
+  import { api, type Trusted } from "./api";
   import ProfilesPanel from "./ProfilesPanel.svelte";
   import AiPanel from "./AiPanel.svelte";
   import { getVersion } from "@tauri-apps/api/app";
@@ -22,6 +23,13 @@
     origin?: string;
     onclose: () => void;
   } = $props();
+
+  let trusted = $state<Trusted>({ repos: [], folders: [] });
+  api.trustList().then((t) => (trusted = t)).catch(() => {});
+  async function distrust(path: string) {
+    trusted = await api.trustRemove(path);
+    app.refreshAll();
+  }
 
   let tab = $state(untrack(() => initialTab));
   let roots = $state<string[]>([...(app.settings?.roots ?? [])]);
@@ -104,6 +112,18 @@
         {/each}
         <button onclick={addRoot}>+ Add folder…</button>
       </div>
+
+      {#if trusted.repos.length || trusted.folders.length}
+        <div class="field">
+          <div class="label">Trusted to run their own programs and hooks</div>
+          {#each [...trusted.folders.map((p) => ({ p, all: true })), ...trusted.repos.map((p) => ({ p, all: false }))] as t (t.p + t.all)}
+            <div class="root">
+              <span>{t.p}{t.all ? " (everything in it)" : ""}</span>
+              <button onclick={() => distrust(t.p)}>Remove</button>
+            </div>
+          {/each}
+        </div>
+      {/if}
 
       <label class="field">
         <span class="label">Scan depth (folder levels below each root)</span>

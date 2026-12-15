@@ -3,7 +3,7 @@
   import { ask, open } from "@tauri-apps/plugin-dialog";
   import { app } from "./store.svelte";
   import { ui } from "./ui.svelte";
-  import { changeCount, api, errorText, type RepoStatus } from "./api";
+  import { changeCount, api, errorText, isUntrusted, type RepoStatus } from "./api";
   import { shortName, buildGroups, orderBy, type GroupMode, type RepoGroup } from "./grouping";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import InputDialog from "./InputDialog.svelte";
@@ -502,7 +502,7 @@
               </div>
               <div class="meta">
                 {#if s?.error}
-                  <span class="bad">error</span>
+                  <span class="bad">{isUntrusted(s.error) ? "not trusted yet" : "error"}</span>
                 {:else if s}
                   <span class="branch">{s.branch.head ?? "detached"}</span>
                   {#if s.operation}<span class="bad">{s.operation}!</span>{/if}

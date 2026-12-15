@@ -66,12 +66,12 @@ fn counterpart(repo: &str, branch: &str, push: bool) -> (String, String) {
 
 fn commits(repo: &str, range: &str) -> GitResult<Vec<(SideCommit, String)>> {
     let n = format!("--max-count={LISTED}");
-    let raw = git::run(repo, &["log", &n, "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%s", range])?;
-    Ok(raw
-        .lines()
-        .filter_map(|l| {
-            let f: Vec<&str> = l.splitn(5, '\u{1f}').collect();
-            let [sha, author, email, time, subject] = f.as_slice() else { return None };
+    let raw = git::run(repo, &["log", "-z", &n, "--format=%H%x00%an%x00%ae%x00%at%x00%s", range])?;
+    let fields: Vec<&str> = raw.split('\0').collect();
+    Ok(fields
+        .chunks_exact(5)
+        .filter_map(|f| {
+            let [sha, author, email, time, subject] = f else { return None };
             let c = SideCommit { sha: sha.to_string(), author: author.to_string(), time: time.parse().unwrap_or(0), subject: subject.to_string(), replaced: false, message_lost: false };
             // rewriting a commit keeps its author and the time it was written
             Some((c, format!("{email} {time}")))

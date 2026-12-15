@@ -10,6 +10,9 @@ pub mod manage;
 pub mod accounts;
 pub mod pulls;
 pub mod tags;
+mod trust;
+#[cfg(test)]
+mod hostile_tests;
 pub mod jira;
 pub mod watch;
 pub mod agents;
@@ -157,10 +160,38 @@ async fn worktree_file_diff(path: String, file: String, untracked: bool) -> GitR
 
 // ---------------------------------------------------------------- operations
 
+// ---------------------------------------------------------------- trust
+
+/// The programs and hooks a repo brings along, for the question to the user.
+#[tauri::command]
+async fn trust_findings(path: String) -> GitResult<trust::Findings> {
+    blocking(move || trust::findings(&path)).await
+}
+
+#[tauri::command]
+async fn trust_list() -> GitResult<trust::Trusted> {
+    blocking(|| Ok(trust::list())).await
+}
+
+/// folder: everything in `path`, not only a repo there.
+#[tauri::command]
+async fn trust_add(path: String, folder: bool) -> GitResult<trust::Trusted> {
+    blocking(move || trust::add(&path, folder)).await
+}
+
+#[tauri::command]
+async fn trust_remove(path: String) -> GitResult<trust::Trusted> {
+    blocking(move || trust::remove(&path)).await
+}
+
 /// How the checked-out branch and its remote copy differ, freshly fetched.
 #[tauri::command]
 async fn divergence(path: String, push: bool) -> GitResult<sync::Divergence> {
-    blocking(move || sync::divergence(&path, push)).await
+    blocking(move || {
+        trust::fetch(&path)?;
+        sync::divergence(&path, push)
+    })
+    .await
 }
 
 /// One entry point for every write operation, so the UI handles them uniformly.
@@ -178,6 +209,7 @@ async fn git_action(path: String, action: String, args: Vec<String>) -> GitResul
                 git::check_name(name)?;
             }
         }
+        if action == "fetch" { trust::fetch(&path)? } else { trust::act(&path)? }
         platform::wait_for_shell_path(); // for hooks
         match action.as_str() {
             "fetch" => repo::fetch(&path),
@@ -304,7 +336,10 @@ async fn agent_tools() -> GitResult<Vec<String>> {
 
 #[tauri::command]
 async fn agent_start(dir: String, tool: agents::Tool, resume: Option<String>) -> GitResult<()> {
-    blocking(move || agents::start(&dir, tool, resume.as_deref())).await
+    blocking(move || {
+        trust::act(&dir)?;
+        agents::start(&dir, tool, resume.as_deref())
+    }).await
 }
 
 /// Watch the open repo; changes arrive as "repo-changed" events.
@@ -343,7 +378,10 @@ async fn pr_detail(path: String, number: u64) -> GitResult<pulls::PullDetail> {
 
 #[tauri::command]
 async fn pr_create(path: String, base: String, head: String, title: String, body: String, draft: bool) -> GitResult<pulls::PullSummary> {
-    blocking(move || pulls::create(&path, &base, &head, &title, &body, draft)).await
+    blocking(move || {
+        trust::act(&path)?;
+        pulls::create(&path, &base, &head, &title, &body, draft)
+    }).await
 }
 
 #[tauri::command]
@@ -364,6 +402,7 @@ async fn pr_comment(path: String, number: u64, body: String) -> GitResult<()> {
 #[tauri::command]
 async fn pr_checkout(path: String, number: u64, head: String, same_repo: bool) -> GitResult<String> {
     blocking(move || {
+        trust::act(&path)?;
         platform::wait_for_shell_path();
         pulls::checkout(&path, number, &head, same_repo)
     }).await
@@ -449,6 +488,7 @@ async fn stash_list(path: String) -> GitResult<Vec<stash::Stash>> {
 #[tauri::command]
 async fn stash_push(path: String, message: String, untracked: bool) -> GitResult<String> {
     blocking(move || {
+        trust::act(&path)?;
         platform::wait_for_shell_path();
         stash::push(&path, &message, untracked)
     }).await
@@ -457,6 +497,7 @@ async fn stash_push(path: String, message: String, untracked: bool) -> GitResult
 #[tauri::command]
 async fn stash_apply(path: String, sha: String, pop: bool) -> GitResult<String> {
     blocking(move || {
+        trust::act(&path)?;
         platform::wait_for_shell_path();
         if pop { stash::pop(&path, &sha) } else { stash::apply(&path, &sha) }
     }).await
@@ -464,7 +505,10 @@ async fn stash_apply(path: String, sha: String, pop: bool) -> GitResult<String> 
 
 #[tauri::command]
 async fn stash_drop(path: String, sha: String) -> GitResult<String> {
-    blocking(move || stash::drop_stash(&path, &sha)).await
+    blocking(move || {
+        trust::act(&path)?;
+        stash::drop_stash(&path, &sha)
+    }).await
 }
 
 #[tauri::command]
@@ -475,6 +519,7 @@ async fn worktree_list(path: String) -> GitResult<Vec<stash::Worktree>> {
 #[tauri::command]
 async fn worktree_add(path: String, dir: String, branch: String, new_branch: bool, base: String) -> GitResult<String> {
     blocking(move || {
+        trust::act(&path)?;
         platform::wait_for_shell_path();
         stash::add_worktree(&path, &dir, &branch, new_branch, &base)
     }).await
@@ -482,17 +527,24 @@ async fn worktree_add(path: String, dir: String, branch: String, new_branch: boo
 
 #[tauri::command]
 async fn worktree_remove(path: String, dir: String, force: bool) -> GitResult<String> {
-    blocking(move || stash::remove_worktree(&path, &dir, force)).await
+    blocking(move || {
+        trust::act(&path)?;
+        stash::remove_worktree(&path, &dir, force)
+    }).await
 }
 
 #[tauri::command]
 async fn discard_changes(path: String, tracked: Vec<String>, untracked: Vec<String>) -> GitResult<()> {
-    blocking(move || commit::discard(&path, &tracked, &untracked)).await
+    blocking(move || {
+        trust::act(&path)?;
+        commit::discard(&path, &tracked, &untracked)
+    }).await
 }
 
 #[tauri::command]
 async fn revert_commit(path: String, sha: String) -> GitResult<String> {
     blocking(move || {
+        trust::act(&path)?;
         platform::wait_for_shell_path();
         commit::revert(&path, &sha)
     }).await
@@ -501,6 +553,7 @@ async fn revert_commit(path: String, sha: String) -> GitResult<String> {
 #[tauri::command]
 async fn reword_commit(path: String, sha: String, message: String) -> GitResult<String> {
     blocking(move || {
+        trust::act(&path)?;
         platform::wait_for_shell_path();
         commit::reword(&path, &sha, &message)
     }).await
@@ -529,7 +582,10 @@ fn layout_report(text: String) {
 
 #[tauri::command]
 async fn stage_files(path: String, files: Vec<String>) -> GitResult<()> {
-    blocking(move || commit::stage(&path, &files)).await
+    blocking(move || {
+        trust::act(&path)?;
+        commit::stage(&path, &files)
+    }).await
 }
 
 #[tauri::command]
@@ -539,12 +595,16 @@ async fn conflict_markers(path: String, files: Vec<String>) -> GitResult<Vec<Str
 
 #[tauri::command]
 async fn unstage_files(path: String, files: Vec<String>) -> GitResult<()> {
-    blocking(move || commit::unstage(&path, &files)).await
+    blocking(move || {
+        trust::act(&path)?;
+        commit::unstage(&path, &files)
+    }).await
 }
 
 #[tauri::command]
 async fn commit_changes(path: String, message: String, amend: bool) -> GitResult<String> {
     blocking(move || {
+        trust::act(&path)?;
         platform::wait_for_shell_path();
         commit::commit(&path, &message, amend)
     }).await
@@ -702,6 +762,10 @@ pub fn run() {
             repo_status,
             load_graph,
             divergence,
+            trust_findings,
+            trust_list,
+            trust_add,
+            trust_remove,
             list_branches,
             commit_detail,
             commit_file_diff,

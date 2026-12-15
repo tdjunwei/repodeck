@@ -30,6 +30,19 @@
 - A file that is both staged and unstaged counts as one change; diffs have no extra last line.
 - Git errors show the command without RepoDeck's internal options.
 
+### Security
+- RepoDeck asks before it touches a repo that brings programs of its own. One whose settings name programs
+  isn't even looked into until you trust it: before, an unpacked folder made for the purpose could run a
+  program as soon as it was in a scanned folder. One with hooks can be read, and asks at the first change.
+  Cloned repos have neither by themselves. Trust a repo or a whole folder; take it back in Settings → Folders.
+- A pull request template that is a link to a file outside the repo is ignored. Its text, possibly a
+  private file's, went to the AI and into the description.
+- AI features don't start programs named in a repo's settings, and Codex gets no tools: it can't run
+  commands or read files, whatever a diff tells it.
+- An author's name with control characters can't fake other commits, authors or branch labels.
+- A repo that can't be read no longer holds up the list, and very large new files aren't loaded.
+- A remote's address can't point RepoDeck's requests at other parts of the host's API.
+
 ## 0.4.4 — 2026-12-15
 
 ### Added

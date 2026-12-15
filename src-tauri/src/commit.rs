@@ -136,7 +136,7 @@ fn recommit(repo: &str, original: &str, tree: &str, parents: &[String], message:
         args.extend(["-p", p.as_str()]);
     }
     args.extend(["-m", message]);
-    let mut cmd = git::command(repo, &args);
+    let mut cmd = git::command(repo, &args)?;
     cmd.env("GIT_AUTHOR_NAME", field(repo, original, "%an")?)
         .env("GIT_AUTHOR_EMAIL", field(repo, original, "%ae")?)
         .env("GIT_AUTHOR_DATE", field(repo, original, "%aI")?);

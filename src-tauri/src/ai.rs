@@ -281,7 +281,7 @@ use crate::accounts::{Keychain, Secret, SecretStore};
 use crate::config::Settings;
 use crate::git::{self, GitError, GitResult};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 const ANTHROPIC_DEFAULT_MODEL: &str = "claude-sonnet-5-5";
@@ -406,6 +406,38 @@ fn scratch_dir() -> GitResult<PathBuf> {
     Ok(d)
 }
 
+/// Codex features that could read files, run commands or reach the network. A
+/// diff under review may try to talk the model into using them.
+const CODEX_TOOLS: &[&str] = &[
+    "shell_tool", "unified_exec", "apps", "plugins", "browser_use", "browser_use_external", "browser_use_full_cdp_access", "computer_use",
+    "view_image", "web_search_request", "web_search_cached", "web_search_indexed_default",
+];
+
+/// Options that leave Codex nothing but text in, text out, as far as the
+/// installed version knows them (it refuses names it doesn't know).
+fn codex_without_tools(codex: &str) -> Vec<String> {
+    let ask = |args: &[&str]| {
+        let mut c = Command::new(codex);
+        crate::platform::quiet(&mut c);
+        c.args(args).stdin(Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+    };
+    codex_options(&ask(&["features", "list"]), &ask(&["exec", "--help"]))
+}
+
+fn codex_options(features: &str, help: &str) -> Vec<String> {
+    let mut out = vec![];
+    if help.contains("--ignore-user-config") {
+        out.push("--ignore-user-config".to_string()); // the user's MCP servers run outside the sandbox
+    }
+    for l in features.lines() {
+        let name = l.split_whitespace().next().unwrap_or_default();
+        if CODEX_TOOLS.contains(&name) && !l.contains("removed") {
+            out.extend(["--disable".to_string(), name.to_string()]);
+        }
+    }
+    out
+}
+
 /// Ask the configured model. Returns (answer, provider used).
 pub fn complete(s: &Settings, prompt: &str) -> GitResult<(String, String)> {
     let st = status(s);
@@ -433,9 +465,10 @@ pub fn complete(s: &Settings, prompt: &str) -> GitResult<(String, String)> {
         "codex" => {
             let dir = scratch_dir()?;
             let out = dir.join("answer.txt");
-            let mut cmd = Command::new(st.codex.clone().unwrap_or_default());
+            let codex = st.codex.clone().unwrap_or_default();
+            let mut cmd = Command::new(&codex);
             crate::platform::quiet(&mut cmd);
-            cmd.current_dir(&dir).arg("exec").args(["--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "-C"]).arg(&dir).arg("-o").arg(&out);
+            cmd.current_dir(&dir).arg("exec").args(codex_without_tools(&codex)).args(["--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "-C"]).arg(&dir).arg("-o").arg(&out);
             if !model.is_empty() {
                 cmd.args(["-m", model]);
             }
@@ -546,12 +579,12 @@ const NO_AI_MARKS: &str = "Do not add code fences, emoji, a Co-Authored-By line,
 
 pub fn commit_message(s: &Settings, repo: &str) -> GitResult<Drafted> {
     allowed(s, repo)?;
-    let diff = git::run(repo, &["-c", "core.quotePath=false", "diff", "--cached", "--no-color", "--no-ext-diff"])?;
+    let diff = git::run_looking(repo, "diff", &["--cached", "--no-color"])?;
     if diff.trim().is_empty() {
         return Err(GitError::Failed("Stage some changes first.".into()));
     }
     let f = filter_diff(&diff, &s.ai_excludes, DIFF_BUDGET);
-    let stat = git::run(repo, &["diff", "--cached", "--stat", "--no-color"]).unwrap_or_default();
+    let stat = git::run_looking(repo, "diff", &["--cached", "--stat", "--no-color"]).unwrap_or_default();
     let branch = git::run(repo, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
     let prompt = format!(
         "Write the git commit message for the staged changes below.\n\
@@ -572,10 +605,10 @@ BRANCH: {}\n\nHISTORY (newest first, separated by ---):\n{}\n\nSTAGED FILES:\n{}
 /// A new message for an existing commit, from what it changed.
 pub fn message_for_commit(s: &Settings, repo: &str, sha: &str) -> GitResult<Drafted> {
     allowed(s, repo)?;
-    let diff = git::run(repo, &["-c", "core.quotePath=false", "show", "--format=", "--no-color", "--no-ext-diff", "--first-parent", sha])?;
+    let diff = git::run_looking(repo, "show", &["--format=", "--no-color", "--first-parent", sha])?;
     let f = filter_diff(&diff, &s.ai_excludes, DIFF_BUDGET);
     let current = git::run(repo, &["log", "-1", "--format=%B", sha]).unwrap_or_default();
-    let stat = git::run(repo, &["show", "--format=", "--stat", "--no-color", "--first-parent", sha]).unwrap_or_default();
+    let stat = git::run_looking(repo, "show", &["--format=", "--stat", "--no-color", "--first-parent", sha]).unwrap_or_default();
     let prompt = format!(
         "Rewrite the message of this existing git commit so it describes what the change does and why.\n\
 Match this repository's own style shown under HISTORY: its language, prefixes (e.g. feat:, fix:), tense and capitalisation.\n\
@@ -600,7 +633,19 @@ fn pr_template(repo: &str) -> Option<String> {
         "PULL_REQUEST_TEMPLATE.md",
         "docs/pull_request_template.md",
     ];
-    names.iter().find_map(|n| std::fs::read_to_string(Path::new(repo).join(n)).ok())
+    names.iter().find_map(|n| read_inside(repo, n))
+}
+
+/// A text file that really is in the repo. A link could lead to the user's
+/// private files, whose text would go to the AI and into the pull request.
+fn read_inside(repo: &str, name: &str) -> Option<String> {
+    let root = std::fs::canonicalize(repo).ok()?;
+    let file = root.join(name);
+    // no link anywhere on the way: the real path is the plain one (case aside, for macOS and Windows)
+    let real = std::fs::canonicalize(&file).ok()?;
+    let plain = real.to_string_lossy().to_lowercase() == file.to_string_lossy().to_lowercase();
+    let m = std::fs::symlink_metadata(&file).ok()?;
+    (plain && m.is_file() && m.len() <= 64 * 1024).then(|| std::fs::read_to_string(&real).ok()).flatten()
 }
 
 /// A ref to compare against: origin/<b> when it exists, else <b>.
@@ -621,9 +666,9 @@ pub fn pr_text(s: &Settings, repo: &str, base: &str, head: &str) -> GitResult<Dr
     if commits.trim().is_empty() {
         return Err(GitError::Failed(format!("{h} has no commits that {b} doesn't have.")));
     }
-    let diff = git::run(repo, &["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", &range])?;
+    let diff = git::run_looking(repo, "diff", &["--no-color", &range])?;
     let f = filter_diff(&diff, &s.ai_excludes, DIFF_BUDGET);
-    let stat = git::run(repo, &["diff", "--stat", "--no-color", &range]).unwrap_or_default();
+    let stat = git::run_looking(repo, "diff", &["--stat", "--no-color", &range]).unwrap_or_default();
     let template = pr_template(repo).map(|t| format!("\nTEMPLATE (fill its sections, keep its headings):\n{t}\n")).unwrap_or_default();
     let prompt = format!(
         "Write the title and description of a pull request that merges {h} into {b}.\n\
@@ -664,7 +709,7 @@ HISTORY:\n{}\n\nDIFF{}:\n{}",
 
 pub fn review_staged(s: &Settings, repo: &str) -> GitResult<Review> {
     allowed(s, repo)?;
-    let diff = git::run(repo, &["-c", "core.quotePath=false", "diff", "--cached", "--no-color", "--no-ext-diff"])?;
+    let diff = git::run_looking(repo, "diff", &["--cached", "--no-color"])?;
     if diff.trim().is_empty() {
         return Err(GitError::Failed("Stage some changes first.".into()));
     }
@@ -785,6 +830,31 @@ diff --git a/ok.rs b/ok.rs\n--- a/ok.rs\n+++ b/ok.rs\n@@ -1 +1 @@\n-a\n+b\n";
         let out = "```\nfeat: add login\n\nHandles the OAuth callback.\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n🤖 Generated with Claude Code\n```";
         assert_eq!(parse_message(out), ("feat: add login".to_string(), "Handles the OAuth callback.".to_string()));
         assert_eq!(parse_message("fix: typo"), ("fix: typo".to_string(), String::new()));
+    }
+
+    #[test]
+    fn codex_gets_no_tools() {
+        let features = "apps                stable        true\nshell_tool          stable        true\nunified_exec_zsh_fork  removed  false\nunified_exec  stable  true\nsome_new_thing  stable  true\nweb_search_request  removed  false\n";
+        assert_eq!(codex_options(features, "  --ignore-user-config"), ["--ignore-user-config", "--disable", "apps", "--disable", "shell_tool", "--disable", "unified_exec"]);
+        assert!(codex_options("", "").is_empty(), "an old version that knows none of this");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_template_that_is_a_link_is_not_read() {
+        let base = crate::profiles::testutil::home();
+        let repo = base.join("r");
+        std::fs::create_dir_all(repo.join(".github")).unwrap();
+        std::fs::create_dir_all(base.join("private")).unwrap();
+        std::fs::write(base.join("private/pull_request_template.md"), "SECRET").unwrap();
+        let t = repo.join(".github/pull_request_template.md");
+        std::os::unix::fs::symlink(base.join("private/pull_request_template.md"), &t).unwrap();
+        assert_eq!(pr_template(&repo.to_string_lossy()), None);
+        std::os::unix::fs::symlink(base.join("private"), repo.join("docs")).unwrap();
+        assert_eq!(pr_template(&repo.to_string_lossy()), None, "nor through a linked folder");
+        std::fs::remove_file(&t).unwrap();
+        std::fs::write(&t, "## Summary").unwrap();
+        assert_eq!(pr_template(&repo.to_string_lossy()).as_deref(), Some("## Summary"));
     }
 
     #[test]

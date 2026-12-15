@@ -143,6 +143,7 @@ pub(crate) fn account_profile(repo: &str) -> Option<String> {
 }
 
 pub(crate) fn account_profile_with(repo: &str, global: &Path) -> Option<String> {
+    crate::trust::view(repo).ok()?;
     let mut cmd = std::process::Command::new(crate::platform::tool("git"));
     crate::platform::quiet(&mut cmd);
     let out = cmd
@@ -298,6 +299,9 @@ mod tests {
         g(&["config", "log.showSignature", "true"]);
         std::fs::write(dir.join("a.txt"), "2\n").unwrap(); // same size: git has to read it
         let repo = dir.to_string_lossy();
+        assert!(repo_status(&repo).error.is_some(), "not looked into before the user trusts it");
+        // and even then, just looking starts nothing
+        crate::trust::add(&repo, false).unwrap();
         let st = repo_status(&repo);
         assert!(st.error.is_none(), "{:?}", st.error);
         assert_eq!(st.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["a.txt"]);

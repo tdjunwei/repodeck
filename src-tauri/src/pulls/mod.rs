@@ -157,8 +157,21 @@ pub fn normalize_remote(host: &str, path: &str) -> (String, String) {
     (host, path)
 }
 
+/// A remote's path that stays what it looks like inside a URL: no way up or
+/// out ("..", "%2e", "?", "#") to some other part of the host's API.
+pub(crate) fn plain_path(path: &str) -> bool {
+    let p = path.to_lowercase();
+    !p.contains(['?', '#', '\\', '\0'])
+        && !p.chars().any(char::is_control)
+        && !["%2e", "%2f", "%5c", "%3f", "%23", "%00", "%25"].iter().any(|e| p.contains(e))
+        && !p.split('/').any(|s| s == ".." || s == ".")
+}
+
 /// The repo's API root on its host, from the connection's host and the remote path.
 pub fn api_root(kind: Kind, host: &str, path: &str) -> Option<String> {
+    if !plain_path(path) {
+        return None;
+    }
     let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     match kind {
         Kind::Github => (parts.len() == 2).then(|| format!("{}/repos/{}", crate::accounts::providers::github_api(host), path)),
@@ -189,7 +202,7 @@ pub fn api_root(kind: Kind, host: &str, path: &str) -> Option<String> {
 /// what the remote says (port, http, context path).
 pub fn api_root_for(kind: Kind, host: &str, root: Option<&str>, path: &str) -> Option<String> {
     match (kind, root) {
-        (Kind::BitbucketServer, Some(root)) => {
+        (Kind::BitbucketServer, Some(root)) if plain_path(path) => {
             let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
             let rest = match parts.iter().position(|p| *p == "scm") {
                 Some(i) => &parts[i + 1..],

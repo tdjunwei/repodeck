@@ -130,7 +130,7 @@ pub fn github_api(host: &str) -> String {
 pub fn repo_target(url: &str) -> Option<(String, String)> {
     let (host, path) = crate::git::remote_host_path(url).or_else(|| crate::ssh::ssh_host_path(url))?;
     let slug = path.trim_matches('/').trim_end_matches(".git").to_string();
-    (slug.contains('/') && !host.is_empty()).then_some((host, slug))
+    (slug.contains('/') && !host.is_empty() && crate::pulls::plain_path(&slug)).then_some((host, slug))
 }
 
 /// "owner/name" of a github.com remote (HTTPS or SSH).

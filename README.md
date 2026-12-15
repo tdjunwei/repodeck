@@ -79,6 +79,9 @@ Each repo shows its branch and, when there are any, `●` changed files, `↑` c
 to pull. Tick **Only with changes** to hide the rest, or group the list by folder, by profile, or into your
 own groups. **Clone**, **Init** and **Open** at the top add more repos. **Fetch all** fetches every repo.
 
+Some repos bring programs of their own: hooks, or settings that name a program. RepoDeck lists what it found and
+asks whether you **trust** the repo before anything of it runs. Don't trust a folder you got from someone you don't know.
+
 ### Read the history
 
 Click a commit to see its message and files, then click a file to see its diff. Press `Esc` to go back.

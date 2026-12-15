@@ -10,7 +10,7 @@ import { toSlash } from "./platform";
 import { forgetSites } from "./site.svelte";
 import { moveItem } from "./grouping";
 import { pullNeedsChoice, pushNeedsChoice } from "./sync";
-import { api, errorText, type Connection, type Divergence, type Profile, type RepoStatus, type Settings } from "./api";
+import { api, errorText, isUntrusted, onTrustNeeded, type Connection, type Divergence, type Profile, type RepoStatus, type Settings } from "./api";
 
 export interface Toast {
   id: number;
@@ -56,6 +56,7 @@ class AppStore {
   }
 
   async init() {
+    onTrustNeeded((path) => this.askTrust(path));
     this.settings = await api.getSettings();
     await this.applyScale(this.settings.uiScale);
     this.home = toSlash(await homeDir().catch(() => "")).replace(/\/+$/, "");
@@ -356,6 +357,22 @@ class AppStore {
     }
   }
 
+  /** The question whether to trust a repo, while it is on screen. */
+  trustAsk = $state<{ path: string; answer: (trusted: boolean) => void } | null>(null);
+
+  askTrust(path: string): Promise<boolean> {
+    this.trustAsk?.answer(false); // one question at a time
+    return new Promise((done) => {
+      this.trustAsk = {
+        path,
+        answer: (trusted) => {
+          this.trustAsk = null;
+          done(trusted);
+        },
+      };
+    });
+  }
+
   /** Pull; when both sides have new commits, ask how to combine them. */
   async pull(path: string) {
     let ask = false;
@@ -388,16 +405,19 @@ class AppStore {
 
   /** Fetch every repo, four at a time. */
   async fetchAll() {
-    const queue = [...this.repoPaths];
+    // repos the user hasn't trusted stay as they are; this is no moment to ask about each
+    const queue = this.repoPaths.filter((p) => !isUntrusted(this.statuses[p]?.error));
     let failed = 0;
+    let untrusted = this.repoPaths.length - queue.length;
     const worker = async () => {
       while (queue.length) {
         const p = queue.shift()!;
         this.busy[p] = "Fetching";
         try {
-          await api.action(p, "fetch");
-        } catch {
-          failed++;
+          await api.fetchQuietly(p);
+        } catch (e) {
+          if (typeof e === "string" && isUntrusted(e)) untrusted++;
+          else failed++;
         } finally {
           delete this.busy[p];
         }
@@ -406,7 +426,8 @@ class AppStore {
     await Promise.all([worker(), worker(), worker(), worker()]);
     await this.refreshAll();
     this.version++;
-    this.toast(failed ? "error" : "success", failed ? `Fetch all: ${failed} repo(s) failed` : "Fetched all repos");
+    const skipped = untrusted ? ` (${untrusted} not trusted, skipped)` : "";
+    this.toast(failed ? "error" : "success", (failed ? `Fetch all: ${failed} repo(s) failed` : "Fetched all repos") + skipped);
   }
 
   toast(kind: Toast["kind"], text: string) {

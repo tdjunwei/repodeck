@@ -2,11 +2,12 @@
   import { onMount } from "svelte";
   import "../app.css";
   import { app } from "#lib/store.svelte.ts";
-  import { api } from "#lib/api.ts";
+  import { api, isUntrusted } from "#lib/api.ts";
   import Sidebar from "#lib/Sidebar.svelte";
   import RepoView from "#lib/RepoView.svelte";
   import SettingsDialog from "#lib/SettingsDialog.svelte";
   import DivergedDialog from "#lib/DivergedDialog.svelte";
+  import TrustQuestion from "#lib/TrustQuestion.svelte";
   import Splitter from "#lib/Splitter.svelte";
   import { ui } from "#lib/ui.svelte.ts";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -54,7 +55,7 @@
 
   $effect(() => {
     const p = app.selected;
-    if (p) api.watchRepo(p).catch(() => {}); // without a watch, focus and Refresh still update
+    if (p && !isUntrusted(app.statuses[p]?.error)) api.watchRepo(p).catch(() => {}); // without a watch, focus and Refresh still update
   });
 
   function onFocus() {
@@ -133,7 +134,14 @@
   {:else if app.selected}
     <!-- a view per repo: whatever one is still waiting for can never show up in, or act on, another -->
     {#key app.selected}
-      <RepoView path={app.selected} />
+      {#if isUntrusted(app.statuses[app.selected]?.error)}
+        {@const path = app.selected}
+        <div class="empty">
+          <TrustQuestion {path} view={true} onanswer={() => app.refreshOne(path)} />
+        </div>
+      {:else if app.statuses[app.selected]}
+        <RepoView path={app.selected} />
+      {/if}
     {/key}
   {:else}
     <div class="empty">
@@ -152,6 +160,15 @@
     origin={app.settingsOpen.origin}
     onclose={() => (app.settingsOpen = null)}
   />
+{/if}
+
+{#if app.trustAsk}
+  {@const ask = app.trustAsk}
+  <div class="overlay" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && ask.answer(false)}>
+    <div class="dialog" role="dialog" aria-modal="true">
+      <TrustQuestion path={ask.path} view={false} onanswer={ask.answer} />
+    </div>
+  </div>
 {/if}
 
 {#if app.diverged}
@@ -179,6 +196,23 @@
 </div>
 
 <style>
+  .overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    display: grid;
+    place-items: center;
+    background: rgba(0, 0, 0, 0.45);
+  }
+  .dialog {
+    max-width: calc(100vw - 40px);
+    max-height: calc(100vh - 40px);
+    overflow-y: auto;
+    padding: 18px 20px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel);
+  }
   main {
     display: flex;
     height: 100vh;
