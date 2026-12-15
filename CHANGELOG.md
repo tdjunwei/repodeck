@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- ⌘C / Ctrl+C on a selected branch copies its name; copying a branch name now confirms it.
+
+### Changed
+- The checked-out branch stands out: a glowing label with a beacon in the branch panel and the graph.
+  A branch shimmers while it is being checked out and lights up when it becomes the current one.
+
+### Fixed
+- Double-clicking a branch no longer selects its name as text.
+
 ## 0.4.3 — 2026-12-15
 
 ### Fixed

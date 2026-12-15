@@ -471,9 +471,44 @@
   }
 
   /** Double-click a branch (panel row or graph label): check it out. */
-  function checkoutRef(ref: Ref | null) {
-    if (!ref || (!ref.remote && ref.name === head)) return;
-    app.run(path, `Checkout ${ref.name}`, "checkout", [ref.name, ref.remote ? "remote" : "local"]);
+  async function checkoutRef(ref: Ref | null) {
+    if (!ref || switching || (!ref.remote && ref.name === head)) return;
+    switching = refKey(ref);
+    try {
+      await app.run(path, `Checkout ${ref.name}`, "checkout", [ref.name, ref.remote ? "remote" : "local"]);
+    } finally {
+      switching = null;
+    }
+  }
+
+  const refKey = (r: Ref) => (r.remote ? "r:" : "l:") + r.name;
+  /** The branch being checked out right now (its row and label shimmer). */
+  let switching = $state<string | null>(null);
+  /** The branch that just became the current one, for as long as its entrance plays. */
+  let arrived = $state<string | null>(null);
+
+  // however the branch changed (here, a menu, a terminal), the new one makes an entrance
+  let lastHead: { path: string; head: string | null } | null = null;
+  $effect(() => {
+    if (!status) return;
+    const now = { path, head };
+    const before = lastHead;
+    lastHead = now;
+    if (!before || before.path !== now.path) {
+      arrived = null;
+    } else if (before.head !== now.head) {
+      arrived = now.head;
+    }
+  });
+  $effect(() => {
+    if (!arrived) return;
+    const t = setTimeout(() => (arrived = null), 2500);
+    return () => clearTimeout(t);
+  });
+
+  /** A double-click acts on the branch; it must not select its name as text. */
+  function noTextSelect(e: MouseEvent) {
+    if (e.detail > 1) e.preventDefault();
   }
 
   function labelsMenu(e: MouseEvent, labels: RefGroup[], sha: string) {
@@ -485,7 +520,7 @@
         label: g.tag ? `🏷 ${g.label}` : [g.local, ...g.remotes].filter(Boolean).join("  ·  "),
         hint: g.isHead ? "checked out" : ref ? "checkout" : "",
         disabled: !ref || g.isHead,
-        run: () => ref && app.run(path, `Checkout ${ref.name}`, "checkout", [ref.name, ref.remote ? "remote" : "local"]),
+        run: () => checkoutRef(ref),
       });
     }
     menu = { x: e.clientX, y: e.clientY, items };
@@ -614,6 +649,24 @@
     }
   }
 
+  async function copyBranchName(name: string) {
+    try {
+      await navigator.clipboard.writeText(name);
+      app.toast("success", `Copied ${name}`);
+    } catch (e) {
+      app.toast("error", `Couldn't copy ${name}\n${errorText(e)}`);
+    }
+  }
+
+  /** Keys on a focused branch row (click it first). */
+  function onBranchKey(e: KeyboardEvent, b: Branch) {
+    if (e.key === "Enter") scrollToSha(b.sha);
+    else if (e.key.toLowerCase() === "c" && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      copyBranchName(b.name);
+    }
+  }
+
   function branchMenu(e: MouseEvent, ref: Ref) {
     e.preventDefault();
     const items: MenuItem[] = [];
@@ -622,7 +675,7 @@
       items.push({
         label: ref.remote ? `Checkout ${ref.name} (tracking)` : `Checkout ${ref.name}`,
         hint: "or double-click",
-        run: () => app.run(path, `Checkout ${ref.name}`, "checkout", [ref.name, ref.remote ? "remote" : "local"]),
+        run: () => checkoutRef(ref),
       });
     }
     if (isHead) {
@@ -642,7 +695,7 @@
         run: () => openNewPull(defaultBase(), remote),
       });
     }
-    items.push({ separator: true }, { label: "Copy branch name", run: () => navigator.clipboard.writeText(ref.name) });
+    items.push({ separator: true }, { label: "Copy branch name", hint: "⌘C / Ctrl+C", run: () => copyBranchName(ref.name) });
     if (!ref.remote && !isHead) {
       items.push({
         label: `Delete ${ref.name}`,
@@ -836,12 +889,15 @@
     class:head={g.isHead}
     class:tag={g.tag}
     class:remote-only={!g.local && !g.tag && !g.detached}
-    class:drop={ref && hoverTarget === (ref.remote ? "r:" : "l:") + ref.name}
+    class:drop={ref && hoverTarget === refKey(ref)}
+    class:switching={ref && switching === refKey(ref)}
+    class:arrived={g.isHead && !!arrived && g.local === arrived}
     style="--c:{COLORS[color % COLORS.length]}"
     data-ref={ref ? JSON.stringify(ref) : undefined}
     role="button"
     tabindex="-1"
     onpointerdown={(e) => startDrag(e, ref)}
+    onmousedown={noTextSelect}
     ondblclick={(e) => {
       e.stopPropagation();
       checkoutRef(ref);
@@ -868,18 +924,24 @@
     class="branch"
     class:nested
     class:head={b.isHead}
-    class:drop={hoverTarget === (b.remote ? "r:" : "l:") + b.name}
+    class:drop={hoverTarget === refKey(ref)}
+    class:switching={switching === refKey(ref)}
+    class:arrived={b.isHead && arrived === b.name}
+    aria-current={b.isHead ? "true" : undefined}
     data-ref={JSON.stringify(ref)}
     role="button"
     tabindex="0"
     onpointerdown={(e) => startDrag(e, ref)}
+    onmousedown={noTextSelect}
     onclick={() => scrollToSha(b.sha)}
     ondblclick={() => !b.isHead && checkoutRef(ref)}
     oncontextmenu={(e) => branchMenu(e, ref)}
-    onkeydown={(e) => e.key === "Enter" && scrollToSha(b.sha)}
+    onkeydown={(e) => onBranchKey(e, b)}
     title={`${b.name}\nClick: jump · Double-click: checkout · Drag onto another branch: merge / rebase / …`}
   >
-    <span class="bname">{#if b.isHead}<span class="check">✓</span>{/if}{b.name.slice(prefix.length)}</span>
+    {#if b.isHead}<span class="here" aria-hidden="true"></span>{/if}
+    <span class="bname">{b.name.slice(prefix.length)}</span>
+    {#if b.isHead}<span class="here-tag">current</span>{/if}
     {#if b.track}<span class="track">{b.track.replace(/[[\]]/g, "").replace("ahead ", "↑").replace("behind ", "↓")}</span>{/if}
   </div>
 {/snippet}
@@ -1720,9 +1782,141 @@
   .branch:hover {
     background: var(--hover);
   }
+  .branch,
+  .chip {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .branch .bname {
+    flex: 1;
+  }
+  /* the checked-out branch: a lit pill with a beacon, unlike any other row */
   .branch.head {
+    --glow: #8b5cf6;
+    position: relative;
+    overflow: hidden;
+    margin: 2px 6px;
+    /* with the beacon, the name still lines up with the other rows */
+    padding-left: 11px;
+    padding-right: 6px;
+    border-radius: 7px;
     font-weight: 700;
-    color: var(--accent);
+    color: white;
+    background: linear-gradient(100deg, #2f6fed, #7c4ddb);
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--glow) 60%, transparent),
+      0 2px 12px color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  .branch.head.nested {
+    padding-left: 25px;
+  }
+  .branch.head .track {
+    color: rgba(255, 255, 255, 0.85);
+  }
+  .here {
+    position: relative;
+    flex: 0 0 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #6dffc0;
+  }
+  .here::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: #6dffc0;
+    animation: beacon 2.4s ease-out infinite;
+  }
+  /* the name comes first: a narrow panel has no room for the word */
+  @container (max-width: 280px) {
+    .branch .here-tag {
+      display: none;
+    }
+  }
+  .here-tag {
+    flex: 0 0 auto;
+    padding: 1px 6px;
+    border-radius: 6px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    background: rgba(255, 255, 255, 0.2);
+  }
+  /* being checked out: a light runs across until git is done */
+  .branch.switching,
+  .chip.switching {
+    position: relative;
+    overflow: hidden;
+  }
+  .branch.switching {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+  .branch.switching::after,
+  .chip.switching::after,
+  .branch.arrived::after,
+  .chip.arrived::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, 0.55) 50%, transparent 70%);
+    transform: translateX(-100%);
+  }
+  .branch.switching::after,
+  .chip.switching::after {
+    animation: sweep 0.8s linear infinite;
+  }
+  /* just checked out: pops in, flashes a ring, and one last sweep of light */
+  .branch.arrived,
+  .chip.arrived {
+    animation:
+      arrive 0.55s cubic-bezier(0.2, 1.5, 0.4, 1),
+      ring 0.9s ease-out;
+  }
+  .branch.arrived::after,
+  .chip.arrived::after {
+    animation: sweep 0.8s 0.15s ease-out;
+  }
+  @keyframes beacon {
+    from {
+      transform: scale(1);
+      opacity: 0.8;
+    }
+    70%,
+    to {
+      transform: scale(2.8);
+      opacity: 0;
+    }
+  }
+  @keyframes sweep {
+    to {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes arrive {
+    from {
+      transform: scale(0.92);
+    }
+  }
+  @keyframes ring {
+    from {
+      box-shadow:
+        0 0 0 0 #6dffc0,
+        0 0 26px 6px #8b5cf6;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .here::after,
+    .branch.switching::after,
+    .chip.switching::after,
+    .branch.arrived,
+    .chip.arrived,
+    .branch.arrived::after,
+    .chip.arrived::after {
+      animation: none;
+    }
   }
   .check {
     margin-right: 5px;
@@ -1886,7 +2080,13 @@
     border: 1px dashed var(--c);
   }
   .chip.head {
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 45%, transparent);
+    position: relative;
+    overflow: hidden;
+    color: white;
+    background: linear-gradient(100deg, #2f6fed, #7c4ddb);
+    box-shadow:
+      0 0 0 1.5px #a78bfa,
+      0 0 10px 1px color-mix(in srgb, #8b5cf6 65%, transparent);
   }
   .chip.tag {
     color: var(--fg);
