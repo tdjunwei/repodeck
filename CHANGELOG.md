@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.3 — 2026-12-15
 
 ### Fixed
 - A new folder lists its files in the commit panel instead of showing as one row, so you can view,
