@@ -81,6 +81,11 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* the browser picks its own font for code otherwise, an old one in Chinese and Japanese on Windows */
+code {
+  font-family: var(--mono);
+}
+
 button {
   font: inherit;
   color: inherit;
