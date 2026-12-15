@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Signing in with the browser: the code goes away and the account shows as connected once you approve it.
+  Before, RepoDeck kept waiting although the account was connected. When you decline, or the code runs out,
+  it says so right away.
+
 ## 0.4.6 — 2026-12-15
 
 ### Added

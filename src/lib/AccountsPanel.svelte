@@ -177,9 +177,9 @@
           device.custom,
           profile.id,
         );
-        if (r.status === "Done") return done(r.connection);
-        if (r.status === "SlowDown") wait += 5000;
-        if (r.status === "Denied") {
+        if (r.status === "done") return done(r.connection);
+        if (r.status === "slowDown") wait += 5000;
+        if (r.status === "denied") {
           error = backendText(r.message);
           device = null;
           return;

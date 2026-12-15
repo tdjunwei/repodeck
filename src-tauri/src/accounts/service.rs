@@ -623,6 +623,15 @@ mod tests {
     use crate::accounts::MemoryStore;
     use crate::profiles::testutil::{get, home};
 
+    #[test]
+    fn the_page_gets_the_sign_in_status_names_it_compares() {
+        let name = |v: PollView| serde_json::to_value(v).unwrap()["status"].as_str().unwrap().to_string();
+        assert_eq!(name(PollView::Pending), "pending");
+        assert_eq!(name(PollView::SlowDown), "slowDown");
+        assert_eq!(name(PollView::Done { connection: conn("p", "me") }), "done");
+        assert_eq!(serde_json::to_value(PollView::Denied { message: "no".into() }).unwrap(), serde_json::json!({ "status": "denied", "message": "no" }));
+    }
+
     fn conn(profile: &str, user: &str) -> Connection {
         let mut c = blank(Provider::Github, "GitHub.com", Method::Oauth);
         c.username = user.into();

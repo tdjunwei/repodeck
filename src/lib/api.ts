@@ -382,11 +382,12 @@ export interface DeviceStart {
   clientId: string;
 }
 
+/** The names of PollView in accounts/service.rs. */
 export type PollResult =
-  | { status: "Pending" }
-  | { status: "SlowDown" }
-  | { status: "Done"; connection: Connection }
-  | { status: "Denied"; message: string };
+  | { status: "pending" }
+  | { status: "slowDown" }
+  | { status: "done"; connection: Connection }
+  | { status: "denied"; message: string };
 
 export const api = {
   listConnections: () => invoke<Connection[]>("list_connections"),
