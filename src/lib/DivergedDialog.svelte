@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, dateTime } from "./i18n/index.svelte";
   // The branch and its remote copy both have commits the other doesn't:
   // merge, rebase, or replace the remote branch.
   import { untrack } from "svelte";
@@ -11,7 +12,7 @@
   const there = $derived(`${info.remote}/${info.target}`);
   const lost = $derived(lostCount(info));
   const reworded = $derived(info.mine.filter((c) => c.messageLost));
-  const plural = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
+  const keeps = $derived(lost === 0 ? t("diverged.forceKeepsYours") : t("diverged.mergeKeepsYours"));
 
   let choice = $state(untrack(() => suggested(info, mode)));
   let remember = $state(false);
@@ -27,8 +28,8 @@
     const pushNext = choice !== "force" && mode === "push" && info.mineCount > 0;
     const ok =
       choice === "force"
-        ? await app.run(path, `Force push ${info.branch}`, "forcePush", [info.branch, info.localSha, info.target, info.remoteSha])
-        : await app.run(path, choice === "merge" ? "Pull (merge)" : "Pull (rebase)", "pullWith", [choice, remember ? "remember" : "once"]);
+        ? await app.run(path, t("diverged.forcePushLabel", { branch: info.branch }), "forcePush", [info.branch, info.localSha, info.target, info.remoteSha])
+        : await app.run(path, choice === "merge" ? t("diverged.pullMerge") : t("diverged.pullRebase"), "pullWith", [choice, remember ? "remember" : "once"]);
     onclose();
     if (ok && pushNext && !app.statuses[repo]?.operation) await app.push(repo);
   }
@@ -41,14 +42,14 @@
     <h3>{title} <span class="count">{count}</span></h3>
     <div class="list">
       {#each list as c (c.sha)}
-        <div class="commit" class:old={c.replaced} title={`${c.sha.slice(0, 7)} · ${c.author} · ${new Date(c.time * 1000).toLocaleString()}\n${c.subject}`}>
+        <div class="commit" class:old={c.replaced} title={`${c.sha.slice(0, 7)} · ${c.author} · ${dateTime(c.time * 1000)}\n${c.subject}`}>
           <span class="subject">{c.subject}</span>
-          <span class="who">{c.replaced ? "older version of yours" : c.author}</span>
+          <span class="who">{c.replaced ? t("diverged.older") : c.author}</span>
         </div>
       {:else}
-        <div class="who">Nothing new</div>
+        <div class="who">{t("diverged.nothingNew")}</div>
       {/each}
-      {#if count > list.length}<div class="who">…and {count - list.length} more</div>{/if}
+      {#if count > list.length}<div class="who">{t("diverged.more", { n: count - list.length })}</div>{/if}
     </div>
   </div>
 {/snippet}
@@ -62,59 +63,60 @@
 
 <div class="overlay" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && !busy && onclose()}>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="diverged-title">
-    <h2 id="diverged-title">{info.branch} and {there} have different commits</h2>
-    <p class="muted">in {path.split("/").pop()}</p>
+    <h2 id="diverged-title">{t("diverged.title", { branch: info.branch, remote: there })}</h2>
+    <p class="muted">{t("diverged.inRepo", { repo: path.split("/").pop() ?? path })}</p>
     <div class="sides">
-      {@render side(`Only in your ${info.branch}`, info.mine, info.mineCount)}
-      {@render side(`Only in ${there}`, info.theirs, info.theirsCount)}
+      {@render side(t("diverged.onlyMine", { branch: info.branch }), info.mine, info.mineCount)}
+      {@render side(t("diverged.onlyThere", { remote: there }), info.theirs, info.theirsCount)}
     </div>
 
     <div class="options">
       {#if info.mineCount === 0}
         <!-- nothing to combine: either way of pulling only catches up -->
-        {@render option("rebase", "Pull", `Brings your ${info.branch} up to ${there}.`)}
+        {@render option("rebase", t("diverged.pull"), t("diverged.catchUp", { branch: info.branch, remote: there }))}
       {:else}
-        {@render option("merge", mode === "push" ? "Pull with a merge, then push" : "Merge", "Keeps every commit as it is and adds a merge commit that joins the two.")}
-        {@render option("rebase", mode === "push" ? "Pull with a rebase, then push" : "Rebase", `Puts your ${plural(info.mineCount)} on top of ${there}, in a straight line.`)}
+        {@render option("merge", mode === "push" ? t("diverged.mergeThenPush") : t("diverged.merge"), t("diverged.mergeText"))}
+        {@render option("rebase", mode === "push" ? t("diverged.rebaseThenPush") : t("diverged.rebase"), t("diverged.rebaseText", { n: info.mineCount, remote: there }))}
       {/if}
       {#if canForce}
         {@render option(
           "force",
-          "Force push",
+          t("diverged.force"),
           lost === 0
-            ? `Replaces ${there} with your ${info.branch}. It only holds older versions of your own commits, so nothing is lost.`
-            : `Replaces ${there} with your ${info.branch}. ${plural(lost)} there would be lost.`,
+            ? t("diverged.forceSafe", { remote: there, branch: info.branch })
+            : t("diverged.forceLoses", { remote: there, branch: info.branch, n: lost }),
         )}
       {/if}
     </div>
 
     {#if choice === "force"}
       {#if lost > 0}
-        <label class="check warn"><input type="checkbox" bind:checked={sure} disabled={busy} /> Remove {plural(lost)} from {there}</label>
+        <label class="check warn"><input type="checkbox" bind:checked={sure} disabled={busy} /> {t("diverged.sure", { n: lost, remote: there })}</label>
       {/if}
-      <p class="muted">If anyone pushes to {there} before you confirm, nothing is overwritten.</p>
+      <p class="muted">{t("diverged.lease", { remote: there })}</p>
     {:else}
       {#if choice === "rebase" && reworded.length}
         <p class="muted warn">
-          {reworded.length === 1 ? `Your new message “${reworded[0].subject}”` : `The new messages of ${reworded.length} of your commits`}
-          would be lost. {there} already has the same changes, and a rebase keeps the {reworded.length === 1 ? "message" : "messages"}
-          there.{lost === 0 ? " Force push to keep yours." : " Merge to keep yours."}
+          {reworded.length === 1
+            ? t("diverged.messageLostOne", { subject: reworded[0].subject, remote: there })
+            : t("diverged.messageLostMany", { n: reworded.length, remote: there })}
+          {keeps}
         </p>
       {/if}
-      {#if info.mineCount > 0}<label class="check"><input type="checkbox" bind:checked={remember} disabled={busy} /> Always {choice} when pulling in this repo</label>{/if}
+      {#if info.mineCount > 0}<label class="check"><input type="checkbox" bind:checked={remember} disabled={busy} /> {choice === "merge" ? t("diverged.alwaysMerge") : t("diverged.alwaysRebase")}</label>{/if}
       {#if info.dirty}
         <p class="muted">
           {choice === "rebase"
-            ? "Your uncommitted changes are put aside during the rebase and brought back after it."
-            : "You have uncommitted changes. Git stops without changing anything if the merge touches the same files."}
+            ? t("diverged.dirtyRebase")
+            : t("diverged.dirtyMerge")}
         </p>
       {/if}
     {/if}
 
     <div class="actions">
-      <button onclick={onclose} disabled={busy}>Cancel</button>
+      <button onclick={onclose} disabled={busy}>{t("common.cancel")}</button>
       <button class={choice === "force" && lost > 0 ? "danger" : "primary"} onclick={go} disabled={!ready}
-        >{busy ? "Working…" : choice === "force" ? "Force push" : mode === "push" && info.mineCount > 0 ? "Pull and push" : "Pull"}</button
+        >{busy ? t("diverged.working") : choice === "force" ? t("diverged.force") : mode === "push" && info.mineCount > 0 ? t("diverged.pullAndPush") : t("diverged.pull")}</button
       >
     </div>
   </div>

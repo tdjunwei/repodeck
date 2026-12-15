@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { t, dateTime } from "./i18n/index.svelte";
+  import { ask } from "./dialog";
   // One pull request: description, checks, files, conversation and actions.
-  import { ask } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { api, errorText, type PullDetail } from "./api";
   import { app } from "./store.svelte";
@@ -8,7 +9,7 @@
   import AiFindings from "./AiFindings.svelte";
   import { reviewComment } from "./aiFormat";
   import type { AiReview } from "./api";
-  import { cap, methodLabel, refOf, siteOf } from "./site.svelte";
+  import { cap, methodLabel, nounOf, refOf, siteOf } from "./site.svelte";
 
   let {
     path,
@@ -43,11 +44,8 @@
   async function postReview() {
     if (!review || review.number !== number) return;
     const text = reviewComment(review.findings);
-    const ok = await ask(`Post these ${review.findings.length} findings as one comment on ${ref}? Everyone on the ${site.noun} will see it.`, {
-      title: "RepoDeck",
-      kind: "info",
-    });
-    if (ok) await act("comment", () => api.prComment(path, number, text), "Review posted as a comment");
+    const ok = await ask(t("pull.askPost", { n: review.findings.length, ref, noun: nounOf(site) }), { kind: "info" });
+    if (ok) await act("comment", () => api.prComment(path, number, text), t("pull.reviewPosted"));
   }
 
   async function load() {
@@ -85,24 +83,22 @@
 
   async function merge() {
     if (!pr) return;
-    const how = { merge: "a merge commit", squash: "one squashed commit", rebase: "rebased commits", fast_forward: "a fast-forward" }[method] ?? method;
+    const how =
+      { merge: t("pull.howMerge"), squash: t("pull.howSquash"), rebase: t("pull.howRebase"), fast_forward: t("pull.howFastForward") }[method] ?? method;
     const n = number;
     const seen = pr.summary.headSha; // what is on screen is what gets merged
-    const as = pr.mergeMethods.length > 1 ? ` as ${how}` : "";
-    const ok = await ask(`Merge ${ref} into ${pr.summary.base}${as}? This happens on ${site.name} right away.`, {
-      title: "RepoDeck",
-      kind: "warning",
-    });
-    if (ok) await act("merge", () => api.prMerge(path, n, method, seen), `Merged ${ref}`);
+    const what = { ref, base: pr.summary.base, site: site.name };
+    const ok = await ask(pr.mergeMethods.length > 1 ? t("pull.askMergeAs", { ...what, how }) : t("pull.askMerge", what), { kind: "warning" });
+    if (ok) await act("merge", () => api.prMerge(path, n, method, seen), t("pull.merged", { ref }));
   }
 
   async function close() {
     if (!pr) return;
-    const ok = await ask(`Close ${ref} without merging?${site.kind.startsWith("bitbucket") ? " Bitbucket can't reopen a declined pull request." : ` You can reopen it on ${site.name}.`}`, {
-      title: "RepoDeck",
-      kind: "warning",
-    });
-    if (ok) await act("close", () => api.prClose(path, number), `Closed ${ref}`);
+    const ok = await ask(
+      site.kind.startsWith("bitbucket") ? t("pull.askCloseBitbucket", { ref }) : t("pull.askClose", { ref, site: site.name }),
+      { kind: "warning" },
+    );
+    if (ok) await act("close", () => api.prClose(path, number), t("pull.closed", { ref }));
   }
 
   async function checkout() {
@@ -115,87 +111,86 @@
         app.version++;
         return b;
       },
-      `Checked out ${ref}`,
+      t("pull.checkedOut", { ref }),
     );
   }
 
   async function send() {
     const text = reply;
-    await act("comment", () => api.prComment(path, number, text), "Comment posted");
+    await act("comment", () => api.prComment(path, number, text), t("pull.commentPosted"));
     reply = "";
   }
 
   const passed = $derived(pr?.checks.filter((c) => c.conclusion === "success" || c.conclusion === "skipped" || c.conclusion === "neutral").length ?? 0);
   const failed = $derived(pr?.checks.filter((c) => c.conclusion && !["success", "skipped", "neutral"].includes(c.conclusion)).length ?? 0);
   const running = $derived(pr?.checks.filter((c) => !c.conclusion).length ?? 0);
-  const when = (iso: string) => (iso ? new Date(iso).toLocaleString() : "");
-  const stateLabel: Record<string, string> = {
-    APPROVED: "approved",
-    CHANGES_REQUESTED: "requested changes",
-    COMMENTED: "reviewed",
-    DISMISSED: "review dismissed",
-  };
+  const stateLabel = $derived<Record<string, string>>({
+    APPROVED: t("pull.approved"),
+    CHANGES_REQUESTED: t("pull.changesRequested"),
+    COMMENTED: t("pull.reviewed"),
+    DISMISSED: t("pull.dismissed"),
+  });
 </script>
 
 <div class="pr">
   <div class="top">
-    <span class="muted small">{cap(site.noun)} {ref}</span>
+    <span class="muted small">{cap(nounOf(site))} {ref}</span>
     <span class="spacer"></span>
-    {#if pr}<button class="mini" onclick={() => openUrl(pr!.summary.url)}>Open on {site.name}</button>{/if}
-    <button class="mini" onclick={onclose} title="Back to commit details">✕</button>
+    {#if pr}<button class="mini" onclick={() => openUrl(pr!.summary.url)}>{t("common.openOn", { site: site.name })}</button>{/if}
+    <button class="mini" onclick={onclose} title={t("common.backToCommit")}>✕</button>
   </div>
 
   {#if error}
     <div class="error">{error}</div>
   {:else if !pr}
-    <div class="muted small">Loading…</div>
+    <div class="muted small">{t("common.loading")}</div>
   {:else}
     {@const s = pr.summary}
     <h3>{s.title}</h3>
     <div class="state">
-      {#if pr.merged}<span class="badge merged">Merged</span>
-      {:else if pr.state === "closed"}<span class="badge closed">Closed</span>
-      {:else if s.draft}<span class="badge">Draft</span>
-      {:else}<span class="badge open">Open</span>{/if}
+      {#if pr.merged}<span class="badge merged">{t("pull.stateMerged")}</span>
+      {:else if pr.state === "closed"}<span class="badge closed">{t("pull.stateClosed")}</span>
+      {:else if s.draft}<span class="badge">{t("pull.stateDraft")}</span>
+      {:else}<span class="badge open">{t("pull.stateOpen")}</span>{/if}
       <code>{s.sameRepo ? s.head : `${s.headOwner}:${s.head}`}</code> → <code>{s.base}</code>
     </div>
     <div class="who">
       <Avatar name={s.author} email={s.author} picture={s.authorAvatar} size={28} />
       <div>
         <strong>{s.author}</strong>
-        <div class="muted small">+{pr.additions} −{pr.deletions} in {pr.files.length} files</div>
+        <div class="muted small">{t("pull.inFiles", { added: pr.additions, removed: pr.deletions, n: pr.files.length })}</div>
       </div>
     </div>
 
     {#if pr.state === "open"}
       <div class="actions">
-        <button onclick={checkout} disabled={!!busy}>{busy === "checkout" ? "Checking out…" : "Check out"}</button>
+        <button onclick={checkout} disabled={!!busy}>{busy === "checkout" ? t("pull.checkingOut") : t("pull.checkout")}</button>
         <span class="spacer"></span>
         <select bind:value={method} disabled={!!busy}>
-          {#each pr.mergeMethods as m (m)}<option value={m}>{methodLabel[m] ?? m}</option>{/each}
+          {#each pr.mergeMethods as m (m)}<option value={m}>{methodLabel(m)}</option>{/each}
         </select>
         <button class="primary" onclick={merge} disabled={!!busy || s.draft || pr.mergeable === false}
-          >{busy === "merge" ? "Merging…" : "Merge"}</button
+          >{busy === "merge" ? t("pull.merging") : t("pull.merge")}</button
         >
-        <button class="danger" onclick={close} disabled={!!busy}>Close</button>
+        <button class="danger" onclick={close} disabled={!!busy}>{t("pull.close")}</button>
       </div>
       {#if pr.mergeable === false}
-        <div class="warn small">{site.name} can't merge this yet{pr.mergeableState ? ` (${pr.mergeableState})` : ""}.</div>
+        <div class="warn small">{pr.mergeableState ? t("pull.cantMergeWhy", { site: site.name, why: pr.mergeableState }) : t("pull.cantMerge", { site: site.name })}</div>
       {:else if s.draft}
-        <div class="muted small">Drafts can't be merged. Mark it ready on {site.name}.</div>
+        <div class="muted small">{t("pull.draftHint", { site: site.name })}</div>
       {/if}
     {/if}
 
     <div class="actions">
-      <button onclick={aiReview} disabled={!!busy}>{busy === "review" ? "Reviewing…" : "AI review"}</button>
-      {#if review}<button onclick={postReview} disabled={!!busy}>Post as comment</button>{/if}
+      <button onclick={aiReview} disabled={!!busy}>{busy === "review" ? t("common.reviewing") : t("common.aiReview")}</button>
+      {#if review}<button onclick={postReview} disabled={!!busy}>{t("pull.post")}</button>{/if}
     </div>
     {#if review}<AiFindings {review} onclose={() => (review = null)} />{/if}
 
     {#if pr.checks.length}
       <div class="block">
         <div class="label">
-          Checks · <span class="good">{passed} passed</span>{#if failed} · <span class="bad">{failed} failed</span>{/if}{#if running} · {running} running{/if}
+          {t("pull.checks")} · <span class="good">{t("pull.passed", { n: passed })}</span>{#if failed} · <span class="bad">{t("pull.failed", { n: failed })}</span>{/if}{#if running} · {t("pull.running", { n: running })}{/if}
         </div>
         {#each pr.checks as c (c.name)}
           <div class="check">
@@ -209,11 +204,11 @@
     {/if}
 
     {#if pr.body.trim()}
-      <div class="block"><div class="label">Description</div><pre class="text">{pr.body}</pre></div>
+      <div class="block"><div class="label">{t("common.description")}</div><pre class="text">{pr.body}</pre></div>
     {/if}
 
     <div class="block">
-      <div class="label">Files</div>
+      <div class="label">{t("common.files")}</div>
       {#each pr.files as f (f.filename)}
         <div class="file" title={f.filename}>
           <span class="st st-{f.status}">{f.status.slice(0, 1).toUpperCase()}</span>
@@ -224,7 +219,7 @@
     </div>
 
     <div class="block">
-      <div class="label">Conversation</div>
+      <div class="label">{t("pull.conversation")}</div>
       {#each pr.conversation as c, i (i)}
         <div class="comment">
           <Avatar name={c.author} email={c.author} picture={c.authorAvatar} size={20} />
@@ -232,18 +227,18 @@
             <div class="small">
               <strong>{c.author}</strong>
               {#if c.state}<span class="rstate {c.state.toLowerCase()}">{stateLabel[c.state] ?? c.state}</span>{/if}
-              <span class="muted">{when(c.at)}</span>
+              <span class="muted">{dateTime(c.at)}</span>
             </div>
             {#if c.body.trim()}<pre class="text">{c.body}</pre>{/if}
           </div>
         </div>
       {:else}
-        <div class="muted small">No comments yet.</div>
+        <div class="muted small">{t("pull.noComments")}</div>
       {/each}
-      <textarea bind:value={reply} rows="3" placeholder="Leave a comment…"></textarea>
+      <textarea bind:value={reply} rows="3" placeholder={t("pull.leaveComment")}></textarea>
       <div class="actions">
         <span class="spacer"></span>
-        <button onclick={send} disabled={!!busy || !reply.trim()}>{busy === "comment" ? "Posting…" : "Comment"}</button>
+        <button onclick={send} disabled={!!busy || !reply.trim()}>{busy === "comment" ? t("pull.posting") : t("pull.comment")}</button>
       </div>
     </div>
   {/if}

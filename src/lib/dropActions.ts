@@ -1,5 +1,7 @@
 // What to offer when one branch is dropped on another branch or on a commit.
-// Mirrors GitKraken's drag-and-drop menu. Pure, so it can be unit-tested.
+// Mirrors GitKraken's drag-and-drop menu. No side effects, so it can be unit-tested.
+import { t } from "./i18n/index.svelte";
+
 
 export interface Ref {
   name: string; // "development" or "origin/staging"
@@ -10,6 +12,7 @@ export interface Ref {
 
 export interface Ctx {
   head: string | null; // checked-out local branch
+  noun?: string; // what the host calls a pull request
 }
 
 export type Op =
@@ -38,22 +41,22 @@ function remoteOf(ref: Ref): string | null {
 function resetItems(subject: Ref, sha: string, blocked: string | undefined): ActionSpec[] {
   const short = sha.slice(0, 7);
   return [
-    { header: `Reset ${subject.name} to ${short}` },
+    { header: t("drop.resetTo", { name: subject.name, sha: short }) },
     {
-      label: "Soft — keep all changes staged",
+      label: t("drop.soft"),
       op: { kind: "git", action: "reset", args: [subject.name, sha, "soft"] },
       blockedBy: blocked,
     },
     {
-      label: "Mixed — keep changes in the working tree",
+      label: t("drop.mixed"),
       op: { kind: "git", action: "reset", args: [subject.name, sha, "mixed"] },
       blockedBy: blocked,
     },
     {
-      label: "Hard — discard all changes",
+      label: t("drop.hard"),
       op: { kind: "git", action: "reset", args: [subject.name, sha, "hard"] },
       danger: true,
-      confirm: `Hard reset ${subject.name} to ${short}? Uncommitted changes and commits after it on this branch will be lost.`,
+      confirm: t("drop.askHard", { name: subject.name, sha: short }),
       blockedBy: blocked,
     },
   ];
@@ -61,7 +64,7 @@ function resetItems(subject: Ref, sha: string, blocked: string | undefined): Act
 
 function checkoutFirst(subject: Ref, ctx: Ctx): ActionSpec[] {
   if (subject.remote || ctx.head === subject.name) return [];
-  return [{ label: `Checkout ${subject.name}`, op: { kind: "checkout", name: subject.name } }, sep];
+  return [{ label: t("action.checkout", { name: subject.name }), op: { kind: "checkout", name: subject.name } }, sep];
 }
 
 export function dropOnBranch(src: Ref, dst: Ref, ctx: Ctx): ActionSpec[] {
@@ -70,7 +73,7 @@ export function dropOnBranch(src: Ref, dst: Ref, ctx: Ctx): ActionSpec[] {
   if (src.remote && dst.remote) {
     return [
       {
-        label: `Start a pull request to ${dst.name} from ${src.name}`,
+        label: t("drop.pull", { noun: ctx.noun ?? t("noun.pullRequest"), base: dst.name, head: src.name }),
         op: { kind: "pr", base: dst.name, head: src.name },
       },
     ];
@@ -79,21 +82,21 @@ export function dropOnBranch(src: Ref, dst: Ref, ctx: Ctx): ActionSpec[] {
   // The local branch is the one that gets changed.
   const subject = src.remote ? dst : src;
   const other = src.remote ? src : dst;
-  const needsHead = ctx.head === subject.name ? undefined : `checkout ${subject.name} first`;
+  const needsHead = ctx.head === subject.name ? undefined : t("drop.checkoutFirst", { name: subject.name });
 
   const items: ActionSpec[] = [...checkoutFirst(subject, ctx)];
   items.push(
     {
-      label: `Fast-forward ${subject.name} to ${other.name}`,
+      label: t("drop.fastForward", { name: subject.name, other: other.name }),
       op: { kind: "git", action: "fastForward", args: [subject.name, other.name] },
     },
     {
-      label: `Merge ${other.name} into ${subject.name}`,
+      label: t("drop.merge", { name: subject.name, other: other.name }),
       op: { kind: "git", action: "merge", args: [subject.name, other.name] },
       blockedBy: needsHead,
     },
     {
-      label: `Rebase ${subject.name} onto ${other.name}`,
+      label: t("drop.rebase", { name: subject.name, other: other.name }),
       op: { kind: "git", action: "rebase", args: [subject.name, other.name] },
       blockedBy: needsHead,
     },
@@ -102,10 +105,10 @@ export function dropOnBranch(src: Ref, dst: Ref, ctx: Ctx): ActionSpec[] {
   const otherRemote = remoteOf(other);
   if (subject === src && otherRemote) {
     items.push(sep, {
-      label: `Push ${subject.name} to ${otherRemote}`,
+      label: t("drop.push", { name: subject.name, remote: otherRemote }),
       op: { kind: "git", action: "pushTo", args: [subject.name, otherRemote] },
       danger: true,
-      confirm: `Push local ${subject.name} to ${otherRemote}? This updates the remote branch ${otherRemote}.`,
+      confirm: t("drop.askPush", { name: subject.name, remote: otherRemote }),
     });
   }
 
@@ -114,7 +117,7 @@ export function dropOnBranch(src: Ref, dst: Ref, ctx: Ctx): ActionSpec[] {
   const subjectRemote = remoteOf(subject) ?? `origin/${subject.name}`;
   if (otherRemote && otherRemote !== subjectRemote) {
     items.push(sep, {
-      label: `Start a pull request to ${otherRemote} from ${subjectRemote}`,
+      label: t("drop.pull", { noun: ctx.noun ?? t("noun.pullRequest"), base: otherRemote, head: subjectRemote }),
       op: { kind: "pr", base: otherRemote, head: subjectRemote },
     });
   }
@@ -123,6 +126,6 @@ export function dropOnBranch(src: Ref, dst: Ref, ctx: Ctx): ActionSpec[] {
 
 export function dropOnCommit(src: Ref, sha: string, ctx: Ctx): ActionSpec[] {
   if (src.remote) return [];
-  const needsHead = ctx.head === src.name ? undefined : `checkout ${src.name} first`;
+  const needsHead = ctx.head === src.name ? undefined : t("drop.checkoutFirst", { name: src.name });
   return [...checkoutFirst(src, ctx), ...resetItems(src, sha, needsHead)];
 }

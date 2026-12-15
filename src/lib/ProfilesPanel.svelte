@@ -1,6 +1,10 @@
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
+  import Rich from "./Rich.svelte";
+  import { ask } from "./dialog";
+  import { profileName } from "./names";
   import { toSlash } from "./platform";
-  import { ask, open } from "@tauri-apps/plugin-dialog";
+  import { open } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
   import { api, errorText, type Account, type Profile } from "./api";
 
@@ -83,7 +87,7 @@
       app.version++;
       selectedId = saved.id;
       load(saved);
-      app.toast("success", `Saved profile ${saved.label}. New commits in its folders use ${saved.userEmail ?? "this identity"}.`);
+      app.toast("success", saved.userEmail ? t("profiles.saved", { name: saved.label, email: saved.userEmail }) : t("profiles.savedNoEmail", { name: saved.label }));
     } catch (e) {
       error = errorText(e);
     } finally {
@@ -94,8 +98,8 @@
   async function remove() {
     if (!selected || selected.isDefault) return;
     const ok = await ask(
-      `Remove profile "${selected.label}"? Its folders will use the Default identity again. The file ${selected.displayPath} is kept.`,
-      { title: "RepoDeck", kind: "warning" },
+      t("profiles.askRemove", { name: selected.label, file: selected.displayPath }),
+      { kind: "warning" },
     );
     if (!ok) return;
     try {
@@ -129,33 +133,32 @@
   <div class="list">
     {#each app.profiles as p (p.id)}
       <button class="item" class:sel={!isNew && selectedId === p.id} onclick={() => select(p)}>
-        <span class="avatar">{(p.userName ?? p.label).slice(0, 1).toUpperCase()}</span>
+        <span class="avatar">{(p.userName ?? profileName(p)).slice(0, 1).toUpperCase()}</span>
         <span class="meta">
-          <span class="name">{p.label}{#if !p.writable}<span class="ro">read-only</span>{/if}</span>
-          <span class="sub">{p.userEmail ?? "no email"}</span>
+          <span class="name">{profileName(p)}{#if !p.writable}<span class="ro">{t("profiles.readOnly")}</span>{/if}</span>
+          <span class="sub">{p.userEmail ?? t("common.noEmail")}</span>
         </span>
-        <span class="count" title="repos using this profile">{repoCount(p)}</span>
+        <span class="count" title={t("profiles.count")}>{repoCount(p)}</span>
       </button>
     {/each}
-    <button class="new" class:sel={isNew} onclick={startNew}>+ New profile</button>
+    <button class="new" class:sel={isNew} onclick={startNew}>+ {t("profiles.new")}</button>
   </div>
 
   <div class="editor">
     {#if !draft && origin}
       <div class="warn">
-        This repo's identity comes from <code>{origin}</code>, which isn't one of your profiles (for example a
-        setting inside the repo itself). Nothing on this page changes it.
+        <Rich k="profiles.elsewhere" args={{ file: origin }} />
       </div>
     {/if}
     {#if draft}
       <div class="head">
         {#if isNew}
-          <h3>New profile</h3>
-          <div class="muted">Saved as <code>~/.gitconfig-{slug(draft.label) || "<name>"}</code></div>
+          <h3>{t("profiles.new")}</h3>
+          <div class="muted"><Rich k="profiles.savedAs" args={{ file: `~/.gitconfig-${slug(draft.label) || "…"}` }} /></div>
         {:else if isDefault}
-          <h3>Default</h3>
-          <div class="muted">Used wherever no other profile applies · <code>{selected?.displayPath}</code></div>
-          <div class="muted">Read-only here. Change it in Terminal with <code>git config --global user.email …</code></div>
+          <h3>{t("profile.default")}</h3>
+          <div class="muted"><Rich k="profiles.defaultUse" args={{ file: selected?.displayPath ?? "" }} /></div>
+          <div class="muted"><Rich k="profiles.defaultReadOnly" /></div>
         {:else}
           <h3>{selected?.label}</h3>
           <div class="muted"><code>{selected?.displayPath}</code></div>
@@ -164,48 +167,48 @@
 
       {#if selected && !selected.writable && !isNew}
         <div class="warn">
-          RepoDeck can't write <code>{selected.displayPath}</code> (it belongs to another user). Run this in Terminal, then try again:
+          <Rich k="profiles.cantWrite" args={{ file: selected.displayPath }} />
           <pre>sudo chown $(whoami) "{selected.id}"</pre>
         </div>
       {/if}
 
       {#if isNew}
         <label class="field">
-          <span>Profile name</span>
-          <input bind:value={draft.label} placeholder="e.g. Work, Client A" />
+          <span>{t("profiles.name")}</span>
+          <input bind:value={draft.label} placeholder={t("profiles.namePlaceholder")} />
         </label>
       {/if}
       <label class="field">
-        <span>Commit name <em>user.name</em></span>
-        <input bind:value={draft.userName} placeholder="Your Name" disabled={isDefault} />
+        <span>{t("profiles.commitName")} <em>user.name</em></span>
+        <input bind:value={draft.userName} placeholder={t("profiles.yourName")} disabled={isDefault} />
       </label>
       <label class="field">
-        <span>Commit email <em>user.email</em></span>
+        <span>{t("profiles.commitEmail")} <em>user.email</em></span>
         <input bind:value={draft.userEmail} placeholder="you@example.com" disabled={isDefault} />
       </label>
       {#if selected && !isNew}
         <div class="field">
-          <span>Accounts</span>
+          <span>{t("profiles.accounts")}</span>
           {#key selected.id}<AccountsPanel profile={selected} onchange={accountsChanged} />{/key}
         </div>
       {/if}
 
       <details class="field" open={draft.accounts.some((a) => a.username.trim() && !connected(a.host, a.username))}>
-        <summary>Push accounts <em>advanced · the HTTPS username Terminal git sends on each service</em></summary>
+        <summary>{t("profiles.pushAccounts")} <em>{t("profiles.pushAccountsHint")}</em></summary>
         {#each draft.accounts as a, i (i)}
           <div class="acct">
             <input list="hosts" bind:value={a.host} placeholder="github.com" disabled={isDefault} />
-            <input bind:value={a.username} placeholder="username" list={`users-${i}`} disabled={isDefault} />
+            <input bind:value={a.username} placeholder={t("profiles.username")} list={`users-${i}`} disabled={isDefault} />
             <datalist id={`users-${i}`}>
               {#each app.connections.filter((c) => c.profile === draft!.id && c.host === a.host.trim()) as c (c.id)}<option value={c.username}></option>{/each}
             </datalist>
             {#if !isDefault}
-              <button onclick={() => (draft!.accounts = draft!.accounts.filter((_, k) => k !== i))} title="Remove">×</button>
+              <button onclick={() => (draft!.accounts = draft!.accounts.filter((_, k) => k !== i))} title={t("common.remove")}>×</button>
             {/if}
           </div>
           {#if a.host.trim() && a.username.trim() && !connected(a.host, a.username)}
             <div class="hint">
-              {a.username} isn't connected to this profile; RepoDeck will use your system git credentials for {a.host}.
+              {t("profiles.notConnected", { user: a.username, host: a.host })}
             </div>
           {/if}
         {/each}
@@ -216,7 +219,7 @@
               const used = draft!.accounts.map((x) => x.host);
               const host = COMMON_HOSTS.find((h) => !used.includes(h)) ?? "";
               draft!.accounts = [...draft!.accounts, { host, username: "" }];
-            }}>+ Add account</button
+            }}>+ {t("profiles.addAccount")}</button
           >
         {/if}
         <datalist id="hosts">
@@ -226,20 +229,20 @@
 
       {#if !isDefault}
         <div class="field">
-          <span>Folders — every repo inside uses this profile</span>
+          <span>{t("profiles.folders")}</span>
           {#each draft.folders as f, i (f)}
             <div class="folder">
               <code>{f}</code>
-              <button onclick={() => (draft!.folders = draft!.folders.filter((_, k) => k !== i))} title="Remove">×</button>
+              <button onclick={() => (draft!.folders = draft!.folders.filter((_, k) => k !== i))} title={t("common.remove")}>×</button>
             </div>
           {/each}
-          <button class="add" onclick={addFolder}>+ Add folder…</button>
+          <button class="add" onclick={addFolder}>+ {t("common.addFolder")}</button>
         </div>
       {/if}
 
       {#if selected?.otherConditions.length && !isNew}
         <div class="field">
-          <span>Other conditions (edit these in ~/.gitconfig)</span>
+          <span>{t("profiles.otherConditions")}</span>
           {#each selected.otherConditions as c (c)}<code class="cond">{c}</code>{/each}
         </div>
       {/if}
@@ -249,17 +252,17 @@
 
       <div class="actions">
         {#if !isNew && !isDefault}
-          <button class="danger" onclick={remove}>Remove profile</button>
+          <button class="danger" onclick={remove}>{t("profiles.remove")}</button>
         {/if}
         <span class="spacer"></span>
         {#if !isDefault}
           <button class="primary" onclick={save} disabled={saving || (isNew && !slug(draft.label))}>
-            {saving ? "Saving…" : isNew ? "Create profile" : "Save"}
+            {saving ? t("profiles.saving") : isNew ? t("profiles.create") : t("common.save")}
           </button>
         {/if}
       </div>
     {:else if !origin}
-      <div class="muted">Select a profile.</div>
+      <div class="muted">{t("profiles.select")}</div>
     {/if}
   </div>
 </div>

@@ -1,6 +1,9 @@
 <script lang="ts">
-  import { fileManagerName, toSlash } from "./platform";
-  import { ask, open } from "@tauri-apps/plugin-dialog";
+  import { t } from "./i18n/index.svelte";
+  import { ask } from "./dialog";
+  import { fileManagerName, operationName, profileName } from "./names";
+  import { toSlash } from "./platform";
+  import { open } from "@tauri-apps/plugin-dialog";
   import { app } from "./store.svelte";
   import { ui } from "./ui.svelte";
   import { changeCount, api, errorText, isUntrusted, type RepoStatus } from "./api";
@@ -13,6 +16,7 @@
 
   let { onsettings }: { onsettings: () => void } = $props();
 
+  const currentName = $derived(app.currentProfile ? profileName(app.currentProfile) : "?");
   let query = $state("");
   let onlyChanged = $state(false);
   /** "" = all profiles, otherwise a profile id */
@@ -27,6 +31,17 @@
     if (!root) return "Added";
     const parts = path.slice(root.length + 1).split("/");
     return parts.length > 1 ? parts.slice(0, -1).join("/") : "(top level)";
+  }
+
+  /** Groups the app names itself; their keys stay in English, the saved order depends on them. */
+  function groupTitle(g: RepoGroup): string {
+    if (g.kind === "pinned") return t("sidebar.pinned");
+    if (g.kind === "ungrouped") return t("sidebar.ungrouped");
+    if (g.key === "folder:Added") return t("sidebar.added");
+    if (g.key === "folder:(top level)") return t("sidebar.topLevel");
+    if (g.key === "profile:Default") return t("profile.default");
+    if (g.key === "profile:Other") return t("sidebar.otherProfile");
+    return g.title;
   }
 
   function needsAttention(s: RepoStatus | undefined): boolean {
@@ -88,7 +103,7 @@
         await app.addRepo(root);
         return;
       }
-      if (await ask(`${folder} is not a git repository. Create a new repository there?`, { title: "RepoDeck" })) {
+      if (await ask(t("sidebar.askCreate", { folder }))) {
         const path = await api.initRepo(folder);
         await app.addRepo(path);
       }
@@ -101,9 +116,9 @@
 
   function newGroup(firstRepo?: string) {
     input = {
-      title: "New group",
+      title: t("sidebar.newGroup"),
       value: "",
-      confirm: "Create",
+      confirm: t("common.create"),
       submit: (name) => {
         input = null;
         app.createGroup(name, firstRepo);
@@ -120,27 +135,27 @@
       y: e.clientY,
       items: [
         {
-          label: "Rename…",
+          label: t("sidebar.renameMenu"),
           run: () =>
             (input = {
-              title: "Rename group",
+              title: t("sidebar.renameGroup"),
               value: g.title,
-              confirm: "Rename",
+              confirm: t("sidebar.rename"),
               submit: (name) => {
                 input = null;
                 app.renameGroup(id, name);
               },
             }),
         },
-        { label: "Move up", run: () => app.moveGroup(id, -1) },
-        { label: "Move down", run: () => app.moveGroup(id, 1) },
+        { label: t("sidebar.moveUp"), run: () => app.moveGroup(id, -1) },
+        { label: t("sidebar.moveDown"), run: () => app.moveGroup(id, 1) },
         { separator: true },
         {
-          label: "Delete group",
+          label: t("sidebar.deleteGroup"),
           danger: true,
-          hint: "repos move to Ungrouped",
+          hint: t("sidebar.deleteGroupHint"),
           run: async () => {
-            if (await ask(`Delete group "${g.title}"? Its repos go back to Ungrouped.`, { title: "RepoDeck" }))
+            if (await ask(t("sidebar.askDeleteGroup", { name: g.title })))
               app.deleteGroup(id);
           },
         },
@@ -154,28 +169,28 @@
     const groupsList = app.settings?.customGroups ?? [];
     const current = groupsList.find((g) => g.repos.includes(path));
     const items: MenuItem[] = [
-      { label: pinned ? "Unpin" : "Pin to top", run: () => app.togglePin(path) },
+      { label: pinned ? t("sidebar.unpin") : t("sidebar.pin"), run: () => app.togglePin(path) },
       { separator: true },
-      { header: "Move to group" },
+      { header: t("sidebar.moveToGroup") },
       ...groupsList.map((g) => ({
         label: g.name,
         disabled: g.id === current?.id,
-        hint: g.id === current?.id ? "current" : "",
+        hint: g.id === current?.id ? t("sidebar.currentGroup") : "",
         run: () => app.moveRepoToGroup(path, g.id),
       })),
-      { label: "New group…", run: () => newGroup(path) },
+      { label: t("sidebar.newGroupMenu"), run: () => newGroup(path) },
     ];
-    if (current) items.push({ label: `Remove from "${current.name}"`, run: () => app.moveRepoToGroup(path, null) });
+    if (current) items.push({ label: t("sidebar.removeFromGroup", { name: current.name }), run: () => app.moveRepoToGroup(path, null) });
     if (mode !== "custom" && groupsList.length)
-      items.push({ header: "Groups show when “Group by: Custom” is selected" });
+      items.push({ header: t("sidebar.groupsHint") });
     items.push(
       { separator: true },
-      { label: "Open in VS Code", run: () => api.openIn("vscode", path) },
-      { label: "Open in Terminal", run: () => api.openIn("terminal", path) },
-      { label: `Show in ${fileManagerName}`, run: () => api.openIn("finder", path) },
+      { label: t("common.openVscode"), run: () => api.openIn("vscode", path) },
+      { label: t("common.openTerminal"), run: () => api.openIn("terminal", path) },
+      { label: t("common.showIn", { app: fileManagerName() }), run: () => api.openIn("finder", path) },
     );
     if (app.settings?.extraRepos.includes(path)) {
-      items.push({ separator: true }, { label: "Remove from list", hint: "files stay on disk", run: () => app.forgetRepo(path) });
+      items.push({ separator: true }, { label: t("sidebar.removeFromList"), hint: t("sidebar.filesStay"), run: () => app.forgetRepo(path) });
     }
     menu = { x: e.clientX, y: e.clientY, items };
   }
@@ -196,7 +211,7 @@
   }
   function startGroupDrag(e: PointerEvent, g: RepoGroup) {
     if (e.button !== 0 || g.kind === "pinned" || g.kind === "ungrouped") return;
-    drag = { kind: "group", id: g.key, label: g.title, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, active: false };
+    drag = { kind: "group", id: g.key, label: groupTitle(g), x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, active: false };
   }
 
   function groupAt(x: number, y: number): string | null {
@@ -294,7 +309,7 @@
 
 {#if ui.railShown}
   <aside class="rail">
-    <button class="r-btn toggle-side" onclick={() => ui.toggleRail()} title="Show the repo list (⌘\)" aria-label="Show the repo list"
+    <button class="r-btn toggle-side" onclick={() => ui.toggleRail()} title={t("sidebar.showTip")} aria-label={t("sidebar.show")}
       ><Icon name="sidebar" size={18} /></button
     >
     <button
@@ -302,13 +317,13 @@
       class:on={profilePop}
       bind:this={avatarEl}
       onclick={() => (profilePop = !profilePop)}
-      title={`Profile: ${app.currentProfile?.label ?? "?"} — click to switch`}
+      title={t("sidebar.profileTip", { name: currentName })}
       aria-haspopup="menu"
-      >{(app.currentProfile?.label ?? "?").slice(0, 1).toUpperCase()}</button
+      >{currentName.slice(0, 1).toUpperCase()}</button
     >
     {#if profilePop}
       <div class="pp" role="menu" style="top:{popTop}px">
-        <div class="pp-title">Profile</div>
+        <div class="pp-title">{t("common.profile")}</div>
         {#each app.profiles as pr (pr.id)}
           {@const on = app.currentProfile?.id === pr.id}
           {@const accts = app.connectionsOf(pr.id)}
@@ -322,28 +337,28 @@
               if (!on) await app.switchProfile(pr.id);
             }}
           >
-            <span class="pp-avatar">{pr.label.slice(0, 1).toUpperCase()}</span>
+            <span class="pp-avatar">{profileName(pr).slice(0, 1).toUpperCase()}</span>
             <span class="pp-text">
-              <span class="pp-name">{pr.label}{#if pr.isDefault}<span class="pp-tag">default</span>{/if}</span>
-              <span class="pp-sub">{pr.userEmail ?? "no email"}</span>
-              <span class="pp-sub">{accts.length ? accts.map((c) => `${c.username} · ${c.host}`).join(", ") : "no accounts"}</span>
+              <span class="pp-name">{profileName(pr)}</span>
+              <span class="pp-sub">{pr.userEmail ?? t("common.noEmail")}</span>
+              <span class="pp-sub">{accts.length ? accts.map((c) => `${c.username} · ${c.host}`).join(", ") : t("sidebar.noAccounts")}</span>
             </span>
             {#if on}<span class="pp-check">✓</span>{/if}
           </button>
         {/each}
         <button class="pp-manage" onclick={() => ((profilePop = false), app.openSettings("profiles", app.currentProfile?.id))}
-          >Manage profiles…</button
+          >{t("sidebar.manageProfiles")}</button
         >
       </div>
     {/if}
-    <button class="r-btn" onclick={() => (dialog = "clone")} title="Clone a repository"><Icon name="clone" size={17} /></button>
-    <button class="r-btn" onclick={() => (dialog = "init")} title="Create a new repository"><Icon name="plus" size={17} /></button>
-    <button class="r-btn" onclick={browse} title="Open a repository"><Icon name="open" size={17} /></button>
-    <button class="r-btn" onclick={() => app.refreshAll(true)} title="Refresh (⌘R)"
+    <button class="r-btn" onclick={() => (dialog = "clone")} title={t("sidebar.clone")}><Icon name="clone" size={17} /></button>
+    <button class="r-btn" onclick={() => (dialog = "init")} title={t("sidebar.init")}><Icon name="plus" size={17} /></button>
+    <button class="r-btn" onclick={browse} title={t("sidebar.open")}><Icon name="open" size={17} /></button>
+    <button class="r-btn" onclick={() => app.refreshAll(true)} title={t("sidebar.refreshTip")}
       ><span class:spin={app.refreshing}><Icon name="refresh" size={17} /></span></button
     >
-    <button class="r-btn" onclick={() => app.fetchAll()} title="Fetch all repos"><Icon name="fetch" size={17} /></button>
-    <button class="r-btn" onclick={onsettings} title="Settings (⌘,)"><Icon name="gear" size={17} /></button>
+    <button class="r-btn" onclick={() => app.fetchAll()} title={t("sidebar.fetchAllTip")}><Icon name="fetch" size={17} /></button>
+    <button class="r-btn" onclick={onsettings} title={t("sidebar.settingsTip")}><Icon name="gear" size={17} /></button>
     <div class="r-sep"></div>
     {#if peek}
       {@const ps = app.statuses[peek.path]}
@@ -353,10 +368,10 @@
         <div class="peek-path">{peek.path}</div>
         <div class="peek-meta">
           {#if ps?.branch.head}<span class="peek-branch"><Icon name="branch" size={12} /> {ps.branch.head}</span>{/if}
-          {#if changes}<span class="peek-dirty">● {changes} change{changes === 1 ? "" : "s"}</span>{/if}
+          {#if changes}<span class="peek-dirty">● {t("sidebar.changes", { n: changes })}</span>{/if}
           {#if ps?.branch.ahead}<span class="peek-ahead">↑{ps.branch.ahead}</span>{/if}
           {#if ps?.branch.behind}<span class="peek-behind">↓{ps.branch.behind}</span>{/if}
-          {#if ps && !changes && !ps.branch.ahead && !ps.branch.behind}<span class="peek-clean">up to date</span>{/if}
+          {#if ps && !changes && !ps.branch.ahead && !ps.branch.behind}<span class="peek-clean">{t("sidebar.upToDate")}</span>{/if}
         </div>
       </div>
     {/if}
@@ -385,69 +400,69 @@
 <aside class="sidebar" class:dragging={drag?.active} style="width:{ui.layout.sidebarW}px">
   <div class="top">
     <div class="bar">
-      <span class="bar-title">Repositories</span>
-      <button class="toggle-side" onclick={() => ui.toggleRail()} title="Hide the repo list (⌘\)" aria-label="Hide the repo list"
+      <span class="bar-title">{t("sidebar.title")}</span>
+      <button class="toggle-side" onclick={() => ui.toggleRail()} title={t("sidebar.hideTip")} aria-label={t("sidebar.hide")}
         ><Icon name="sidebar" size={17} /></button
       >
     </div>
-    <label class="profile" title="Current profile: Clone uses its accounts and folders">
-      <span class="avatar">{(app.currentProfile?.label ?? "?").slice(0, 1).toUpperCase()}</span>
+    <label class="profile" title={t("sidebar.currentProfileTip")}>
+      <span class="avatar">{currentName.slice(0, 1).toUpperCase()}</span>
       <select
         value={app.currentProfile?.id ?? ""}
         onchange={(e) => app.switchProfile((e.currentTarget as HTMLSelectElement).value)}
       >
         {#each app.profiles as pr (pr.id)}
-          <option value={pr.id}>{pr.label}{pr.userEmail ? ` · ${pr.userEmail}` : ""}</option>
+          <option value={pr.id}>{profileName(pr)}{pr.userEmail ? ` · ${pr.userEmail}` : ""}</option>
         {/each}
       </select>
       <span class="who muted small">
-        {app.connectionsOf(app.currentProfile?.id).map((c) => c.username).join(", ") || "no accounts"}
+        {app.connectionsOf(app.currentProfile?.id).map((c) => c.username).join(", ") || t("sidebar.noAccounts")}
       </span>
     </label>
     <div class="row manage">
-      <button onclick={() => (dialog = "clone")} title="Clone a repository"><Icon name="clone" /> Clone</button>
-      <button onclick={() => (dialog = "init")} title="Create a new repository"><Icon name="plus" /> Init</button>
-      <button onclick={browse} title="Open a repository on this computer"><Icon name="open" /> Open</button>
+      <button onclick={() => (dialog = "clone")} title={t("sidebar.clone")}><Icon name="clone" /> {t("sidebar.cloneButton")}</button>
+      <button onclick={() => (dialog = "init")} title={t("sidebar.init")}><Icon name="plus" /> {t("sidebar.initButton")}</button>
+      <button onclick={browse} title={t("sidebar.openTip")}><Icon name="open" /> {t("sidebar.openButton")}</button>
     </div>
-    <input class="search" placeholder="Filter repos…" bind:value={query} />
+    <input class="search" placeholder={t("sidebar.filter")} bind:value={query} />
     <div class="row">
-      <button onclick={() => app.refreshAll(true)} disabled={app.refreshing} title="Re-read repo status, profiles and accounts (⌘R). Also happens when you switch back to RepoDeck.">
-        <span class:spin={app.refreshing}><Icon name="refresh" /></span> Refresh
+      <button onclick={() => app.refreshAll(true)} disabled={app.refreshing} title={t("sidebar.refreshLongTip")}>
+        <span class:spin={app.refreshing}><Icon name="refresh" /></span> {t("sidebar.refresh")}
       </button>
-      <button onclick={() => app.fetchAll()} title="git fetch --all in every repo"><Icon name="fetch" /> Fetch all</button>
-      <button class="gear" onclick={onsettings} title="Settings (⌘,)" aria-label="Settings"><Icon name="gear" size={18} /></button>
+      <button onclick={() => app.fetchAll()} title={t("sidebar.fetchAllLongTip")}><Icon name="fetch" /> {t("sidebar.fetchAll")}</button>
+      <button class="gear" onclick={onsettings} title={t("sidebar.settingsTip")} aria-label={t("common.settings")}><Icon name="gear" size={18} /></button>
     </div>
     <div class="filters">
       <label class="toggle">
         <input type="checkbox" bind:checked={onlyChanged} />
-        Only with changes
+        {t("sidebar.onlyChanged")}
       </label>
     </div>
     <div class="filters">
-      <span class="muted small">Group by</span>
+      <span class="muted small">{t("sidebar.groupBy")}</span>
       <div class="seg">
-        {#each [["folder", "Folder"], ["custom", "Custom"], ["profile", "Profile"]] as [m, label] (m)}
+        {#each [["folder", t("sidebar.byFolder")], ["custom", t("sidebar.byCustom")], ["profile", t("common.profile")]] as [m, label] (m)}
           <button class:on={mode === m} onclick={() => app.setGroupMode(m as GroupMode)}>{label}</button>
         {/each}
       </div>
     </div>
     <div class="summary">
-      <span class="muted small">{totals.dirty} dirty · {totals.behind} behind · {totals.ahead} ahead</span>
+      <span class="muted small">{t("sidebar.totals", totals)}</span>
       <span class="spacer"></span>
-      <button class="mini" onclick={() => ui.setAll(allKeys, false)} title="Expand all groups"
-        ><Icon name="expand" /> Expand</button
+      <button class="mini" onclick={() => ui.setAll(allKeys, false)} title={t("sidebar.expandTip")}
+        ><Icon name="expand" /> {t("common.expand")}</button
       >
-      <button class="mini" onclick={() => ui.setAll(allKeys, true)} title="Collapse all groups"
-        ><Icon name="collapse" /> Collapse</button
+      <button class="mini" onclick={() => ui.setAll(allKeys, true)} title={t("sidebar.collapseTip")}
+        ><Icon name="collapse" /> {t("common.collapse")}</button
       >
     </div>
   </div>
 
   <div class="list">
     {#if app.scanning}
-      <div class="empty">Scanning…</div>
+      <div class="empty">{t("sidebar.scanning")}</div>
     {:else if !groups.length}
-      <div class="empty">No repos found.</div>
+      <div class="empty">{t("sidebar.empty")}</div>
     {/if}
     {#each groups as g (g.key)}
       {@const closed = ui.isCollapsed(groupKey(g))}
@@ -464,12 +479,12 @@
         >
           <span class="caret" class:open={!closed}><Icon name="chevron" size={13} /></span>
           {#if g.kind === "pinned"}<span class="star">★</span>{/if}
-          <span class="gname">{g.title}</span>
+          <span class="gname">{groupTitle(g)}</span>
           <span class="count">{g.paths.length}</span>
         </button>
         {#if !closed}
           {#if !g.paths.length && g.kind === "custom"}
-            <div class="hint" data-group={g.key}>Drag repos here, or right-click a repo → Move to group</div>
+            <div class="hint" data-group={g.key}>{t("sidebar.dragHint")}</div>
           {/if}
           {#each g.paths as p (p)}
             {@const s = app.statuses[p]}
@@ -494,7 +509,7 @@
               <div class="name">
                 {s?.name ?? p.split("/").pop()}
                 {#if prof && !prof.isDefault}
-                  <span class="prof" title={`Commits as ${prof.userName ?? ""} <${prof.userEmail ?? ""}> (${prof.displayPath})`}
+                  <span class="prof" title={t("sidebar.commitsAs", { name: prof.userName ?? "", email: prof.userEmail ?? "", file: prof.displayPath })}
                     >{prof.label}</span
                   >
                 {/if}
@@ -502,21 +517,21 @@
               </div>
               <div class="meta">
                 {#if s?.error}
-                  <span class="bad">{isUntrusted(s.error) ? "not trusted yet" : "error"}</span>
+                  <span class="bad">{isUntrusted(s.error) ? t("sidebar.notTrusted") : t("sidebar.error")}</span>
                 {:else if s}
-                  <span class="branch">{s.branch.head ?? "detached"}</span>
-                  {#if s.operation}<span class="bad">{s.operation}!</span>{/if}
+                  <span class="branch">{s.branch.head ?? t("common.detached")}</span>
+                  {#if s.operation}<span class="bad">{operationName(s.operation)}!</span>{/if}
                   {#if s.conflicted}<span class="bad">⚠{s.conflicted}</span>{/if}
                   {#if changes}<span class="dirty">●{changes}</span>{/if}
                   {#if s.branch.ahead}<span class="ahead">↑{s.branch.ahead}</span>{/if}
                   {#if s.branch.behind}<span class="behind">↓{s.branch.behind}</span>{/if}
-                  {#if !s.branch.upstream && s.branch.head}<span class="muted" title="no upstream">⌀</span>{/if}
+                  {#if !s.branch.upstream && s.branch.head}<span class="muted" title={t("sidebar.noUpstream")}>⌀</span>{/if}
                 {/if}
               </div>
               <button
                 class="pin"
                 class:on={pinned}
-                title={pinned ? "Unpin" : "Pin to top"}
+                title={pinned ? t("sidebar.unpin") : t("sidebar.pin")}
                 onclick={(e) => {
                   e.stopPropagation();
                   app.togglePin(p);
@@ -528,7 +543,7 @@
       </section>
     {/each}
     {#if mode === "custom"}
-      <button class="new-group" onclick={() => newGroup()}>＋ New group</button>
+      <button class="new-group" onclick={() => newGroup()}>＋ {t("sidebar.newGroup")}</button>
     {/if}
   </div>
 </aside>
@@ -587,8 +602,12 @@
   .manage button {
     font-weight: 600;
   }
+  .filters > span {
+    white-space: nowrap;
+  }
   .filters {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
   }
@@ -609,6 +628,7 @@
     background: var(--selected);
   }
   .summary {
+    word-break: keep-all;
     display: flex;
     align-items: center;
     gap: 6px;

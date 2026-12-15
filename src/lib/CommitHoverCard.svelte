@@ -5,6 +5,7 @@
 </script>
 
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
   // A floating card with a commit's full message, shown while hovering it in the history.
   import { api, formatDate, relativeTime } from "./api";
   import Avatar from "./Avatar.svelte";
@@ -77,8 +78,8 @@
   {#if body}<pre class="body" class:more bind:this={bodyEl} onscroll={checkMore}>{body}</pre>{/if}
   <div class="foot">
     {#each refs as r (r)}<span class="ref">{r}</span>{/each}
-    {#if detail}<span class="files">{detail.files.length} file{detail.files.length === 1 ? "" : "s"} changed</span>{/if}
-    {#if commit.parents.length > 1}<span class="files">merge</span>{/if}
+    {#if detail}<span class="files">{t("common.filesChanged", { n: detail.files.length })}</span>{/if}
+    {#if commit.parents.length > 1}<span class="files">{t("hover.merge")}</span>{/if}
   </div>
 </div>
 

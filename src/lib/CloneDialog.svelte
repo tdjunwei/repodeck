@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
+  import Rich from "./Rich.svelte";
+  import { profileName } from "./names";
   import CloseButton from "./CloseButton.svelte";
   import { toSlash } from "./platform";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -115,7 +118,7 @@
     error = null;
     try {
       const path = await api.cloneRepo(url, parent, name, account);
-      app.toast("success", `Cloned ${name}`);
+      app.toast("success", t("clone.done", { name }));
       onclose();
       await app.addRepo(path);
     } catch (e) {
@@ -131,15 +134,15 @@
 <div class="overlay" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && !busy && onclose()}>
   <div class="dialog">
     <div class="top">
-      <h2>Clone a repository</h2>
+      <h2>{t("sidebar.clone")}</h2>
       <CloseButton onclick={onclose} disabled={busy} />
     </div>
     <div class="body">
       <nav class="side">
         <label class="prof">
-          <span>Profile</span>
+          <span>{t("common.profile")}</span>
           <select bind:value={profileId}>
-            {#each app.profiles as p (p.id)}<option value={p.id}>{p.label}</option>{/each}
+            {#each app.profiles as p (p.id)}<option value={p.id}>{profileName(p)}</option>{/each}
           </select>
         </label>
         {#each sources as src (src.id)}
@@ -147,18 +150,18 @@
             <span>{src.label}</span><span class="sub">{src.sub}</span>
           </button>
         {/each}
-        <button class:on={tab === "url"} onclick={() => (tab = "url")}>Clone with URL</button>
+        <button class:on={tab === "url"} onclick={() => (tab = "url")}>{t("clone.withUrl")}</button>
         <button class="connect" onclick={() => (onclose(), app.openSettings("profiles", profileId))}
-          >＋ Connect account to {cloneProfile?.label ?? "profile"}…</button
+          >{t("clone.connect", { profile: cloneProfile ? profileName(cloneProfile) : "?" })}</button
         >
       </nav>
 
       <div class="main">
         <label class="field">
-          <span>Where to clone to</span>
+          <span>{t("clone.where")}</span>
           <div class="row">
             <input bind:value={parent} placeholder="/path/to/folder" />
-            <button onclick={browse}>Browse…</button>
+            <button onclick={browse}>{t("common.browse")}</button>
           </div>
         </label>
 
@@ -170,13 +173,13 @@
         {:else}
           <div class="field">
             <span>
-              Repository
-              {#if gh.login}<em>{gh.login} · {gh.repos.length} repos</em>{/if}
+              {t("clone.repository")}
+              {#if gh.login}<em>{t("clone.count", { user: gh.login, n: gh.repos.length })}</em>{/if}
             </span>
-            <input bind:value={search} placeholder="Search repositories…" />
+            <input bind:value={search} placeholder={t("clone.search")} />
             <div class="list">
               {#if gh.loading}
-                <div class="muted pad">Loading repositories…</div>
+                <div class="muted pad">{t("clone.loading")}</div>
               {:else if gh.error}
                 <div class="error pad">{gh.error}</div>
               {:else}
@@ -196,7 +199,7 @@
         {/if}
 
         <label class="field">
-          <span>Folder name</span>
+          <span>{t("clone.folderName")}</span>
           <input bind:value={name} oninput={() => (nameEdited = true)} placeholder="repo-name" />
         </label>
 
@@ -205,8 +208,7 @@
             <div><Icon name="folder" /> <code>{dest}</code></div>
             {#if destProfile}
               <div class="muted">
-                Commits here will use <strong>{destProfile.label}</strong>
-                ({destProfile.userName ?? "?"} &lt;{destProfile.userEmail ?? "?"}&gt;)
+                <Rich k="common.commitsHere" args={{ profile: profileName(destProfile), name: destProfile.userName ?? "?", email: destProfile.userEmail ?? "?" }} />
               </div>
             {/if}
           </div>
@@ -214,7 +216,7 @@
 
         {#if urlHost && (hostAccounts.length || tab === "url")}
           <label class="field">
-            <span>Clone as</span>
+            <span>{t("clone.as")}</span>
             {#if tab !== "url"}
               <div class="as">{accountConn?.username} <span class="muted">· {urlHost}</span></div>
             {:else}
@@ -223,9 +225,9 @@
                 onchange={(e) => (accountChoice = (e.currentTarget as HTMLSelectElement).value || null)}
               >
                 {#each hostAccounts as c (c.id)}
-                  <option value={c.id}>{c.username} ({c.method === "cli" ? "local CLI" : c.method})</option>
+                  <option value={c.id}>{c.username} ({c.method === "cli" ? t("accounts.byCli") : c.method === "token" ? t("accounts.byToken") : t("accounts.byBrowser")})</option>
                 {/each}
-                <option value="">My normal git credentials</option>
+                <option value="">{t("clone.normal")}</option>
               </select>
             {/if}
           </label>
@@ -237,9 +239,9 @@
         {#if error}<div class="error">{error}</div>{/if}
 
         <div class="actions">
-          <button onclick={onclose} disabled={busy}>Cancel</button>
+          <button onclick={onclose} disabled={busy}>{t("common.cancel")}</button>
           <button class="primary" onclick={clone} disabled={busy || !!blocked || !url.trim() || !parent.trim() || !name.trim()}>
-            {busy ? "Cloning…" : "Clone"}
+            {busy ? t("clone.cloning") : t("sidebar.cloneButton")}
           </button>
         </div>
       </div>

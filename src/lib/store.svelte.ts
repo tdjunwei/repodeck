@@ -7,6 +7,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 export const UI_SCALE_MIN = 0.85;
 export const UI_SCALE_MAX = 1.2;
 import { toSlash } from "./platform";
+import { locale, t, useLanguage } from "./i18n/index.svelte";
+import type { LanguageSetting } from "./i18n/locale";
 import { forgetSites } from "./site.svelte";
 import { moveItem } from "./grouping";
 import { pullNeedsChoice, pushNeedsChoice } from "./sync";
@@ -26,6 +28,7 @@ class AppStore {
   scanning = $state(false);
   refreshing = $state(false);
   busy = $state<Record<string, string>>({}); // repo path -> what is running
+  committing = $state<Record<string, boolean>>({}); // repo path -> a commit is being made
   toasts = $state<Toast[]>([]);
   profiles = $state<Profile[]>([]);
   connections = $state<Connection[]>([]);
@@ -58,6 +61,8 @@ class AppStore {
   async init() {
     onTrustNeeded((path) => this.askTrust(path));
     this.settings = await api.getSettings();
+    this.applyLanguage();
+    window.addEventListener("languagechange", () => this.applyLanguage());
     await this.applyScale(this.settings.uiScale);
     this.home = toSlash(await homeDir().catch(() => "")).replace(/\/+$/, "");
     await this.loadProfiles();
@@ -65,6 +70,24 @@ class AppStore {
     await this.rescan();
     const last = this.settings.lastRepo;
     if (last && this.repoPaths.includes(last)) this.selected = last;
+  }
+
+  /** Show the chosen language, in the window and the menu bar. */
+  private applyLanguage() {
+    useLanguage(this.settings?.language);
+    api.menuLanguage(locale()).catch(() => {});
+  }
+
+  /** Change the language at once, and keep it. */
+  async setLanguage(language: LanguageSetting) {
+    if (!this.settings) return;
+    this.settings.language = language;
+    this.applyLanguage();
+    try {
+      await this.saveSettings();
+    } catch (e) {
+      this.toast("error", errorText(e));
+    }
   }
 
   async rescan() {
@@ -90,10 +113,10 @@ class AppStore {
       const u = await check();
       this.update = u ? { version: u.version, notes: u.body ?? undefined, handle: u } : null;
       this.updateState = "idle";
-      if (!u && !silent) this.updateMessage = "You're on the latest version.";
+      if (!u && !silent) this.updateMessage = t("update.latest");
     } catch (e) {
       this.updateState = silent ? "idle" : "error";
-      if (!silent) this.updateMessage = `Couldn't check for updates: ${errorText(e)}`;
+      if (!silent) this.updateMessage = t("update.cantCheck", { error: errorText(e) });
     }
   }
 
@@ -114,7 +137,7 @@ class AppStore {
       await relaunch();
     } catch (e) {
       this.updateState = "error";
-      this.updateMessage = `Update failed: ${errorText(e)}`;
+      this.updateMessage = t("update.failed", { error: errorText(e) });
     }
   }
 
@@ -166,7 +189,7 @@ class AppStore {
     if (!gh) return;
     try {
       await api.ghSwitch(gh.username);
-      this.toast("info", `gh now uses ${gh.username}`);
+      this.toast("info", t("toast.ghNow", { user: gh.username }));
     } catch (e) {
       this.toast("error", errorText(e));
     }
@@ -344,11 +367,11 @@ class AppStore {
     this.busy[path] = label;
     try {
       const out = await api.action(path, action, args);
-      this.toast("success", out ? `${label}\n${lastLines(out)}` : `${label}: done`);
+      this.toast("success", out ? `${label}\n${lastLines(out)}` : t("toast.done", { what: label }));
       return true;
     } catch (e) {
-      const text = errorText(e);
-      if (!handled?.(text)) this.toast("error", `${label} failed\n${text}`);
+      // `handled` reads git's own words, so it gets them untranslated
+      if (!handled?.(typeof e === "string" ? e : errorText(e))) this.toast("error", t("toast.failed", { what: label, error: errorText(e) }));
       return false;
     } finally {
       delete this.busy[path];
@@ -376,14 +399,14 @@ class AppStore {
   /** Pull; when both sides have new commits, ask how to combine them. */
   async pull(path: string) {
     let ask = false;
-    await this.run(path, "Pull", "pull", [], (e) => (ask = pullNeedsChoice(e)));
+    await this.run(path, t("action.pull"), "pull", [], (e) => (ask = pullNeedsChoice(e)));
     if (ask) await this.openDiverged(path, "pull");
   }
 
   /** Push; when the remote has commits this branch doesn't, ask what to do with them. */
   async push(path: string) {
     let ask = false;
-    await this.run(path, "Push", "push", [], (e) => (ask = pushNeedsChoice(e)));
+    await this.run(path, t("action.push"), "push", [], (e) => (ask = pushNeedsChoice(e)));
     if (ask) await this.openDiverged(path, "push");
   }
 
@@ -391,13 +414,13 @@ class AppStore {
   diverged = $state<{ path: string; mode: "pull" | "push"; info: Divergence } | null>(null);
 
   async openDiverged(path: string, mode: "pull" | "push") {
-    this.busy[path] = "Comparing with the remote";
+    this.busy[path] = t("store.comparing");
     try {
       const info = await api.divergence(path, mode === "push");
-      if (info.theirsCount === 0) this.toast("info", `${info.remote}/${info.target} has nothing that ${info.branch} doesn't. Try again.`);
+      if (info.theirsCount === 0) this.toast("info", t("store.nothingThere", { remote: `${info.remote}/${info.target}`, branch: info.branch }));
       else this.diverged = { path, mode, info };
     } catch (e) {
-      this.toast("error", `Comparing with the remote failed\n${errorText(e)}`);
+      this.toast("error", t("toast.failed", { what: t("store.comparing"), error: errorText(e) }));
     } finally {
       delete this.busy[path];
     }
@@ -412,7 +435,7 @@ class AppStore {
     const worker = async () => {
       while (queue.length) {
         const p = queue.shift()!;
-        this.busy[p] = "Fetching";
+        this.busy[p] = t("store.fetching");
         try {
           await api.fetchQuietly(p);
         } catch (e) {
@@ -426,8 +449,8 @@ class AppStore {
     await Promise.all([worker(), worker(), worker(), worker()]);
     await this.refreshAll();
     this.version++;
-    const skipped = untrusted ? ` (${untrusted} not trusted, skipped)` : "";
-    this.toast(failed ? "error" : "success", (failed ? `Fetch all: ${failed} repo(s) failed` : "Fetched all repos") + skipped);
+    const skipped = untrusted ? ` ${t("store.skipped", { n: untrusted })}` : "";
+    this.toast(failed ? "error" : "success", (failed ? t("store.fetchFailed", { n: failed }) : t("store.fetched")) + skipped);
   }
 
   toast(kind: Toast["kind"], text: string) {
@@ -437,7 +460,7 @@ class AppStore {
   }
 
   dismiss(id: number) {
-    this.toasts = this.toasts.filter((t) => t.id !== id);
+    this.toasts = this.toasts.filter((x) => x.id !== id);
   }
 }
 

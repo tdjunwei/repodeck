@@ -39,6 +39,32 @@
   }
 }
 
+/* Chinese, Japanese and Korean share characters that each draws its own way */
+:root:lang(zh-Hans) {
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+:root:lang(zh-Hant) {
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Segoe UI", "Microsoft JhengHei UI", sans-serif;
+}
+:root:lang(ja) {
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans", "Segoe UI", "Yu Gothic UI", sans-serif;
+}
+:root:lang(ko) {
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "Segoe UI", "Malgun Gothic", sans-serif;
+}
+
+/* Korean breaks between words, not inside them */
+:root:lang(ko) {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+/* spaced-out capitals are for Latin headings */
+:root:lang(zh) .sname,
+:root:lang(ja) .sname,
+:root:lang(ko) .sname {
+  letter-spacing: 0;
+}
+
 * {
   box-sizing: border-box;
 }

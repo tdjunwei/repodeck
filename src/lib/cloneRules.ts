@@ -1,5 +1,7 @@
 // Same rule as manage::check_clone_profile in the backend, so the Clone
 // dialog can explain it before the user presses Clone.
+import { t } from "./i18n/index.svelte";
+import { profileName } from "./names";
 import type { Profile } from "./api";
 
 function inside(path: string, folder: string): boolean {
@@ -19,7 +21,7 @@ export function cloneBlocked(profiles: Profile[], accountProfile: string, userna
   const at = profileForDest(profiles, dest);
   if (at?.id === accountProfile) return null;
   const owner = profiles.find((p) => p.id === accountProfile);
-  if (!owner) return `${username} belongs to a profile that no longer exists. Reconnect it from a profile.`;
-  if (!owner.isDefault) return `${username} belongs to profile "${owner.label}". Clone it into ${owner.folders.join(" or ")}.`;
-  return `${username} belongs to profile "${owner.label}", and this folder belongs to "${at?.label ?? "?"}". Pick a folder outside other profiles' folders.`;
+  if (!owner) return t("cloneRule.gone", { user: username });
+  if (!owner.isDefault) return t("cloneRule.into", { user: username, profile: owner.label, folders: owner.folders.join(t("common.or")) });
+  return t("cloneRule.elsewhere", { user: username, profile: profileName(owner), other: at ? profileName(at) : "?" });
 }

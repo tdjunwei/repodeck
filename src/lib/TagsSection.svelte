@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
   // Tags of the repo, with their GitHub release when there is one.
   import { api, relativeTime, type Release, type Tag } from "./api";
   import { ui } from "./ui.svelte";
@@ -68,13 +69,14 @@
   const shownLoose = $derived(q ? loose.filter((r) => `${r.tag} ${r.name}`.toLowerCase().includes(q)) : loose);
   // closed unless opened (the key stores "open" so new users start folded)
   const closed = $derived(!ui.isCollapsed("tags-open") && !q);
-  const kind = (r: Release) => (r.draft ? "Draft" : r.prerelease ? "Pre-release" : "Release");
+  const kind = (r: Release) => (r.draft ? "draft" : r.prerelease ? "pre-release" : "release");
+  const kindName = (r: Release) => (r.draft ? t("tags.draft") : r.prerelease ? t("release.pre") : t("release.release"));
 </script>
 
 <button class="section" class:open-head={!closed} onclick={() => ui.toggle("tags-open")}>
   <span class="caret" class:open={!closed}><Icon name="chevron" size={13} /></span>
   <Icon name="tag" />
-  <span class="sname">Tags & releases</span>
+  <span class="sname">{t("tags.title")}</span>
   <span class="count">{tags.length + loose.length}</span>
 </button>
 {#if !closed}
@@ -82,23 +84,23 @@
   {#each shownLoose as r (r.tag)}
     <button class="row" class:sel={selectedRelease === r.tag} onclick={() => onrelease(r)} title={r.name}>
       <span class="name">{r.tag}</span>
-      <span class="badge {kind(r).toLowerCase()}">{kind(r)}</span>
+      <span class="badge {kind(r)}">{kindName(r)}</span>
     </button>
   {/each}
-  {#each shownTags as t (t.name)}
-    {@const r = releaseOf.get(t.name)}
-    <div class="row" class:sel={selectedRelease === t.name}>
-      <button class="jump" onclick={() => onjump(t)} title={`${t.name}${t.message ? ` — ${t.message}` : ""}\nGo to its commit`}>
-        <span class="name">{t.name}</span>
-        <span class="when">{relativeTime(t.time)}</span>
+  {#each shownTags as tag (tag.name)}
+    {@const r = releaseOf.get(tag.name)}
+    <div class="row" class:sel={selectedRelease === tag.name}>
+      <button class="jump" onclick={() => onjump(tag)} title={`${tag.name}${tag.message ? ` — ${tag.message}` : ""}\n${t("release.goToCommit")}`}>
+        <span class="name">{tag.name}</span>
+        <span class="when">{relativeTime(tag.time)}</span>
       </button>
       {#if r}
-        <button class="badge {kind(r).toLowerCase()}" onclick={() => onrelease(r)} title="Show release notes">{kind(r)}</button>
+        <button class="badge {kind(r)}" onclick={() => onrelease(r)} title={t("tags.notesTip")}>{kindName(r)}</button>
       {/if}
     </div>
   {/each}
   {#if !shownTags.length && !shownLoose.length}
-    <div class="note">{q ? "No matching tags." : "No tags."}</div>
+    <div class="note">{q ? t("tags.noMatch") : t("tags.none")}</div>
   {/if}
   </div>
 {/if}

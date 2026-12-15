@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
   import type { AiReview } from "./api";
-  import { sentNote, sortFindings } from "./aiFormat";
+  import { sentNote, severityName, sortFindings } from "./aiFormat";
 
   let { review, onclose }: { review: AiReview; onclose: () => void } = $props();
   const list = $derived(sortFindings(review.findings));
@@ -8,12 +9,12 @@
 
 <div class="rev">
   <div class="head">
-    <span>Review · {list.length ? `${list.length} finding${list.length === 1 ? "" : "s"}` : "no problems found"}</span>
-    <button class="x" onclick={onclose} title="Hide">✕</button>
+    <span>{list.length ? t("ai.findings", { n: list.length }) : t("ai.noFindings")}</span>
+    <button class="x" onclick={onclose} title={t("common.hide")}>✕</button>
   </div>
   {#each list as f, i (i)}
     <div class="f">
-      <div class="t"><span class="sev {f.severity}">{f.severity}</span> {f.title}</div>
+      <div class="t"><span class="sev {f.severity}">{severityName(f.severity)}</span> {f.title}</div>
       <div class="where">{f.file}{f.line ? `:${f.line}` : ""}</div>
       <div class="d">{f.detail}</div>
     </div>

@@ -1,4 +1,5 @@
 // What a repo's host and its pull requests are called (GitHub, GitLab "merge request", ...).
+import { t } from "./i18n/index.svelte";
 import { api, type Site } from "./api";
 
 const fallback: Site = { kind: "github", name: "GitHub", noun: "pull request" };
@@ -25,6 +26,11 @@ export function forgetSites() {
   for (const k of Object.keys(known)) delete known[k];
 }
 
+/** "pull request", or what the host calls it, in the app's language. */
+export function nounOf(site: Site): string {
+  return site.noun === "merge request" ? t("noun.mergeRequest") : t("noun.pullRequest");
+}
+
 /** "#12" or GitLab's "!12". */
 export function refOf(site: Site, n: number): string {
   return `${site.kind === "gitlab" ? "!" : "#"}${n}`;
@@ -35,9 +41,17 @@ export function cap(s: string): string {
 }
 
 /** Labels for the merge methods the app offers. */
-export const methodLabel: Record<string, string> = {
-  merge: "Merge commit",
-  squash: "Squash",
-  rebase: "Rebase",
-  fast_forward: "Fast-forward",
-};
+export function methodLabel(method: string): string {
+  switch (method) {
+    case "merge":
+      return t("method.merge");
+    case "squash":
+      return t("method.squash");
+    case "rebase":
+      return t("method.rebase");
+    case "fast_forward":
+      return t("method.fastForward");
+    default:
+      return method;
+  }
+}

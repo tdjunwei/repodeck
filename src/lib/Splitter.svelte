@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
   // A thin vertical handle that resizes the pane next to it.
   import { ui } from "./ui.svelte";
 
@@ -50,7 +51,7 @@
   onpointermove={move}
   onpointerup={up}
   onpointercancel={up}
-  title="Drag to resize"
+  title={t("common.dragToResize")}
 ></div>
 
 <style>

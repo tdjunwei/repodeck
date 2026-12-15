@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
   // Coding agents (Claude Code, Codex) at work in this repo's worktrees: what each
   // session is doing, and starting or resuming one in the terminal.
   import { api, errorText, relativeTime, type AgentSession, type Worktree } from "./api";
@@ -30,7 +31,7 @@
   let loaded = $state(false);
   const closed = $derived(ui.isCollapsed("agents") && !filter.trim());
 
-  api.agentTools().then((t) => (installed = t), () => (installed = []));
+  api.agentTools().then((list) => (installed = list), () => (installed = []));
 
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   async function load(p: string) {
@@ -82,17 +83,17 @@
   });
   const active = $derived(sessions.filter((s) => s.running).length);
 
-  const STATE = {
-    working: { label: "Working", cls: "work" },
-    approval: { label: "Needs you?", cls: "ask" },
-    waiting: { label: "Your turn", cls: "turn" },
-    ended: { label: "Ended", cls: "done" },
-  } as const;
+  const STATE = $derived({
+    working: { label: t("agents.working"), cls: "work" },
+    approval: { label: t("agents.approval"), cls: "ask" },
+    waiting: { label: t("agents.waiting"), cls: "turn" },
+    ended: { label: t("agents.ended"), cls: "done" },
+  });
 
   async function start(dir: string, tool: ToolId, resume: string | null = null) {
     try {
       await api.agentStart(dir, tool, resume);
-      app.toast("success", `${resume ? "Resuming" : "Starting"} ${toolName(tool)} in Terminal`);
+      app.toast("success", t(resume ? "agents.resuming" : "agents.starting", { tool: toolName(tool) }));
       setTimeout(() => load(path), 2500);
     } catch (e) {
       app.toast("error", errorText(e));
@@ -103,12 +104,12 @@
     e.preventDefault();
     e.stopPropagation();
     onmenu(e, [
-      { header: `Start an agent in ${dir.split("/").pop()}` },
-      ...TOOLS.map((t) => ({
-        label: t.name,
-        disabled: !!installed && !installed.includes(t.id),
-        hint: installed && !installed.includes(t.id) ? "not installed" : "opens Terminal",
-        run: () => start(dir, t.id),
+      { header: t("agents.startIn", { folder: dir.split("/").pop() ?? dir }) },
+      ...TOOLS.map((tool) => ({
+        label: tool.name,
+        disabled: !!installed && !installed.includes(tool.id),
+        hint: installed && !installed.includes(tool.id) ? t("common.notInstalled") : t("agents.opensTerminal"),
+        run: () => start(dir, tool.id),
       })),
     ]);
   }
@@ -116,13 +117,13 @@
   function sessionMenu(e: MouseEvent, s: AgentSession) {
     e.preventDefault();
     const items: MenuItem[] = [{ header: s.title || toolName(s.tool) }];
-    if (!s.running) items.push({ label: "Resume in Terminal", run: () => start(s.cwd, s.tool, s.id) });
-    else items.push({ label: "It runs in your terminal", disabled: true });
+    if (!s.running) items.push({ label: t("agents.resume"), run: () => start(s.cwd, s.tool, s.id) });
+    else items.push({ label: t("agents.inTerminal"), disabled: true });
     items.push(
-      { label: "Open the folder in Terminal", run: () => api.openIn("terminal", s.cwd) },
-      { label: "Copy session id", run: () => navigator.clipboard.writeText(s.id) },
+      { label: t("agents.openFolder"), run: () => api.openIn("terminal", s.cwd) },
+      { label: t("agents.copyId"), run: () => navigator.clipboard.writeText(s.id) },
     );
-    if (treeOf(s) !== path) items.push({ separator: true }, { label: "Open this worktree in RepoDeck", run: () => app.addRepo(treeOf(s)) });
+    if (treeOf(s) !== path) items.push({ separator: true }, { label: t("agents.openTree"), run: () => app.addRepo(treeOf(s)) });
     onmenu(e, items);
   }
 </script>
@@ -131,21 +132,21 @@
   <button class="section" onclick={() => ui.toggle("agents")}>
     <span class="caret" class:open={!closed}><Icon name="chevron" size={13} /></span>
     <Icon name="agent" size={13} />
-    <span class="sname">Agents</span>
-    {#if active}<span class="live" title="Agents running now">{active}</span>{/if}
+    <span class="sname">{t("agents.title")}</span>
+    {#if active}<span class="live" title={t("agents.runningTip")}>{active}</span>{/if}
     <span class="count">{loaded ? sessions.length : ""}</span>
   </button>
-  <button class="mini new" title="Start Claude Code or Codex in this repo" onclick={(e) => startMenu(e, path)}>＋</button>
+  <button class="mini new" title={t("agents.startTip")} onclick={(e) => startMenu(e, path)}>＋</button>
 </div>
 {#if !closed}
   <div class="sec-body">
     {#each groups as g (g.tree.path)}
       <div class="tree">
         <span class="tname" title={g.tree.path}
-          ><Icon name="branch" size={12} /> {g.tree.branch ?? (g.tree.head ? `detached ${g.tree.head.slice(0, 7)}` : (g.tree.path.split("/").pop() ?? ""))}</span
+          ><Icon name="branch" size={12} /> {g.tree.branch ?? (g.tree.head ? t("common.detachedAt", { sha: g.tree.head.slice(0, 7) }) : (g.tree.path.split("/").pop() ?? ""))}</span
         >
         {#if trees.length > 1}<span class="tdir">{g.tree.path.split("/").pop()}</span>{/if}
-        <button class="start" onclick={(e) => startMenu(e, g.tree.path)} title="Start an agent in this worktree">Start…</button>
+        <button class="start" onclick={(e) => startMenu(e, g.tree.path)} title={t("agents.startTreeTip")}>{t("agents.start")}</button>
       </div>
       {#each g.sessions as s (s.tool + s.id)}
         {@const st = STATE[s.state]}
@@ -157,15 +158,15 @@
         >
           <span class="tool {s.tool}">{TOOLS.find((t) => t.id === s.tool)?.short}</span>
           <span class="t">
-            <span class="title">{s.title || "(no prompt yet)"}</span>
+            <span class="title">{s.title || t("agents.noPrompt")}</span>
             <span class="sub"><span class="dot {st.cls}"></span>{st.label} · {relativeTime(s.updated)}</span>
           </span>
         </button>
       {:else}
-        <div class="note">{loaded ? "No agent sessions in the last 12 hours." : "Looking for agents…"}</div>
+        <div class="note">{loaded ? t("agents.empty") : t("agents.looking")}</div>
       {/each}
     {:else}
-      <div class="note">No sessions match “{filter.trim()}”.</div>
+      <div class="note">{t("agents.noMatch", { text: filter.trim() })}</div>
     {/each}
   </div>
 {/if}

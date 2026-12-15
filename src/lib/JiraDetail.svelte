@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { t, dateTime } from "./i18n/index.svelte";
+  import Rich from "./Rich.svelte";
   // One Jira issue in the detail pane: what it is, and a branch for it. Read-only.
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { api, errorText, type JiraIssue } from "./api";
@@ -25,21 +27,21 @@
     );
   });
 
-  const when = (iso: string) => (iso ? new Date(iso).toLocaleString() : "");
+
 </script>
 
 <div class="ji">
   <div class="top">
-    <span class="muted small">Jira issue <code>{issueKey}</code></span>
+    <span class="muted small"><Rich k="jira.issue" args={{ key: issueKey }} /></span>
     <span class="spacer"></span>
-    {#if issue}<button class="mini" onclick={() => openUrl(issue!.url)}>Open in Jira</button>{/if}
-    <button class="mini" onclick={onclose} title="Back to commit details">✕</button>
+    {#if issue}<button class="mini" onclick={() => openUrl(issue!.url)}>{t("jira.open")}</button>{/if}
+    <button class="mini" onclick={onclose} title={t("common.backToCommit")}>✕</button>
   </div>
 
   {#if error}
     <div class="error">{error}</div>
   {:else if !issue}
-    <div class="muted small">Loading…</div>
+    <div class="muted small">{t("common.loading")}</div>
   {:else}
     <h3>{issue.summary}</h3>
     <div class="facts">
@@ -48,17 +50,17 @@
       {#if issue.priority}<span class="muted">· {issue.priority}</span>{/if}
     </div>
     <dl>
-      <dt>Assignee</dt><dd>{issue.assignee || "Unassigned"}</dd>
-      <dt>Reporter</dt><dd>{issue.reporter || "—"}</dd>
-      <dt>Updated</dt><dd>{when(issue.updated)}</dd>
+      <dt>{t("jira.assignee")}</dt><dd>{issue.assignee || t("jira.unassigned")}</dd>
+      <dt>{t("jira.reporter")}</dt><dd>{issue.reporter || "—"}</dd>
+      <dt>{t("jira.updated")}</dt><dd>{dateTime(issue.updated)}</dd>
     </dl>
     <div class="actions">
-      <button class="primary" onclick={() => onbranch(branchForIssue(issue!))}>Create branch…</button>
+      <button class="primary" onclick={() => onbranch(branchForIssue(issue!))}>{t("jira.createBranch")}</button>
     </div>
     {#if issue.description.trim()}
       <pre class="desc">{issue.description}</pre>
     {:else}
-      <div class="muted small">No description.</div>
+      <div class="muted small">{t("jira.noDescription")}</div>
     {/if}
   {/if}
 </div>

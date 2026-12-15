@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
+  import Rich from "./Rich.svelte";
   import CloseButton from "./CloseButton.svelte";
   import { toSlash } from "./platform";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -8,6 +10,7 @@
   import ProfilesPanel from "./ProfilesPanel.svelte";
   import AiPanel from "./AiPanel.svelte";
   import { getVersion } from "@tauri-apps/api/app";
+  import { LOCALE_NAMES, LOCALES, type LanguageSetting } from "./i18n/locale";
 
   let version = $state("");
   getVersion().then((v) => (version = v));
@@ -55,7 +58,7 @@
     clicks = 0;
     app.settings.experimental = !app.settings.experimental;
     await app.saveSettings();
-    app.toast("info", app.settings.experimental ? "Experimental integrations on" : "Experimental integrations off");
+    app.toast("info", app.settings.experimental ? t("settings.experimentalOn") : t("settings.experimentalOff"));
   }
 
   function cancel() {
@@ -91,92 +94,94 @@
 <div class="overlay" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && cancel()}>
   <div class="dialog" class:wide={tab === "profiles"}>
     <div class="top">
-      <h2>Settings</h2>
+      <h2>{t("common.settings")}</h2>
       <div class="tabs">
-        <button class:on={tab === "folders"} onclick={() => (tab = "folders")}>Folders</button>
-        <button class:on={tab === "profiles"} onclick={() => (tab = "profiles")}>Profiles</button>
-        <button class:on={tab === "ai"} onclick={() => (tab = "ai")}>AI</button>
-        <button class:on={tab === "about"} onclick={() => (tab = "about")}>About</button>
+        <button class:on={tab === "folders"} onclick={() => (tab = "folders")}>{t("settings.folders")}</button>
+        <button class:on={tab === "profiles"} onclick={() => (tab = "profiles")}>{t("settings.profiles")}</button>
+        <button class:on={tab === "ai"} onclick={() => (tab = "ai")}>{t("settings.ai")}</button>
+        <button class:on={tab === "about"} onclick={() => (tab = "about")}>{t("settings.about")}</button>
       </div>
-      <CloseButton onclick={cancel} label="Close settings" />
+      <CloseButton onclick={cancel} label={t("settings.close")} />
     </div>
 
     {#if tab === "folders"}
       <div class="field">
-        <div class="label">Folders to scan for repos</div>
+        <div class="label">{t("settings.roots")}</div>
         {#each roots as r, i (r)}
           <div class="root">
             <span>{r}</span>
-            <button onclick={() => (roots = roots.filter((_, k) => k !== i))}>Remove</button>
+            <button onclick={() => (roots = roots.filter((_, k) => k !== i))}>{t("common.remove")}</button>
           </div>
         {/each}
-        <button onclick={addRoot}>+ Add folder…</button>
+        <button onclick={addRoot}>+ {t("common.addFolder")}</button>
       </div>
 
       {#if trusted.repos.length || trusted.folders.length}
         <div class="field">
-          <div class="label">Trusted to run their own programs and hooks</div>
-          {#each [...trusted.folders.map((p) => ({ p, all: true })), ...trusted.repos.map((p) => ({ p, all: false }))] as t (t.p + t.all)}
+          <div class="label">{t("settings.trusted")}</div>
+          {#each [...trusted.folders.map((p) => ({ p, all: true })), ...trusted.repos.map((p) => ({ p, all: false }))] as place (place.p + place.all)}
             <div class="root">
-              <span>{t.p}{t.all ? " (everything in it)" : ""}</span>
-              <button onclick={() => distrust(t.p)}>Remove</button>
+              <span>{place.p}{place.all ? ` ${t("settings.everything")}` : ""}</span>
+              <button onclick={() => distrust(place.p)}>{t("common.remove")}</button>
             </div>
           {/each}
         </div>
       {/if}
 
       <label class="field">
-        <span class="label">Scan depth (folder levels below each root)</span>
+        <span class="label">{t("settings.depth")}</span>
         <input type="number" min="1" max="6" bind:value={depth} />
       </label>
 
       <label class="field">
-        <span class="label">Text size · {Math.round(scale * 100)}%</span>
+        <span class="label">{t("settings.textSize")} · {Math.round(scale * 100)}%</span>
         <div class="scale">
           <span class="small-a">A</span>
           <input type="range" min={UI_SCALE_MIN} max={UI_SCALE_MAX} step="0.05" bind:value={scale} />
           <span class="big-a">A</span>
-          <button class="mini" onclick={() => (scale = 1)} disabled={scale === 1}>Reset</button>
+          <button class="mini" onclick={() => (scale = 1)} disabled={scale === 1}>{t("settings.reset")}</button>
         </div>
       </label>
 
       <label class="field">
-        <span class="label">Repo list shows</span>
+        <span class="label">{t("settings.language")}</span>
+        <select value={app.settings?.language ?? "system"} onchange={(e) => app.setLanguage(e.currentTarget.value as LanguageSetting)}>
+          <option value="system">{t("settings.systemLanguage")}</option>
+          {#each LOCALES as l (l)}<option value={l} lang={l}>{LOCALE_NAMES[l]}</option>{/each}
+        </select>
+      </label>
+
+      <label class="field">
+        <span class="label">{t("settings.listShows")}</span>
         <select bind:value={listScope}>
-          <option value="all">All repos</option>
-          <option value="profile">Only the current profile's repos</option>
+          <option value="all">{t("settings.listAll")}</option>
+          <option value="profile">{t("settings.listProfile")}</option>
         </select>
       </label>
 
       <label class="check">
         <input type="checkbox" bind:checked={switchGh} />
-        <span
-          >When I switch profile, also switch the <code>gh</code> used in Terminal to that profile's GitHub account
-          <em>(the account must be signed in to gh: <code>gh auth login</code>)</em></span
-        >
+        <span><Rich k="settings.switchGh" /></span>
       </label>
 
       <label class="check">
         <input type="checkbox" bind:checked={remoteAvatars} />
-        <span
-          >Show authors' pictures from GitHub and Gravatar
-          <em>(asks those sites for each author's picture by a hash of the email; off: coloured initials)</em></span
-        >
+        <span><Rich k="settings.avatars" /></span>
       </label>
 
       <label class="check">
         <input type="checkbox" bind:checked={confirmDiscard} />
-        <span>Ask before discarding changes <em>(all changes or a single file; discarded changes can't be recovered)</em></span>
+        <span><Rich k="settings.confirmDiscard" /></span>
       </label>
 
       <label class="field">
-        <span class="label">Commits loaded in the graph</span>
+        <span class="label">{t("settings.graphLimit")}</span>
         <input type="number" min="100" max="20000" step="100" bind:value={limit} />
       </label>
 
       <div class="actions">
-        <button onclick={cancel}>Cancel</button>
-        <button class="primary" onclick={save} disabled={!roots.length}>Save & rescan</button>
+        <button onclick={cancel}>{t("common.cancel")}</button>
+        <button class="primary" onclick={save} disabled={!roots.length}>{t("settings.save")}</button>
       </div>
     {:else if tab === "profiles"}
       <ProfilesPanel initialId={profileId} {origin} />
@@ -188,14 +193,14 @@
           <source srcset="/logo-dark.png" media="(prefers-color-scheme: dark)" />
           <img src="/logo.png" alt="" width="64" height="64" />
         </picture>
-        <div class="ver" role="presentation" onclick={versionClick}>RepoDeck <strong>{version}</strong>{#if app.settings?.experimental}<span class="exp">experimental</span>{/if}</div>
-        <p class="label">Updates are checked automatically a few seconds after start.</p>
+        <div class="ver" role="presentation" onclick={versionClick}>RepoDeck <strong>{version}</strong>{#if app.settings?.experimental}<span class="exp">{t("settings.experimental")}</span>{/if}</div>
+        <p class="label">{t("settings.updatesAuto")}</p>
         <div class="actions start">
           <button onclick={() => app.checkForUpdates(false)} disabled={app.updateState === "checking"}>
-            {app.updateState === "checking" ? "Checking…" : "Check for updates"}
+            {app.updateState === "checking" ? t("common.checking") : t("settings.checkUpdates")}
           </button>
           {#if app.update}
-            <button class="primary" onclick={() => app.installUpdate()}>Install {app.update.version} &amp; restart</button>
+            <button class="primary" onclick={() => app.installUpdate()}>{t("settings.install", { version: app.update.version })}</button>
           {/if}
         </div>
         {#if app.updateMessage}<p class="label">{app.updateMessage}</p>{/if}
@@ -216,6 +221,8 @@
   .dialog {
     width: 560px;
     max-width: calc(100vw - 40px);
+    max-height: calc(100vh - 40px);
+    overflow-y: auto;
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 12px;
@@ -301,10 +308,6 @@
     align-items: flex-start;
     font-size: 13px;
     line-height: 1.5;
-  }
-  .check em {
-    font-style: normal;
-    color: var(--muted);
   }
   .scale {
     display: flex;

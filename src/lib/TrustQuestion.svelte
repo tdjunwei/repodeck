@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, backendText } from "./i18n/index.svelte";
   // A repo brings programs of its own: say which, and let the user decide.
   import { api, errorText, type TrustFindings } from "./api";
 
@@ -41,28 +42,27 @@
 </script>
 
 <div class="question">
-  <h2>Do you trust {name}?</h2>
+  <h2>{t("trust.title", { name: name ?? path })}</h2>
   <p>
     {#if view}
-      This repo's own settings name programs that git would start on your computer, some as soon as it is looked at. A cloned repo doesn't
-      have such settings by itself: either you or a tool added them, or the folder was copied from someone else.
+      {t("trust.programs")}
     {:else}
-      This repo has hooks: scripts of its own that run when you commit, check out or push. They can do anything you can.
+      {t("trust.hooks")}
     {/if}
   </p>
   {#if found}
     <div class="found">
       {#each [...found.programs, ...found.hooks] as f (f.name + f.value)}
-        <div><code class="key">{f.name}</code><code class="value">{f.value}</code></div>
+        <div><code class="key">{backendText(f.name)}</code><code class="value">{backendText(f.value)}</code></div>
       {/each}
     </div>
   {/if}
-  <p class="muted">If you don't know where it comes from, don't trust it. You can take trust back in Settings → Folders.</p>
+  <p class="muted">{t("trust.advice")}</p>
   {#if error}<p class="error">{error}</p>{/if}
   <div class="actions">
-    {#if !view}<button onclick={() => onanswer(false)} disabled={busy}>Cancel</button>{/if}
-    {#if parent}<button onclick={() => trust(true)} disabled={busy} title={parent}>Trust everything in {parent.split("/").pop()}</button>{/if}
-    <button class:primary={!view} onclick={() => trust(false)} disabled={busy}>Trust this repo</button>
+    {#if !view}<button onclick={() => onanswer(false)} disabled={busy}>{t("common.cancel")}</button>{/if}
+    {#if parent}<button onclick={() => trust(true)} disabled={busy} title={parent}>{t("trust.folder", { folder: parent.split("/").pop() ?? parent })}</button>{/if}
+    <button class:primary={!view} onclick={() => trust(false)} disabled={busy}>{t("trust.repo")}</button>
   </div>
 </div>
 

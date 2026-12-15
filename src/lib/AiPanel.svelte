@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
+  import Rich from "./Rich.svelte";
+  import { profileName } from "./names";
   // Settings → AI: which model writes commit messages, PR text and reviews.
   import { api, errorText, type AiStatus } from "./api";
   import { app } from "./store.svelte";
@@ -47,7 +50,7 @@
     testing = true;
     testResult = null;
     try {
-      testResult = `Works · ${await api.aiTest()}`;
+      testResult = t("aiSettings.works", { answer: await api.aiTest() });
     } catch (e) {
       testResult = errorText(e);
     } finally {
@@ -63,77 +66,75 @@
     });
   }
 
-  const label: Record<string, string> = {
-    claude: "Claude Code (your subscription)",
-    codex: "Codex (your subscription)",
-    anthropic: "Anthropic API key",
-    openai: "OpenAI API key",
-  };
+  const label = $derived<Record<string, string>>({
+    claude: t("aiSettings.subscription", { name: "Claude Code" }),
+    codex: t("aiSettings.subscription", { name: "Codex" }),
+    anthropic: t("aiSettings.apiKey", { name: "Anthropic" }),
+    openai: t("aiSettings.apiKey", { name: "OpenAI" }),
+  });
 </script>
 
 <div class="ai">
   <p class="intro">
-    AI writes commit messages and pull request text, and reviews staged changes or a pull request. It only suggests:
-    nothing is committed, pushed or posted until you press the button. Files such as <code>.env</code>, keys and
-    certificates are never sent.
+    <Rich k="aiSettings.intro" />
   </p>
 
   <label class="field">
-    <span class="label">Use</span>
+    <span class="label">{t("aiSettings.use")}</span>
     <select
       value={app.settings?.aiProvider ?? "auto"}
       onchange={(e) => save(() => (app.settings!.aiProvider = (e.currentTarget as HTMLSelectElement).value))}
     >
-      <option value="auto">Automatic (first available below)</option>
-      <option value="claude">{label.claude}{status?.claude ? "" : " — not installed"}</option>
-      <option value="codex">{label.codex}{status?.codex ? "" : " — not installed"}</option>
-      <option value="anthropic">{label.anthropic}{status?.anthropicKey ? "" : " — no key"}</option>
-      <option value="openai">{label.openai}{status?.openaiKey ? "" : " — no key"}</option>
+      <option value="auto">{t("aiSettings.auto")}</option>
+      <option value="claude">{label.claude}{status?.claude ? "" : ` — ${t("common.notInstalled")}`}</option>
+      <option value="codex">{label.codex}{status?.codex ? "" : ` — ${t("common.notInstalled")}`}</option>
+      <option value="anthropic">{label.anthropic}{status?.anthropicKey ? "" : ` — ${t("aiSettings.noKey")}`}</option>
+      <option value="openai">{label.openai}{status?.openaiKey ? "" : ` — ${t("aiSettings.noKey")}`}</option>
     </select>
     <span class="hint">
-      {#if status?.active}Using {label[status.active]}.{:else}Nothing usable yet: install Claude Code or Codex, or add a key.{/if}
+      {#if status?.active}{t("aiSettings.using", { name: label[status.active] })}{:else}{t("aiSettings.nothing")}{/if}
     </span>
   </label>
 
   <label class="field">
-    <span class="label">Model <em>optional · empty = the provider's default (required for OpenAI)</em></span>
+    <span class="label">{t("aiSettings.model")} <em>{t("aiSettings.modelHint")}</em></span>
     <input
       value={app.settings?.aiModel ?? ""}
-      placeholder="e.g. sonnet, opus, gpt-5"
+      placeholder={t("aiSettings.modelPlaceholder")}
       onchange={(e) => save(() => (app.settings!.aiModel = (e.currentTarget as HTMLInputElement).value.trim()))}
     />
   </label>
 
   <div class="field">
-    <span class="label">API keys <em>kept in the system keychain</em></span>
+    <span class="label">{t("aiSettings.keys")} <em>{t("aiSettings.keysHint")}</em></span>
     {#each ["anthropic", "openai"] as p (p)}
       {@const has = p === "anthropic" ? status?.anthropicKey : status?.openaiKey}
       <div class="row">
         <span class="name">{p === "anthropic" ? "Anthropic" : "OpenAI"}</span>
-        <span class="muted">{has ? "saved" : "none"}</span>
+        <span class="muted">{has ? t("aiSettings.saved") : t("aiSettings.none")}</span>
         <span class="spacer"></span>
-        {#if has}<button class="mini" onclick={() => removeKey(p)}>Remove</button>{/if}
-        <button class="mini" onclick={() => ((keyFor = p as "anthropic" | "openai"), (keyText = ""))}>{has ? "Replace" : "Add"}</button>
+        {#if has}<button class="mini" onclick={() => removeKey(p)}>{t("common.remove")}</button>{/if}
+        <button class="mini" onclick={() => ((keyFor = p as "anthropic" | "openai"), (keyText = ""))}>{has ? t("aiSettings.replace") : t("aiSettings.add")}</button>
       </div>
     {/each}
     {#if keyFor}
       <div class="row">
         <input type="password" bind:value={keyText} placeholder="{keyFor === 'anthropic' ? 'sk-ant-…' : 'sk-…'}" autocomplete="off" />
-        <button class="primary mini" onclick={saveKey} disabled={!keyText.trim()}>Save</button>
-        <button class="mini" onclick={() => (keyFor = null)}>Cancel</button>
+        <button class="primary mini" onclick={saveKey} disabled={!keyText.trim()}>{t("common.save")}</button>
+        <button class="mini" onclick={() => (keyFor = null)}>{t("common.cancel")}</button>
       </div>
     {/if}
   </div>
 
   <div class="field">
-    <span class="label">AI per profile <em>off: nothing from that profile's repos is sent</em></span>
+    <span class="label">{t("aiSettings.perProfile")} <em>{t("aiSettings.perProfileHint")}</em></span>
     {#each app.profiles as p (p.id)}
-      <label class="check"><input type="checkbox" checked={!off(p.id)} onchange={() => toggleProfile(p.id)} /> {p.label}</label>
+      <label class="check"><input type="checkbox" checked={!off(p.id)} onchange={() => toggleProfile(p.id)} /> {profileName(p)}</label>
     {/each}
   </div>
 
   <label class="field">
-    <span class="label">Also never send <em>one pattern per line, e.g. config/*.yml or *.sql</em></span>
+    <span class="label">{t("aiSettings.never")} <em>{t("aiSettings.neverHint")}</em></span>
     <textarea
       rows="3"
       bind:value={excludes}
@@ -142,7 +143,7 @@
   </label>
 
   <div class="row">
-    <button onclick={test} disabled={testing || !status?.active}>{testing ? "Testing…" : "Test"}</button>
+    <button onclick={test} disabled={testing || !status?.active}>{testing ? t("aiSettings.testing") : t("aiSettings.test")}</button>
     {#if testResult}<span class="muted small">{testResult}</span>{/if}
   </div>
 </div>
@@ -214,8 +215,5 @@
   }
   .small {
     font-size: 12px;
-  }
-  code {
-    font-family: var(--mono);
   }
 </style>

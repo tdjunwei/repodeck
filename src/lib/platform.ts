@@ -8,5 +8,3 @@ export function toSlash(p: string | null): string | null;
 export function toSlash(p: string | null): string | null {
   return p === null ? null : isWindows ? p.replace(/\\/g, "/") : p;
 }
-
-export const fileManagerName = isWindows ? "Explorer" : "Finder";
