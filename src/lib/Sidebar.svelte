@@ -355,7 +355,7 @@
     <button class="r-btn" onclick={() => (dialog = "clone")} title={t("sidebar.clone")}><Icon name="clone" size={17} /></button>
     <button class="r-btn" onclick={() => (dialog = "init")} title={t("sidebar.init")}><Icon name="plus" size={17} /></button>
     <button class="r-btn" onclick={browse} title={t("sidebar.open")}><Icon name="open" size={17} /></button>
-    <button class="r-btn" onclick={() => app.refreshAll(true)} title={t("sidebar.refreshTip", { key: shortcut("R") })}
+    <button class="r-btn" onclick={() => app.refresh()} title={t("sidebar.refreshTip", { key: shortcut("R") })}
       ><span class:spin={app.refreshing}><Icon name="refresh" size={17} /></span></button
     >
     <button class="r-btn" onclick={() => app.fetchAll()} title={t("sidebar.fetchAllTip")}><Icon name="fetch" size={17} /></button>
@@ -427,7 +427,7 @@
     </div>
     <input class="search" placeholder={t("sidebar.filter")} bind:value={query} />
     <div class="row">
-      <button onclick={() => app.refreshAll(true)} disabled={app.refreshing} title={t("sidebar.refreshLongTip", { key: shortcut("R") })}>
+      <button onclick={() => app.refresh()} disabled={app.refreshing} title={t("sidebar.refreshLongTip", { key: shortcut("R") })}>
         <span class:spin={app.refreshing}><Icon name="refresh" /></span> {t("sidebar.refresh")}
       </button>
       <button onclick={() => app.fetchAll()} title={t("sidebar.fetchAllLongTip")}><Icon name="fetch" /> {t("sidebar.fetchAll")}</button>

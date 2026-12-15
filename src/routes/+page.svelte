@@ -89,11 +89,7 @@
     return true;
   }
   function refresh() {
-    if (!once("refresh")) return;
-    app.refreshAll(true).then(() => {
-      app.version++;
-      app.toast("info", t("main.refreshed"));
-    });
+    if (once("refresh")) app.refresh();
   }
   function find() {
     if (!once("find")) return;

@@ -238,6 +238,13 @@ class AppStore {
     }
   }
 
+  /** The user asks for it, by button, key or menu: every repo's status, and the open one's history too. */
+  async refresh() {
+    await this.refreshAll(true);
+    this.version++;
+    this.toast("info", t("main.refreshed"));
+  }
+
   async refreshOne(path: string) {
     try {
       this.statuses[path] = await api.repoStatus(path);

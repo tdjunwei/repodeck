@@ -7,6 +7,7 @@
   works. The list no longer waits for the name you commit with to be read.
 - On a very busy computer a repo is no longer taken for one that isn't trusted, and a repo whose settings
   can't be read holds up the list once, not at every refresh.
+- The **Refresh** button also reloads the open repo's history, branches and name, as ⌘R / Ctrl+R does.
 
 ## 0.4.8 — 2026-12-16
 
