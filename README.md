@@ -22,7 +22,7 @@
 
 <p align="center">
   <img src="docs/media/repodeck-demo.gif" alt="RepoDeck demo: open a repo, read a diff, commit, rebase by dragging a branch, view a pull request, open a profile" width="100%">
-  <br><sub><a href="docs/media/repodeck-demo.mp4?raw=true">Download the full-quality video</a> (42 seconds, 2.6 MB). The repos and people shown are made up.</sub>
+  <br><sub><a href="docs/media/repodeck-demo.mp4?raw=true">Download the full-quality video</a> (41 seconds, 2.5 MB). The repos and people shown are made up.</sub>
 </p>
 
 - **Every repo in one list**, with its branch, changes, and commits ahead or behind.
@@ -126,6 +126,7 @@ These have their own sections in the branch panel:
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Search the history | `⌘F` | `Ctrl+F` |
+| Copy the selected branch's name | `⌘C` | `Ctrl+C` |
 | Refresh | `⌘R` or `F5` | `Ctrl+R` or `F5` |
 | Show or hide the repo list | `⌘\` | `Ctrl+\` |
 | Settings | `⌘,` | `Ctrl+,` |
@@ -232,7 +233,7 @@ Click **Test** to check that it works.
 
 ## Develop
 
-You need Node 22, pnpm 10, stable Rust and the
+You need Node 22.17 or newer, pnpm 10, stable Rust and the
 [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system.
 
 ```bash
