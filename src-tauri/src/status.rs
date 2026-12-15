@@ -223,14 +223,26 @@ pub fn repo_status(repo: &str) -> RepoStatus {
     }
 }
 
+/// Above this many new files, folders that are entirely new are listed as one row each
+/// (say, a node_modules nobody ignored). Staging passes every path on the command line,
+/// which Windows limits to 32k characters.
+const MAX_NEW_FILES: usize = 300;
+
+fn read_status(repo: &str, max_new: usize) -> GitResult<(BranchInfo, Vec<FileChange>)> {
+    let read = |untracked: &str| {
+        git::run(repo, &["status", "--porcelain=v2", "--branch", "-z", untracked]).map(|raw| parse_porcelain_v2(&raw))
+    };
+    let all = read("--untracked-files=all")?;
+    if all.1.iter().filter(|f| f.untracked).count() > max_new {
+        return read("--untracked-files=normal");
+    }
+    Ok(all)
+}
+
 type Collected = (BranchInfo, Vec<FileChange>, Option<String>, Option<i64>);
 
 fn collect(repo: &str) -> GitResult<Collected> {
-    let raw = git::run(
-        repo,
-        &["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"],
-    )?;
-    let (branch, files) = parse_porcelain_v2(&raw);
+    let (branch, files) = read_status(repo, MAX_NEW_FILES)?;
     let last = git::run(repo, &["log", "-1", "--format=%ct"])
         .ok()
         .and_then(|s| s.trim().parse().ok());
@@ -250,6 +262,20 @@ mod tests {
         assert_eq!(b.upstream.as_deref(), Some("origin/development"));
         assert_eq!((b.ahead, b.behind), (2, 5));
         assert!(files.is_empty());
+    }
+
+    #[test]
+    fn a_new_folder_lists_its_files_unless_there_are_too_many() {
+        let dir = crate::profiles::testutil::home().join("repo");
+        std::fs::create_dir_all(dir.join("docs/media")).unwrap();
+        assert!(std::process::Command::new("git").arg("init").arg("-q").arg(&dir).status().unwrap().success());
+        std::fs::write(dir.join("docs/media/a.webp"), "a").unwrap();
+        std::fs::write(dir.join("docs/media/b.webp"), "b").unwrap();
+        let repo = dir.to_string_lossy();
+        let paths = |max| read_status(&repo, max).unwrap().1.into_iter().map(|f| f.path).collect::<Vec<_>>();
+        assert_eq!(paths(2), vec!["docs/media/a.webp", "docs/media/b.webp"]);
+        assert_eq!(paths(1), vec!["docs/"]);
+        assert_eq!(repo_status(&repo).untracked, 2);
     }
 
     #[test]
