@@ -10,7 +10,30 @@ permissions:
   contents: write
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag must match the app version
+        shell: bash
+        run: |
+          app="v$(node -p "require('./package.json').version")"
+          conf="v$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          if [ "$app" != "$GITHUB_REF_NAME" ] || [ "$conf" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json ($app) / tauri.conf.json ($conf)"
+            exit 1
+          fi
+
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  # Nothing is built or published unless the checks pass on every platform
   release:
+    needs: [version, ci]
     strategy:
       fail-fast: false
       matrix:
@@ -24,16 +47,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Tag must match the app version
-        shell: bash
-        run: |
-          app="v$(node -p "require('./package.json').version")"
-          conf="v$(node -p "require('./src-tauri/tauri.conf.json').version")"
-          if [ "$app" != "$GITHUB_REF_NAME" ] || [ "$conf" != "$GITHUB_REF_NAME" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match package.json ($app) / tauri.conf.json ($conf)"
-            exit 1
-          fi
 
       - uses: pnpm/action-setup@v4
         with:
@@ -50,12 +63,6 @@ jobs:
           workspaces: "./src-tauri -> target"
 
       - run: pnpm install --frozen-lockfile
-      - name: Tests
-        shell: bash
-        run: |
-          pnpm check
-          pnpm test
-          cd src-tauri && cargo test --lib
 
       - uses: tauri-apps/tauri-action@v1
         env:

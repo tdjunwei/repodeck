@@ -4,6 +4,8 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  # release.yml runs these same checks before it builds
+  workflow_call:
 
 jobs:
   test:
