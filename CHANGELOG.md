@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.4 — 2026-12-15
 
 ### Added
 - ⌘C / Ctrl+C on a selected branch copies its name; copying a branch name now confirms it.
