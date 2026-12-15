@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.8 — 2026-12-16
 
 ### Changed
 - Questions such as "Discard the changes?" are asked in RepoDeck's own window. When something could be lost,
