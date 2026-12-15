@@ -423,7 +423,17 @@ pub fn continue_operation(repo: &str, op: &str) -> GitResult<String> {
         _ => return Err(GitError::Failed(format!("unknown operation '{op}'"))),
     };
     let args: Vec<&str> = editor.iter().chain(tail.iter()).copied().collect();
-    git::run_verbose(repo, &args)
+    let out = git::run_verbose(repo, &args);
+    // resolved to what was already there: nothing is left to commit, and git
+    // waits for someone to say "skip" (a rebase does that by itself)
+    if out.is_err()
+        && matches!(op, "cherry-pick" | "revert")
+        && git::run(repo, &["diff", "--name-only", "--diff-filter=U"])?.trim().is_empty()
+        && git::succeeds(repo, &["diff", "--cached", "--quiet", "HEAD"])
+    {
+        return git::run_verbose(repo, &["-c", "core.editor=true", op, "--skip"]);
+    }
+    out
 }
 
 // ---------------------------------------------------------------- identity

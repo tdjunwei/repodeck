@@ -131,7 +131,10 @@
       </div>
     </div>
   {:else if app.selected}
-    <RepoView path={app.selected} />
+    <!-- a view per repo: whatever one is still waiting for can never show up in, or act on, another -->
+    {#key app.selected}
+      <RepoView path={app.selected} />
+    {/key}
   {:else}
     <div class="empty">
       <div>

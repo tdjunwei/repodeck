@@ -151,8 +151,12 @@ pub fn create(c: &Ctx, base: &str, head: &str, title: &str, body: &str, draft: b
     summary(&ok(s, v, "Creating the pull request")?, &c.slug).ok_or_else(bad)
 }
 
-pub fn merge(c: &Ctx, number: u64, method: &str) -> GitResult<()> {
-    let (s, v) = send_json("PUT", &format!("{}/pulls/{number}/merge", c.api), &c.auth, &json!({ "merge_method": method }))?;
+pub fn merge(c: &Ctx, number: u64, method: &str, seen: &str) -> GitResult<()> {
+    super::still_at(seen, seen)?; // an empty sha would merge whatever is there
+    let (s, v) = send_json("PUT", &format!("{}/pulls/{number}/merge", c.api), &c.auth, &json!({ "merge_method": method, "sha": seen }))?;
+    if s == 409 {
+        return Err(GitError::Failed(super::MOVED.into()));
+    }
     ok(s, v, "Merging").map(|_| ())
 }
 

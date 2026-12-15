@@ -157,6 +157,11 @@ pub fn cloud_create(c: &Ctx, base: &str, head: &str, title: &str, body: &str, dr
     cloud_summary(&ok(s, v, "Creating the pull request")?).ok_or_else(bad)
 }
 
+pub fn cloud_head(c: &Ctx, number: u64) -> GitResult<String> {
+    let (s, p) = get_json(&format!("{}/pullrequests/{number}", c.api), &c.auth)?;
+    Ok(st(&ok(s, p, "Reading the pull request")?, "/source/commit/hash"))
+}
+
 pub fn cloud_merge(c: &Ctx, number: u64, method: &str) -> GitResult<()> {
     let req = json!({ "merge_strategy": cloud_strategy(method) });
     let (s, v) = send_json("POST", &format!("{}/pullrequests/{number}/merge", c.api), &c.auth, &req)?;
@@ -313,8 +318,12 @@ pub fn server_create(c: &Ctx, base: &str, head: &str, title: &str, body: &str, d
     server_summary(&ok(s, v, "Creating the pull request")?).ok_or_else(bad)
 }
 
-pub fn server_merge(c: &Ctx, number: u64) -> GitResult<()> {
-    let v = server_version(c, number)?;
+pub fn server_merge(c: &Ctx, number: u64, seen: &str) -> GitResult<()> {
+    // the version changes with every push, so what is checked here is what gets merged
+    let (s, p) = get_json(&format!("{}/pull-requests/{number}", c.api), &c.auth)?;
+    let p = ok(s, p, "Reading the pull request")?;
+    super::still_at(&st(&p, "/fromRef/latestCommit"), seen)?;
+    let v = p.get("version").and_then(Value::as_i64).ok_or_else(bad)?;
     let (s, r) = send_json("POST", &format!("{}/pull-requests/{number}/merge?version={v}", c.api), &c.auth, &json!({}))?;
     server_ok(s, r, "Merging")
 }

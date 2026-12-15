@@ -234,12 +234,13 @@ pub fn create(c: &Ctx, base: &str, head: &str, title: &str, body: &str, draft: b
     summary(&ok(s, v, "Creating the merge request")?, &c.host).ok_or_else(bad)
 }
 
-pub fn merge(c: &Ctx, number: u64, method: &str) -> GitResult<()> {
-    // merge exactly what was last read, so commits pushed meanwhile are not merged unseen
-    let (s, m) = get_json(&format!("{}/merge_requests/{number}", c.api), &c.auth)?;
-    let sha = st(&ok(s, m, "Reading the merge request")?, "/sha");
-    let req = json!({ "squash": method == "squash", "sha": sha });
+pub fn merge(c: &Ctx, number: u64, method: &str, seen: &str) -> GitResult<()> {
+    super::still_at(seen, seen)?;
+    let req = json!({ "squash": method == "squash", "sha": seen });
     let (s, v) = send_json("PUT", &format!("{}/merge_requests/{number}/merge", c.api), &c.auth, &req)?;
+    if s == 409 {
+        return Err(GitError::Failed(super::MOVED.into()));
+    }
     ok(s, v, "Merging").map(|_| ())
 }
 

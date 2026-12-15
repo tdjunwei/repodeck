@@ -141,11 +141,22 @@ pub fn check_name(name: &str) -> GitResult<()> {
     Ok(())
 }
 
+/// The command as the user would type it, without the options RepoDeck adds.
+fn typed<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    let mut rest = args;
+    loop {
+        rest = match rest {
+            ["-c", _, tail @ ..] | ["--literal-pathspecs", tail @ ..] => tail,
+            _ => return rest.to_vec(),
+        };
+    }
+}
+
 fn describe_failure(args: &[&str], out: &Output) -> GitError {
     let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
     let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let msg = if !stderr.is_empty() { stderr } else { stdout };
-    GitError::Failed(format!("git {} failed: {}", args.join(" "), msg))
+    GitError::Failed(format!("git {} failed: {}", typed(args).join(" "), msg))
 }
 
 /// Run git and return stdout; a non-zero exit becomes an error carrying stderr.
@@ -351,6 +362,13 @@ mod credential_tests {
     fn quotes_single_quotes_in_the_path() {
         let args = credential_args("/x/it's/repo-deck", "/h/it's|github.com/a", "a", false, "https://github.com");
         assert_eq!(args[3], "credential.https://github.com.helper=!'/x/it'\\''s/repo-deck' credential --account '/h/it'\\''s|github.com/a'");
+    }
+
+    #[test]
+    fn errors_show_the_command_without_internal_options() {
+        assert_eq!(typed(&["-c", "credential.https://github.com.helper=!x", "-c", "a=b", "pull", "--rebase", "-c"]), ["pull", "--rebase", "-c"]);
+        assert_eq!(typed(&["--literal-pathspecs", "add", "-A"]), ["add", "-A"]);
+        assert!(typed(&["-c"]).len() == 1 && typed(&[]).is_empty());
     }
 
     #[test]

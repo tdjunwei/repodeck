@@ -19,6 +19,16 @@ pub fn stage(repo: &str, paths: &[String]) -> GitResult<()> {
     git::run(repo, &with_paths(&["add", "-A"], paths)).map(|_| ())
 }
 
+/// Those of `files` that still have conflict markers in them.
+pub fn conflict_markers(repo: &str, files: &[String]) -> Vec<String> {
+    let marked = |f: &String| {
+        let bytes = std::fs::read(std::path::Path::new(repo).join(f)).unwrap_or_default(); // deleted: resolved by deleting
+        let has = |m: &[u8]| bytes.split(|b| *b == b'\n').any(|l| l.starts_with(m));
+        has(b"<<<<<<< ") && has(b">>>>>>> ")
+    };
+    files.iter().filter(|f| marked(f)).cloned().collect()
+}
+
 /// The old names of those `paths` that are staged renames. Undoing a rename has
 /// to undo both halves, or the old file stays deleted.
 fn renamed_from(repo: &str, paths: &[String]) -> GitResult<Vec<String>> {
@@ -401,6 +411,37 @@ mod tests {
         write(&r, "dir/sub/x", "x");
         discard(&r, &[], &["dir/".into()]).unwrap();
         assert!(read("dir/sub/x").is_none());
+    }
+
+    #[test]
+    fn a_conflict_is_resolved_and_continued_without_a_terminal() {
+        for (op, resolution) in [("merge", "both"), ("cherry-pick", "both"), ("rebase", "both"), ("merge", "ours"), ("cherry-pick", "ours"), ("rebase", "ours")] {
+            let r = repo();
+            commit_file(&r, "f", "base", "base");
+            git(&r, &["switch", "-qc", "topic"]);
+            let theirs = commit_file(&r, "f", "topic", "topic");
+            git(&r, &["switch", "-q", "main"]);
+            commit_file(&r, "f", "ours", "main work");
+            let failed = match op {
+                "merge" => crate::repo::merge(&r, "main", "topic"),
+                "cherry-pick" => crate::repo::cherry_pick(&r, &theirs),
+                _ => {
+                    git(&r, &["switch", "-q", "topic"]);
+                    crate::repo::rebase(&r, "topic", "main")
+                }
+            };
+            assert!(failed.is_err());
+            let st = repo_status(&r);
+            assert_eq!((st.operation.as_deref(), st.conflicted), (Some(op), 1));
+            assert_eq!(conflict_markers(&r, &["f".into()]), vec!["f"]);
+            assert!(crate::repo::continue_operation(&r, op).is_err(), "not while it's unresolved");
+            write(&r, "f", resolution);
+            assert!(conflict_markers(&r, &["f".into()]).is_empty());
+            stage(&r, &["f".into()]).unwrap();
+            crate::repo::continue_operation(&r, op).unwrap_or_else(|e| panic!("{op} {resolution}: {e}"));
+            let st = repo_status(&r);
+            assert_eq!((st.operation, st.files.len()), (None, 0), "{op} {resolution}");
+        }
     }
 
     #[test]

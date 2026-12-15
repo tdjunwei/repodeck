@@ -110,18 +110,40 @@ pub fn path(dir: PathBuf) -> PathBuf {
     dir.join("settings.json")
 }
 
-pub fn load(dir: PathBuf) -> Settings {
-    fs::read_to_string(path(dir))
-        .ok()
-        .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
-        .unwrap_or_default()
-        .normalize()
+fn beside(dir: &std::path::Path, ending: &str) -> PathBuf {
+    dir.join(format!("settings.json.{ending}"))
 }
 
+/// The settings; when the file is damaged, the ones before it. A damaged file is
+/// kept next to it rather than overwritten by the next save.
+pub fn load(dir: PathBuf) -> Settings {
+    let read = |p: &std::path::Path| fs::read_to_string(p).ok().and_then(|s| serde_json::from_str::<Settings>(&s).ok());
+    let file = path(dir.clone());
+    if let Some(s) = read(&file) {
+        return s.normalize();
+    }
+    if file.exists() {
+        let _ = fs::rename(&file, beside(&dir, "damaged"));
+    }
+    read(&beside(&dir, "bak")).unwrap_or_default().normalize()
+}
+
+/// Written beside and moved into place, so a crash never leaves half a file;
+/// the previous settings stay as settings.json.bak.
 pub fn save(dir: PathBuf, settings: &Settings) -> std::io::Result<()> {
+    use std::io::Write;
     fs::create_dir_all(&dir)?;
     let json = serde_json::to_string_pretty(settings).expect("settings serialize");
-    fs::write(path(dir), json)
+    let file = path(dir.clone());
+    let new = beside(&dir, "new");
+    let mut f = fs::File::create(&new)?;
+    f.write_all(json.as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    if file.exists() {
+        let _ = fs::copy(&file, beside(&dir, "bak"));
+    }
+    fs::rename(new, file)
 }
 
 #[cfg(test)]
@@ -137,6 +159,21 @@ mod tests {
         assert_eq!(s(0.2), UI_SCALE_MIN);
         assert_eq!(s(f64::NAN), 1.0);
         assert_eq!(s(0.0), 1.0);
+    }
+
+    #[test]
+    fn a_damaged_settings_file_falls_back_to_the_previous_one_and_is_kept() {
+        let dir = crate::profiles::testutil::home();
+        let with = |root: &str| Settings { roots: vec![root.into()], ..Settings::default() };
+        assert!(load(dir.clone()).roots.is_empty(), "first start");
+        save(dir.clone(), &with("/one")).unwrap();
+        save(dir.clone(), &with("/two")).unwrap();
+        assert_eq!(load(dir.clone()).roots, vec!["/two"]);
+        std::fs::write(path(dir.clone()), r#"{"roots":["/tw"#).unwrap();
+        assert_eq!(load(dir.clone()).roots, vec!["/one"]);
+        assert_eq!(std::fs::read_to_string(dir.join("settings.json.damaged")).unwrap(), r#"{"roots":["/tw"#);
+        save(dir.clone(), &with("/three")).unwrap();
+        assert_eq!(load(dir).roots, vec!["/three"]);
     }
 
     #[test]

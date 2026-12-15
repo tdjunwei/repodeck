@@ -242,11 +242,11 @@ pub fn create(c: &Ctx, base: &str, head: &str, title: &str, body: &str, draft: b
     summary(&ok(s, v, "Creating the pull request")?, &c.slug).ok_or_else(bad)
 }
 
-pub fn merge(c: &Ctx, number: u64, method: &str) -> GitResult<()> {
-    let p = get_pr(c, number)?;
+pub fn merge(c: &Ctx, number: u64, method: &str, seen: &str) -> GitResult<()> {
+    super::still_at(&st(&get_pr(c, number)?, "/lastMergeSourceCommit/commitId"), seen)?;
     let req = json!({
         "status": "completed",
-        "lastMergeSourceCommit": { "commitId": st(&p, "/lastMergeSourceCommit/commitId") },
+        "lastMergeSourceCommit": { "commitId": seen },
         "completionOptions": { "mergeStrategy": strategy(method) }
     });
     let (s, v) = send_json("PATCH", &format!("{}/pullrequests/{number}?{V}", c.api), &c.auth, &req)?;

@@ -356,15 +356,28 @@ pub fn create(repo: &str, base: &str, head: &str, title: &str, body: &str, draft
     }
 }
 
-pub fn merge(repo: &str, number: u64, method: &str) -> GitResult<()> {
+/// Merge the pull request at commit `seen`, the one the user was looking at.
+pub fn merge(repo: &str, number: u64, method: &str, seen: &str) -> GitResult<()> {
     let c = ctx(repo)?;
     match c.kind {
-        Kind::Github => github::merge(&c, number, method),
-        Kind::Gitlab => gitlab::merge(&c, number, method),
-        Kind::BitbucketCloud => bitbucket::cloud_merge(&c, number, method),
-        Kind::BitbucketServer => bitbucket::server_merge(&c, number),
-        Kind::Azure => azure::merge(&c, number, method),
+        Kind::Github => github::merge(&c, number, method, seen),
+        Kind::Gitlab => gitlab::merge(&c, number, method, seen),
+        // no way to name the commit in the request: look right before it
+        Kind::BitbucketCloud => {
+            still_at(&bitbucket::cloud_head(&c, number)?, seen)?;
+            bitbucket::cloud_merge(&c, number, method)
+        }
+        Kind::BitbucketServer => bitbucket::server_merge(&c, number, seen),
+        Kind::Azure => azure::merge(&c, number, method, seen),
     }
+}
+
+pub(crate) const MOVED: &str = "New commits were pushed to this pull request after you opened it. Nothing was merged; reopen it and look at them first.";
+
+/// The pull request's head is still the commit the user saw (either may be shortened).
+pub(crate) fn still_at(now: &str, seen: &str) -> GitResult<()> {
+    let same = seen.len() >= 7 && now.len() >= 7 && (now.starts_with(seen) || seen.starts_with(now));
+    if same { Ok(()) } else { Err(GitError::Failed(MOVED.into())) }
 }
 
 pub fn close(repo: &str, number: u64) -> GitResult<()> {
@@ -503,6 +516,14 @@ mod tests {
         assert!(pull_ref(Kind::BitbucketCloud, 3).is_none());
         let graph = crate::graph::load(&me, 50).unwrap();
         assert!(graph.rows.iter().all(|r| r.commit.refs.iter().all(|x| !x.contains("repodeck"))));
+    }
+
+    #[test]
+    fn a_pull_request_that_moved_is_not_merged() {
+        assert!(still_at("abcdef1234567890", "abcdef1234567890").is_ok());
+        assert!(still_at("abcdef123456", "abcdef1234567890").is_ok(), "Bitbucket Cloud shortens");
+        assert!(still_at("fffffff234567890", "abcdef1234567890").is_err());
+        assert!(still_at("abcdef1234567890", "").is_err(), "nothing seen, nothing merged");
     }
 
     #[test]

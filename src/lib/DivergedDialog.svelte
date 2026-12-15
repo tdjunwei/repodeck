@@ -63,6 +63,7 @@
 <div class="overlay" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && !busy && onclose()}>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="diverged-title">
     <h2 id="diverged-title">{info.branch} and {there} have different commits</h2>
+    <p class="muted">in {path.split("/").pop()}</p>
     <div class="sides">
       {@render side(`Only in your ${info.branch}`, info.mine, info.mineCount)}
       {@render side(`Only in ${there}`, info.theirs, info.theirsCount)}

@@ -81,8 +81,9 @@ fn get_settings(state: State<'_, AppState>) -> Settings {
 #[tauri::command]
 fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> GitResult<Settings> {
     let settings = settings.normalize();
+    let mut now = state.settings.lock().unwrap(); // one save at a time
     config::save(config_dir(&app), &settings)?;
-    *state.settings.lock().unwrap() = settings.clone();
+    *now = settings.clone();
     Ok(settings)
 }
 
@@ -177,6 +178,7 @@ async fn git_action(path: String, action: String, args: Vec<String>) -> GitResul
                 git::check_name(name)?;
             }
         }
+        platform::wait_for_shell_path(); // for hooks
         match action.as_str() {
             "fetch" => repo::fetch(&path),
             "pull" => repo::pull(&path),
@@ -345,8 +347,8 @@ async fn pr_create(path: String, base: String, head: String, title: String, body
 }
 
 #[tauri::command]
-async fn pr_merge(path: String, number: u64, method: String) -> GitResult<()> {
-    blocking(move || pulls::merge(&path, number, &method)).await
+async fn pr_merge(path: String, number: u64, method: String, head: String) -> GitResult<()> {
+    blocking(move || pulls::merge(&path, number, &method, &head)).await
 }
 
 #[tauri::command]
@@ -361,7 +363,10 @@ async fn pr_comment(path: String, number: u64, body: String) -> GitResult<()> {
 
 #[tauri::command]
 async fn pr_checkout(path: String, number: u64, head: String, same_repo: bool) -> GitResult<String> {
-    blocking(move || pulls::checkout(&path, number, &head, same_repo)).await
+    blocking(move || {
+        platform::wait_for_shell_path();
+        pulls::checkout(&path, number, &head, same_repo)
+    }).await
 }
 
 // ---------------------------------------------------------------- AI
@@ -443,12 +448,18 @@ async fn stash_list(path: String) -> GitResult<Vec<stash::Stash>> {
 
 #[tauri::command]
 async fn stash_push(path: String, message: String, untracked: bool) -> GitResult<String> {
-    blocking(move || stash::push(&path, &message, untracked)).await
+    blocking(move || {
+        platform::wait_for_shell_path();
+        stash::push(&path, &message, untracked)
+    }).await
 }
 
 #[tauri::command]
 async fn stash_apply(path: String, sha: String, pop: bool) -> GitResult<String> {
-    blocking(move || if pop { stash::pop(&path, &sha) } else { stash::apply(&path, &sha) }).await
+    blocking(move || {
+        platform::wait_for_shell_path();
+        if pop { stash::pop(&path, &sha) } else { stash::apply(&path, &sha) }
+    }).await
 }
 
 #[tauri::command]
@@ -463,7 +474,10 @@ async fn worktree_list(path: String) -> GitResult<Vec<stash::Worktree>> {
 
 #[tauri::command]
 async fn worktree_add(path: String, dir: String, branch: String, new_branch: bool, base: String) -> GitResult<String> {
-    blocking(move || stash::add_worktree(&path, &dir, &branch, new_branch, &base)).await
+    blocking(move || {
+        platform::wait_for_shell_path();
+        stash::add_worktree(&path, &dir, &branch, new_branch, &base)
+    }).await
 }
 
 #[tauri::command]
@@ -478,12 +492,18 @@ async fn discard_changes(path: String, tracked: Vec<String>, untracked: Vec<Stri
 
 #[tauri::command]
 async fn revert_commit(path: String, sha: String) -> GitResult<String> {
-    blocking(move || commit::revert(&path, &sha)).await
+    blocking(move || {
+        platform::wait_for_shell_path();
+        commit::revert(&path, &sha)
+    }).await
 }
 
 #[tauri::command]
 async fn reword_commit(path: String, sha: String, message: String) -> GitResult<String> {
-    blocking(move || commit::reword(&path, &sha, &message)).await
+    blocking(move || {
+        platform::wait_for_shell_path();
+        commit::reword(&path, &sha, &message)
+    }).await
 }
 
 #[tauri::command]
@@ -513,13 +533,21 @@ async fn stage_files(path: String, files: Vec<String>) -> GitResult<()> {
 }
 
 #[tauri::command]
+async fn conflict_markers(path: String, files: Vec<String>) -> GitResult<Vec<String>> {
+    blocking(move || Ok(commit::conflict_markers(&path, &files))).await
+}
+
+#[tauri::command]
 async fn unstage_files(path: String, files: Vec<String>) -> GitResult<()> {
     blocking(move || commit::unstage(&path, &files)).await
 }
 
 #[tauri::command]
 async fn commit_changes(path: String, message: String, amend: bool) -> GitResult<String> {
-    blocking(move || commit::commit(&path, &message, amend)).await
+    blocking(move || {
+        platform::wait_for_shell_path();
+        commit::commit(&path, &message, amend)
+    }).await
 }
 
 #[tauri::command]
@@ -634,6 +662,7 @@ fn app_menu(app: &mut tauri::App) -> tauri::Result<()> {
 }
 
 pub fn run() {
+    platform::learn_shell_path();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -724,6 +753,7 @@ pub fn run() {
             ai_review_pull,
             account_profile,
             unstage_files,
+            conflict_markers,
             commit_changes,
             last_commit_message,
             list_releases,

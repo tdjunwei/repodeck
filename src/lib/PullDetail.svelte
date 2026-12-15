@@ -86,12 +86,14 @@
   async function merge() {
     if (!pr) return;
     const how = { merge: "a merge commit", squash: "one squashed commit", rebase: "rebased commits", fast_forward: "a fast-forward" }[method] ?? method;
+    const n = number;
+    const seen = pr.summary.headSha; // what is on screen is what gets merged
     const as = pr.mergeMethods.length > 1 ? ` as ${how}` : "";
     const ok = await ask(`Merge ${ref} into ${pr.summary.base}${as}? This happens on ${site.name} right away.`, {
       title: "RepoDeck",
       kind: "warning",
     });
-    if (ok) await act("merge", () => api.prMerge(path, number, method), `Merged ${ref}`);
+    if (ok) await act("merge", () => api.prMerge(path, n, method, seen), `Merged ${ref}`);
   }
 
   async function close() {

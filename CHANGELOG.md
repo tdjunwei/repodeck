@@ -10,6 +10,25 @@
   If a rebase would drop a commit message you changed, the dialog says so first.
 - When a pull finds new commits on both sides, choose between merge and rebase, once or always for
   that repo. If git is already set to one of them, that is used without asking.
+- Conflicted files have a **Mark resolved** button (it checks for leftover conflict markers), so a merge,
+  rebase, cherry-pick or revert can be finished without a terminal.
+
+### Changed
+- Switching repos starts each one fresh: the branch filter and the history search don't carry over.
+
+### Fixed
+- Commit & Push pushes the repo it committed in, even when you open another one before a slow commit hook
+  is done. Before, it pushed the other repo.
+- Switching repos quickly no longer shows one repo's history and branches under another repo's name.
+- A big file's diff no longer replaces the diff of the file you clicked after it.
+- Commit hooks find the tools your shell finds (node from nvm, volta, pyenv and so on) when RepoDeck was
+  opened from the Dock or Finder. Claude Code and Codex are found the same way.
+- Merging a pull request merges the commits you were looking at; if more were pushed since, it stops.
+- A crash while saving can't lose your settings: the previous ones are kept and used.
+- Continuing a cherry-pick or revert whose conflict was resolved to "no change" finishes it.
+- Saving the settings no longer unpins repos you added by hand.
+- A file that is both staged and unstaged counts as one change; diffs have no extra last line.
+- Git errors show the command without RepoDeck's internal options.
 
 ## 0.4.4 — 2026-12-15
 

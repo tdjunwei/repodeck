@@ -68,6 +68,9 @@ export interface RepoStatus {
   profile: string | null;
 }
 
+/** Changed files; one that is both staged and unstaged counts once. */
+export const changeCount = (s: RepoStatus | undefined | null): number => s?.files.length ?? 0;
+
 export interface Commit {
   sha: string;
   parents: string[];
@@ -395,6 +398,8 @@ export const api = {
   aiMessageForCommit: (path: string, sha: string) => invoke<AiDraft>("ai_message_for_commit", { path, sha }),
   commitPushed: (path: string, sha: string) => invoke<boolean>("commit_pushed", { path, sha }),
   stageFiles: (path: string, files: string[]) => invoke<void>("stage_files", { path, files }),
+  /** Which of these files still contain conflict markers. */
+  conflictMarkers: (path: string, files: string[]) => invoke<string[]>("conflict_markers", { path, files }),
   unstageFiles: (path: string, files: string[]) => invoke<void>("unstage_files", { path, files }),
   commitChanges: (path: string, message: string, amend: boolean) =>
     invoke<string>("commit_changes", { path, message, amend }),
@@ -414,7 +419,8 @@ export const api = {
   prDetail: (path: string, number: number) => invoke<PullDetail>("pr_detail", { path, number }),
   prCreate: (path: string, base: string, head: string, title: string, body: string, draft: boolean) =>
     invoke<PullSummary>("pr_create", { path, base, head, title, body, draft }),
-  prMerge: (path: string, number: number, method: string) => invoke<void>("pr_merge", { path, number, method }),
+  /** head: the commit on screen; a pull request that moved on since is not merged. */
+  prMerge: (path: string, number: number, method: string, head: string) => invoke<void>("pr_merge", { path, number, method, head }),
   prClose: (path: string, number: number) => invoke<void>("pr_close", { path, number }),
   prComment: (path: string, number: number, body: string) => invoke<void>("pr_comment", { path, number, body }),
   prCheckout: (path: string, number: number, head: string, sameRepo: boolean) =>

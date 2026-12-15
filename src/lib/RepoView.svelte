@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  // author pictures per repo, kept while the app runs
+  const pictureCache = new Map<string, Record<string, string>>();
+</script>
+
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { authorsOf, emptyFilter, isActive, matcher, type HistoryFilter } from "./historyFilter";
@@ -5,6 +10,7 @@
   import { ask, save } from "@tauri-apps/plugin-dialog";
   import {
     api,
+    changeCount,
     errorText,
     formatDate,
     relativeTime,
@@ -44,7 +50,11 @@
   import type { Release, Stash, Tag } from "./api";
   import { stashAction } from "./stashActions";
 
-  let { path }: { path: string } = $props();
+  let props: { path: string } = $props();
+  // This view belongs to one repo for its whole life (the page makes a new one per
+  // repo). Read once: the prop would already name the next repo while something
+  // started here, such as a slow commit hook, is still finishing.
+  const path = untrack(() => props.path);
 
   const ROW = 34;
   // wide enough for an author picture on each lane
@@ -195,7 +205,7 @@
 
   const status = $derived(app.statuses[path]);
   const head = $derived(status?.branch.head ?? null);
-  const wipCount = $derived(status ? status.staged + status.unstaged + status.untracked + status.conflicted : 0);
+  const wipCount = $derived(changeCount(status));
   const busy = $derived(app.busy[path]);
 
   const localNames = $derived(new Set(branches.filter((b) => !b.remote).map((b) => b.name)));
@@ -215,62 +225,52 @@
 
   // author pictures from GitHub, asked once per repo with its profile's account
   let pictures = $state<Record<string, string>>({});
-  const pictureCache = new Map<string, Record<string, string>>();
-  async function loadPictures(p: string) {
-    pictures = pictureCache.get(p) ?? {};
-    if (pictureCache.has(p) || app.settings?.remoteAvatars === false) return;
+  async function loadPictures() {
+    pictures = pictureCache.get(path) ?? {};
+    if (pictureCache.has(path) || app.settings?.remoteAvatars === false) return;
     try {
-      const got = await api.commitAvatars(p);
-      pictureCache.set(p, got);
-      if (p === path) pictures = got;
+      pictures = await api.commitAvatars(path);
+      pictureCache.set(path, pictures);
     } catch {
-      pictureCache.set(p, {}); // offline or no access: initials / Gravatar
+      pictureCache.set(path, {}); // offline or no access: initials / Gravatar
     }
   }
   const pictureOf = (email: string) => pictures[email.trim().toLowerCase()];
 
+  let loads = 0;
   async function load() {
+    // reloads can overlap; only the newest one counts
+    const mine = ++loads;
     loading = true;
     loadError = null;
     const limit = app.settings?.graphLimit ?? 1500;
     try {
       const [g, b, id] = await Promise.all([api.loadGraph(path, limit), api.listBranches(path), api.identity(path)]);
+      if (mine !== loads) return;
       graph = g;
       branches = b;
       identity = id;
       if (selected && selected !== "WIP" && !g.rows.some((r) => r.commit.sha === selected)) selected = null;
       if (!selected) selected = wipCount ? "WIP" : (g.rows[0]?.commit.sha ?? null);
     } catch (e) {
-      loadError = errorText(e);
+      if (mine === loads) loadError = errorText(e);
     } finally {
-      loading = false;
+      if (mine === loads) loading = false;
     }
   }
 
-  let lastPath = "";
+  untrack(loadPictures);
   $effect(() => {
-    // reload only when the repo changes or after a write action
-    const p = path;
-    void app.version;
-    untrack(() => {
-      if (p !== lastPath) {
-        lastPath = p;
-        loadPictures(p);
-        selected = null;
-        detail = null;
-        selectedFile = null;
-        diff = null;
-        scrollTop = 0;
-        if (scroller) scroller.scrollTop = 0;
-      }
-      load();
-    });
+    void app.version; // and again after a write action
+    untrack(load);
   });
 
   $effect(() => {
     const sel = selected;
+    shows++;
     selectedFile = null;
     diff = null;
+    diffLoading = false;
     if (!sel || sel === "WIP") {
       detail = null;
       return;
@@ -283,18 +283,22 @@
       .catch((e) => app.toast("error", errorText(e)));
   });
 
+  let shows = 0;
   async function showFile(file: { path: string; orig: string | null; untracked?: boolean }) {
+    // a big file's diff may arrive after the next file was clicked
+    const mine = ++shows;
     selectedFile = file;
     diffLoading = true;
     try {
-      diff =
+      const got =
         selected === "WIP"
           ? await api.worktreeFileDiff(path, file.path, !!file.untracked)
           : await api.commitFileDiff(path, selected!, file.path, file.orig);
+      if (mine === shows) diff = got;
     } catch (e) {
-      diff = errorText(e);
+      if (mine === shows) diff = errorText(e);
     } finally {
-      diffLoading = false;
+      if (mine === shows) diffLoading = false;
     }
   }
 
@@ -1012,10 +1016,13 @@
   {#if status?.operation}
     <div class="banner">
       <strong>{status.operation} in progress</strong>
-      {#if status.conflicted}— {status.conflicted} conflicted file(s); resolve them in your editor, then continue.{/if}
+      {#if status.conflicted}— {status.conflicted} conflicted file{status.conflicted === 1 ? "" : "s"}: fix {status.conflicted === 1 ? "it" : "them"} in your editor, click Mark resolved, then continue.{:else}— no conflicts left.{/if}
       <span class="spacer"></span>
-      <button onclick={() => app.run(path, `Continue ${status!.operation}`, "continue", [status!.operation!])}>Continue</button>
-      <button class="danger" onclick={() => app.run(path, `Abort ${status!.operation}`, "abort", [status!.operation!])}>Abort</button>
+      <button
+        disabled={!!busy || !!status.conflicted}
+        title={status.conflicted ? "Mark the conflicted files resolved first" : undefined}
+        onclick={() => app.run(path, `Continue ${status!.operation}`, "continue", [status!.operation!])}>Continue</button>
+      <button class="danger" disabled={!!busy} onclick={() => app.run(path, `Abort ${status!.operation}`, "abort", [status!.operation!])}>Abort</button>
     </div>
   {/if}
 
@@ -1190,7 +1197,7 @@
       {#if loadError}
         <div class="note error">{loadError}</div>
       {:else if loading && !graph}
-        <div class="note">Loading history…</div>
+        <div class="note late">Loading history…</div>
       {/if}
       <div
         class="graph"
@@ -2370,6 +2377,15 @@
   }
   .st-U {
     color: var(--bad);
+  }
+  /* usually done before anyone could read it */
+  .note.late {
+    animation: late 0.3s step-end;
+  }
+  @keyframes late {
+    from {
+      visibility: hidden;
+    }
   }
   .note {
     padding: 14px;

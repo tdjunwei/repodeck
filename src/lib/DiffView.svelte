@@ -14,7 +14,7 @@
     let o = 0,
       n = 0,
       inHunk = false;
-    for (const raw of diff.split("\n")) {
+    for (const raw of diff.replace(/\n$/, "").split("\n")) {
       if (raw.startsWith("@@")) {
         const m = /@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(raw);
         o = m ? +m[1] : 0;

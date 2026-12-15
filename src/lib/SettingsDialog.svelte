@@ -70,7 +70,8 @@
     app.settings.remoteAvatars = remoteAvatars;
     app.settings.confirmDiscard = confirmDiscard;
     app.settings.uiScale = scale;
-    app.settings.pinned = app.settings.pinned.filter((p) => roots.some((r) => p.startsWith(r)));
+    const added = app.settings.extraRepos;
+    app.settings.pinned = app.settings.pinned.filter((p) => added.includes(p) || roots.some((r) => p === r || p.startsWith(r + "/")));
     await app.saveSettings();
     onclose();
     await app.rescan();

@@ -303,9 +303,7 @@ pub fn find_cli(name: &str) -> Option<PathBuf> {
             dirs.push(PathBuf::from(a).join("npm"));
         }
     }
-    if let Some(p) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&p));
-    }
+    dirs.extend(std::env::split_paths(&crate::platform::search_path()));
     let names: Vec<String> = if cfg!(windows) {
         vec![format!("{name}.exe"), format!("{name}.cmd"), name.to_string()]
     } else {

@@ -100,7 +100,9 @@
   let summary = $state("");
   let body = $state("");
   let amend = $state(false);
-  let busy = $state<string | null>(null);
+  let working = $state<string | null>(null);
+  // also while a commit started earlier (before visiting another repo) is still running here
+  const busy = $derived(working ?? app.busy[path] ?? null);
 
   // load / keep the draft per repo
   let loadedFor = "";
@@ -131,19 +133,34 @@
   const dir = (p: string) => p.split("/").slice(0, -1).join("/");
 
   async function run(label: string, f: () => Promise<unknown>) {
-    busy = label;
+    working = label;
     try {
       await f();
     } catch (e) {
       app.toast("error", `${label} failed\n${errorText(e)}`);
       return false;
     } finally {
-      busy = null;
+      working = null;
       await app.refreshOne(path);
     }
     return true;
   }
   const stage = (paths: string[]) => run("Stage", () => api.stageFiles(path, paths));
+
+  /** Staging a conflicted file tells git it is resolved: check that it looks so. */
+  async function resolve(list: FileChange[]): Promise<boolean> {
+    const left = await api.conflictMarkers(path, list.filter((f) => f.conflicted).map((f) => f.path)).catch(() => [] as string[]);
+    if (left.length) {
+      const what = left.length === 1 ? left[0] : `${left.length} files`;
+      const ok = await ask(`${what} still ${left.length === 1 ? "has" : "have"} conflict markers (<<<<<<<). Mark as resolved anyway?`, {
+        title: "RepoDeck",
+        kind: "warning",
+        okLabel: "Mark resolved",
+      });
+      if (!ok) return false;
+    }
+    return stage(list.map((f) => f.path));
+  }
   const unstage = (paths: string[]) => run("Unstage", () => api.unstageFiles(path, paths));
 
   // files ticked for stage / unstage / discard, per list; only ones still listed count
@@ -180,7 +197,9 @@
   }
 
   async function commit(thenPush: boolean) {
-    const ok = await run(amend ? "Amend" : "Commit", () => api.commitChanges(path, message, amend));
+    const label = amend ? "Amend" : "Commit";
+    app.busy[path] = label;
+    const ok = await run(label, () => api.commitChanges(path, message, amend)).finally(() => delete app.busy[path]);
     if (!ok) return;
     app.toast("success", amend ? "Amended the last commit" : `Committed: ${summary.trim()}`);
     summary = "";
@@ -226,7 +245,9 @@
       {#if side === "worktree"}
         <button class="act discard" title="Discard changes to this file" disabled={!!busy} onclick={() => discard([f])}><Icon name="trash" size={13} /></button>
         {#if f.conflicted}
-          <span class="hint" title="Resolve the conflict in an editor, then stage it">conflict</span>
+          <button class="act stage always" title="Fix the conflict in your editor first; this stages the file as it is now" disabled={!!busy} onclick={() => resolve([f])}
+            >Mark resolved</button
+          >
         {:else}
           <button class="act stage" title="Stage" disabled={!!busy} onclick={() => stage([f.path])}>Stage</button>
         {/if}
@@ -255,11 +276,11 @@
       <button class="discard-some" disabled={!!busy} onclick={() => withTicked("worktree", (l) => discard(l))} title="Discard the selected files' changes"
         >Discard {pickedWork.length}</button
       >
-      <button class="stage-all" disabled={!!busy} onclick={() => withTicked("worktree", (l) => stage(l.filter((f) => !f.conflicted).map((f) => f.path)))}
+      <button class="stage-all" disabled={!!busy} onclick={() => withTicked("worktree", (l) => resolve(l))}
         >Stage {pickedWork.length}</button
       >
     {:else}
-      <button class="stage-all" disabled={!unstaged.length || !!busy} onclick={() => stage(unstaged.filter((f) => !f.conflicted).map((f) => f.path))}
+      <button class="stage-all" disabled={!unstaged.some((f) => !f.conflicted) || !!busy} onclick={() => stage(unstaged.filter((f) => !f.conflicted).map((f) => f.path))}
         >Stage all changes</button
       >
     {/if}
@@ -566,6 +587,7 @@
     opacity: 0;
   }
   .file:hover .act,
+  .act.always,
   .act:focus {
     opacity: 1;
   }
@@ -591,10 +613,6 @@
     color: #fff;
     background: var(--bad);
     border-color: transparent;
-  }
-  .hint {
-    font-size: 10.5px;
-    color: var(--bad);
   }
   .empty {
     font-size: 12.5px;

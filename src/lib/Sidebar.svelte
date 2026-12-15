@@ -3,7 +3,7 @@
   import { ask, open } from "@tauri-apps/plugin-dialog";
   import { app } from "./store.svelte";
   import { ui } from "./ui.svelte";
-  import { api, errorText, type RepoStatus } from "./api";
+  import { changeCount, api, errorText, type RepoStatus } from "./api";
   import { shortName, buildGroups, orderBy, type GroupMode, type RepoGroup } from "./grouping";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import InputDialog from "./InputDialog.svelte";
@@ -32,7 +32,7 @@
   function needsAttention(s: RepoStatus | undefined): boolean {
     if (!s) return false;
     return (
-      s.staged + s.unstaged + s.untracked + s.conflicted > 0 ||
+      changeCount(s) > 0 ||
       s.branch.ahead > 0 ||
       s.branch.behind > 0 ||
       !!s.operation ||
@@ -66,7 +66,7 @@
       behind = 0,
       ahead = 0;
     for (const s of Object.values(app.statuses)) {
-      if (s.staged + s.unstaged + s.untracked + s.conflicted > 0) dirty++;
+      if (changeCount(s) > 0) dirty++;
       if (s.branch.behind > 0) behind++;
       if (s.branch.ahead > 0) ahead++;
     }
@@ -347,7 +347,7 @@
     <div class="r-sep"></div>
     {#if peek}
       {@const ps = app.statuses[peek.path]}
-      {@const changes = ps ? ps.staged + ps.unstaged + ps.untracked + ps.conflicted : 0}
+      {@const changes = changeCount(ps)}
       <div class="peek" style="top:{peekTop}px" bind:clientHeight={peekH} role="tooltip">
         <div class="peek-name">{ps?.name ?? peek.path.split("/").pop()}</div>
         <div class="peek-path">{peek.path}</div>
@@ -473,7 +473,7 @@
           {/if}
           {#each g.paths as p (p)}
             {@const s = app.statuses[p]}
-            {@const changes = s ? s.staged + s.unstaged + s.untracked : 0}
+            {@const changes = changeCount(s)}
             {@const prof = app.profileOf(p)}
             {@const pinned = app.settings?.pinned.includes(p)}
             <div
