@@ -7,6 +7,7 @@
   and lets you pull with a merge or a rebase and push, or force push. A force push only replaces the
   commits you were shown: if anyone pushed meanwhile, nothing is overwritten. Commits of others that
   would be lost need a separate tick; older versions of your own (after an amend or rebase) don't.
+  If a rebase would drop a commit message you changed, the dialog says so first.
 - When a pull finds new commits on both sides, choose between merge and rebase, once or always for
   that repo. If git is already set to one of them, that is used without asking.
 

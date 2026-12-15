@@ -10,6 +10,7 @@
 
   const there = $derived(`${info.remote}/${info.target}`);
   const lost = $derived(lostCount(info));
+  const reworded = $derived(info.mine.filter((c) => c.messageLost));
   const plural = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
 
   let choice = $state(untrack(() => suggested(info, mode)));
@@ -92,6 +93,13 @@
       {/if}
       <p class="muted">If anyone pushes to {there} before you confirm, nothing is overwritten.</p>
     {:else}
+      {#if choice === "rebase" && reworded.length}
+        <p class="muted warn">
+          {reworded.length === 1 ? `Your new message “${reworded[0].subject}”` : `The new messages of ${reworded.length} of your commits`}
+          would be lost. {there} already has the same changes, and a rebase keeps the {reworded.length === 1 ? "message" : "messages"}
+          there.{lost === 0 ? " Force push to keep yours." : " Merge to keep yours."}
+        </p>
+      {/if}
       {#if info.mineCount > 0}<label class="check"><input type="checkbox" bind:checked={remember} disabled={busy} /> Always {choice} when pulling in this repo</label>{/if}
       {#if info.dirty}
         <p class="muted">
@@ -228,6 +236,9 @@
     font-size: 12px;
     line-height: 1.5;
     color: var(--muted);
+  }
+  .muted.warn {
+    color: var(--warn);
   }
   .actions {
     display: flex;

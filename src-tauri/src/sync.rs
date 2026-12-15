@@ -19,6 +19,9 @@ pub struct SideCommit {
     /// On the remote only, but the local branch has its rewritten version
     /// (amended, reworded, rebased): nothing is lost when it is replaced.
     pub replaced: bool,
+    /// On the local branch only, but the remote has the same change under
+    /// another message. A rebase skips it, and this message with it.
+    pub message_lost: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -69,7 +72,7 @@ fn commits(repo: &str, range: &str) -> GitResult<Vec<(SideCommit, String)>> {
         .filter_map(|l| {
             let f: Vec<&str> = l.splitn(5, '\u{1f}').collect();
             let [sha, author, email, time, subject] = f.as_slice() else { return None };
-            let c = SideCommit { sha: sha.to_string(), author: author.to_string(), time: time.parse().unwrap_or(0), subject: subject.to_string(), replaced: false };
+            let c = SideCommit { sha: sha.to_string(), author: author.to_string(), time: time.parse().unwrap_or(0), subject: subject.to_string(), replaced: false, message_lost: false };
             // rewriting a commit keeps its author and the time it was written
             Some((c, format!("{email} {time}")))
         })
@@ -97,17 +100,24 @@ pub fn divergence(repo: &str, push: bool) -> GitResult<Divergence> {
     let count = |range: String| -> GitResult<usize> { Ok(git::run(repo, &["rev-list", "--count", &range])?.trim().parse().unwrap_or(0)) };
     let mine_count = count(format!("{remote_sha}..{local_sha}"))?;
     let theirs_count = count(format!("{local_sha}..{remote_sha}"))?;
-    let mine = commits(repo, &format!("{remote_sha}..{local_sha}"))?;
+    let mut mine = commits(repo, &format!("{remote_sha}..{local_sha}"))?;
     let mut theirs = commits(repo, &format!("{local_sha}..{remote_sha}"))?;
     // the same change under another commit id, too
-    let same: Vec<String> = if mine_count <= LISTED && theirs_count <= LISTED {
-        git::run(repo, &["rev-list", "--right-only", "--cherry-mark", &format!("{local_sha}...{remote_sha}")])?
-            .lines()
-            .filter_map(|l| l.strip_prefix('=').map(str::to_string))
-            .collect()
-    } else {
-        vec![]
+    let same_on = |side: &str| -> GitResult<Vec<String>> {
+        if mine_count > LISTED || theirs_count > LISTED {
+            return Ok(vec![]);
+        }
+        let raw = git::run(repo, &["rev-list", side, "--cherry-mark", &format!("{local_sha}...{remote_sha}")])?;
+        Ok(raw.lines().filter_map(|l| l.strip_prefix('=').map(str::to_string)).collect())
     };
+    let same = same_on("--right-only")?;
+    let message = |sha: &str| git::run(repo, &["log", "-1", "--format=%B", sha]);
+    let there_already = same.iter().map(|s| message(s)).collect::<GitResult<Vec<_>>>()?;
+    for sha in same_on("--left-only")? {
+        if !there_already.contains(&message(&sha)?) {
+            mine.iter_mut().filter(|(c, _)| c.sha == sha).for_each(|(c, _)| c.message_lost = true);
+        }
+    }
     let unseen = never_here(repo, &branch, &local_sha, &remote_sha)?;
     for (c, key) in &mut theirs {
         c.replaced = same.contains(&c.sha) || (!unseen.contains(&c.sha) && mine.iter().any(|(_, k)| k == key));
@@ -218,6 +228,27 @@ mod tests {
         assert!(d.theirs[0].replaced && !d.dirty);
         push_shown(&w, &d).unwrap();
         assert_eq!(w.hub(), "one, better,base");
+    }
+
+    #[test]
+    fn a_rebase_that_would_drop_a_new_message_is_announced() {
+        let w = World::new();
+        w.commit("me", "a.txt", "one");
+        w.commit("me", "b.txt", "two");
+        w.g("me", &["push", "-q"]);
+        // the same changes: the first with a new message, the second only rebuilt on top of it
+        w.g("me", &["reset", "-q", "--hard", "HEAD~2"]);
+        w.commit("me", "c.txt", "new work");
+        w.g("me", &["cherry-pick", "origin/main~1"]);
+        w.g("me", &["commit", "-q", "--amend", "-m", "one, better"]);
+        w.g("me", &["cherry-pick", "origin/main"]);
+        let d = divergence(&w.me(), true).unwrap();
+        let lost: Vec<_> = d.mine.iter().map(|c| (c.subject.as_str(), c.message_lost)).collect();
+        assert_eq!(lost, vec![("two", false), ("one, better", true), ("new work", false)]);
+        assert!(d.theirs.iter().all(|c| c.replaced && !c.message_lost));
+        // and that is what git does
+        pull_with(&w.me(), "rebase", false).unwrap();
+        assert_eq!(w.g("me", &["log", "--format=%s"]).replace('\n', ","), "new work,two,one,base");
     }
 
     #[test]

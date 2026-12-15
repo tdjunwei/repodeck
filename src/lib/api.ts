@@ -114,6 +114,8 @@ export interface SideCommit {
   subject: string;
   /** Only an older version of a commit the local branch has. */
   replaced: boolean;
+  /** The remote has the same change under another message; a rebase would keep that one. */
+  messageLost: boolean;
 }
 
 /** The checked-out branch and its remote copy, freshly fetched. */

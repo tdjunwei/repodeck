@@ -10,7 +10,7 @@ const d = (replaced: boolean[], count = replaced.length, mineCount = 1): Diverge
   remoteSha: "b",
   mine: [],
   mineCount,
-  theirs: replaced.map((r, i) => ({ sha: String(i), author: "A", time: 0, subject: "s", replaced: r })),
+  theirs: replaced.map((r, i) => ({ sha: String(i), author: "A", time: 0, subject: "s", replaced: r, messageLost: false })),
   theirsCount: count,
   dirty: false,
 });
