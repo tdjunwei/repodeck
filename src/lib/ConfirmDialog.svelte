@@ -1,6 +1,6 @@
 <script lang="ts">
   // A yes-or-no question (dialog.svelte.ts), above everything else in the window.
-  import type { Question } from "./dialog.svelte";
+  import { isWebviewKey, type Question } from "./dialog.svelte";
 
   let { question }: { question: Question } = $props();
   let box: HTMLDialogElement;
@@ -9,17 +9,30 @@
 
   $effect(() => {
     const el = box;
-    el.showModal(); // keeps the focus inside, and gives it back when closed
+    el.showModal(); // keeps clicks out of the rest, and gives the focus back when closed
     (question.careful ? no : yes).focus();
     return () => el.close();
   });
+
+  // Every key comes here first, wherever the focus is: nothing behind the question may
+  // act on it (Esc would also close the settings).
+  function onKey(e: KeyboardEvent) {
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      question.answer(false);
+    } else if (e.key === "Tab") {
+      e.preventDefault();
+      (document.activeElement === no ? yes : no).focus();
+    } else if (isWebviewKey(e)) e.preventDefault();
+  }
 </script>
 
-<!-- keys stay here: Esc must not also close the settings behind it -->
+<svelte:window onkeydowncapture={onKey} />
+
 <dialog
   bind:this={box}
   aria-labelledby="question-text"
-  onkeydown={(e) => e.stopPropagation()}
   oncancel={(e) => (e.preventDefault(), question.answer(false))}
   onpointerdown={(e) => e.target === box && question.answer(false)}
 >

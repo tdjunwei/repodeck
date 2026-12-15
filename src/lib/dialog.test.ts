@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { ask, asking } from "./dialog.svelte";
+import { ask, asking, isWebviewKey } from "./dialog.svelte";
 import { useLanguage } from "./i18n/index.svelte";
 import { shortcut } from "./platform";
 
@@ -34,6 +34,12 @@ describe("questions", () => {
     expect([asking.now?.yes, asking.now?.no]).toEqual(["是", "否"]);
     asking.now!.answer(false);
   });
+});
+
+it("keeps reload and find from the webview, and leaves typing and copying alone", () => {
+  const key = (key: string, ctrlKey = false, metaKey = false) => isWebviewKey({ key, ctrlKey, metaKey });
+  expect([key("F5"), key("r", true), key("R", true), key("r", false, true), key("f", true)]).toEqual([true, true, true, true, true]);
+  expect([key("r"), key("Enter"), key(" "), key("c", true), key("c", false, true)]).toEqual([false, false, false, false, false]);
 });
 
 it("writes shortcuts the system's way", () => {

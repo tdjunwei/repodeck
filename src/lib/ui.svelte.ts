@@ -12,8 +12,8 @@ export interface Layout {
   detailW: number;
 }
 
-// branchesW: "PULL REQUESTS" and "MERGE REQUESTS" fit with their count and button
-const DEFAULTS: Layout = { sidebarW: 270, branchesW: 236, refsW: 180, graphW: 160, detailW: 380 };
+// branchesW: "MERGE REQUESTS" fits with its count and button, also beside a scroll bar
+const DEFAULTS: Layout = { sidebarW: 270, branchesW: 256, refsW: 180, graphW: 160, detailW: 380 };
 
 function read(): { layout?: Partial<Layout>; collapsed?: Record<string, boolean>; fileView?: FileView; fileSort?: FileSort } {
   try {
