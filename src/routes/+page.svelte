@@ -1,15 +1,15 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import "../app.css";
-  import { app } from "$lib/store.svelte";
-  import { api } from "$lib/api";
-  import Sidebar from "$lib/Sidebar.svelte";
-  import RepoView from "$lib/RepoView.svelte";
-  import SettingsDialog from "$lib/SettingsDialog.svelte";
-  import Splitter from "$lib/Splitter.svelte";
-  import { ui } from "$lib/ui.svelte";
+  import { app } from "#lib/store.svelte.ts";
+  import { api } from "#lib/api.ts";
+  import Sidebar from "#lib/Sidebar.svelte";
+  import RepoView from "#lib/RepoView.svelte";
+  import SettingsDialog from "#lib/SettingsDialog.svelte";
+  import Splitter from "#lib/Splitter.svelte";
+  import { ui } from "#lib/ui.svelte.ts";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { toSlash } from "$lib/platform";
+  import { toSlash } from "#lib/platform.ts";
   import { listen } from "@tauri-apps/api/event";
 
   async function chooseFirstFolder() {
@@ -27,7 +27,7 @@
     app.init();
     // look for a new version shortly after start, quietly
     setTimeout(() => app.checkForUpdates(true), 5000);
-    const offCheck = listen("layout-check", () => import("$lib/layoutCheck").then((m) => m.reportLayout()));
+    const offCheck = listen("layout-check", () => import("#lib/layoutCheck.ts").then((m) => m.reportLayout()));
     // app menu (macOS): Settings… and Check for Updates…
     const off = listen<string>("menu", (e) => {
       if (e.payload === "settings") app.openSettings("folders");
