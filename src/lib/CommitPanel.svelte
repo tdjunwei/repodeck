@@ -188,7 +188,7 @@
     amend = false;
     drafts.delete(path);
     app.version++;
-    if (thenPush) await app.run(path, "Push", "push");
+    if (thenPush) await app.push(path);
   }
 
 </script>

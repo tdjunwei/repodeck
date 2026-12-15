@@ -6,6 +6,7 @@
   import Sidebar from "#lib/Sidebar.svelte";
   import RepoView from "#lib/RepoView.svelte";
   import SettingsDialog from "#lib/SettingsDialog.svelte";
+  import DivergedDialog from "#lib/DivergedDialog.svelte";
   import Splitter from "#lib/Splitter.svelte";
   import { ui } from "#lib/ui.svelte.ts";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -148,6 +149,10 @@
     origin={app.settingsOpen.origin}
     onclose={() => (app.settingsOpen = null)}
   />
+{/if}
+
+{#if app.diverged}
+  <DivergedDialog {...app.diverged} onclose={() => (app.diverged = null)} />
 {/if}
 
 {#if app.update}

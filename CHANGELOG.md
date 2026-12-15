@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- When a push is refused because the remote branch has other commits, RepoDeck shows what each side has
+  and lets you pull with a merge or a rebase and push, or force push. A force push only replaces the
+  commits you were shown: if anyone pushed meanwhile, nothing is overwritten. Commits of others that
+  would be lost need a separate tick; older versions of your own (after an amend or rebase) don't.
+- When a pull finds new commits on both sides, choose between merge and rebase, once or always for
+  that repo. If git is already set to one of them, that is used without asking.
+
 ## 0.4.4 — 2026-12-15
 
 ### Added

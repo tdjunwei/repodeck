@@ -107,6 +107,29 @@ export interface Branch {
   track: string;
 }
 
+export interface SideCommit {
+  sha: string;
+  author: string;
+  time: number;
+  subject: string;
+  /** Only an older version of a commit the local branch has. */
+  replaced: boolean;
+}
+
+/** The checked-out branch and its remote copy, freshly fetched. */
+export interface Divergence {
+  branch: string;
+  remote: string;
+  target: string;
+  localSha: string;
+  remoteSha: string;
+  mine: SideCommit[];
+  mineCount: number;
+  theirs: SideCommit[];
+  theirsCount: number;
+  dirty: boolean;
+}
+
 export interface ChangedFile {
   status: string;
   path: string;
@@ -411,6 +434,7 @@ export const api = {
   repoStatuses: (paths: string[]) => invoke<RepoStatus[]>("repo_statuses", { paths }),
   repoStatus: (path: string) => invoke<RepoStatus>("repo_status", { path }),
   loadGraph: (path: string, limit: number) => invoke<Graph>("load_graph", { path, limit }),
+  divergence: (path: string, push: boolean) => invoke<Divergence>("divergence", { path, push }),
   listBranches: (path: string) => invoke<Branch[]>("list_branches", { path }),
   commitDetail: (path: string, sha: string) => invoke<CommitDetail>("commit_detail", { path, sha }),
   commitFileDiff: (path: string, sha: string, file: string, orig: string | null) =>

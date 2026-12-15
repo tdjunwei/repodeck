@@ -4,6 +4,7 @@ pub mod git;
 pub mod graph;
 mod repo;
 pub mod status;
+mod sync;
 pub mod profiles;
 pub mod manage;
 pub mod accounts;
@@ -155,6 +156,12 @@ async fn worktree_file_diff(path: String, file: String, untracked: bool) -> GitR
 
 // ---------------------------------------------------------------- operations
 
+/// How the checked-out branch and its remote copy differ, freshly fetched.
+#[tauri::command]
+async fn divergence(path: String, push: bool) -> GitResult<sync::Divergence> {
+    blocking(move || sync::divergence(&path, push)).await
+}
+
 /// One entry point for every write operation, so the UI handles them uniformly.
 #[tauri::command]
 async fn git_action(path: String, action: String, args: Vec<String>) -> GitResult<String> {
@@ -174,6 +181,8 @@ async fn git_action(path: String, action: String, args: Vec<String>) -> GitResul
             "fetch" => repo::fetch(&path),
             "pull" => repo::pull(&path),
             "push" => repo::push(&path),
+            "pullWith" => sync::pull_with(&path, a(0)?, a(1)? == "remember"),
+            "forcePush" => sync::force_push(&path, a(0)?, a(1)?, a(2)?, a(3)?),
             "checkout" => repo::checkout(&path, a(0)?, a(1)? == "remote"),
             "checkoutCommit" => repo::checkout_commit(&path, a(0)?),
             "cherryPick" => repo::cherry_pick(&path, a(0)?),
@@ -663,6 +672,7 @@ pub fn run() {
             repo_statuses,
             repo_status,
             load_graph,
+            divergence,
             list_branches,
             commit_detail,
             commit_file_diff,

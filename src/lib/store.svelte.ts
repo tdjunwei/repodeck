@@ -9,7 +9,8 @@ export const UI_SCALE_MAX = 1.2;
 import { toSlash } from "./platform";
 import { forgetSites } from "./site.svelte";
 import { moveItem } from "./grouping";
-import { api, errorText, type Connection, type Profile, type RepoStatus, type Settings } from "./api";
+import { pullNeedsChoice, pushNeedsChoice } from "./sync";
+import { api, errorText, type Connection, type Divergence, type Profile, type RepoStatus, type Settings } from "./api";
 
 export interface Toast {
   id: number;
@@ -336,21 +337,52 @@ class AppStore {
 
   /**
    * Run a git write action on a repo, show the result, and refresh.
-   * Returns true on success.
+   * Returns true on success. `handled` may take care of an error itself.
    */
-  async run(path: string, label: string, action: string, args: string[] = []): Promise<boolean> {
+  async run(path: string, label: string, action: string, args: string[] = [], handled?: (error: string) => boolean): Promise<boolean> {
     this.busy[path] = label;
     try {
       const out = await api.action(path, action, args);
       this.toast("success", out ? `${label}\n${lastLines(out)}` : `${label}: done`);
       return true;
     } catch (e) {
-      this.toast("error", `${label} failed\n${errorText(e)}`);
+      const text = errorText(e);
+      if (!handled?.(text)) this.toast("error", `${label} failed\n${text}`);
       return false;
     } finally {
       delete this.busy[path];
       await this.refreshOne(path);
       this.version++;
+    }
+  }
+
+  /** Pull; when both sides have new commits, ask how to combine them. */
+  async pull(path: string) {
+    let ask = false;
+    await this.run(path, "Pull", "pull", [], (e) => (ask = pullNeedsChoice(e)));
+    if (ask) await this.openDiverged(path, "pull");
+  }
+
+  /** Push; when the remote has commits this branch doesn't, ask what to do with them. */
+  async push(path: string) {
+    let ask = false;
+    await this.run(path, "Push", "push", [], (e) => (ask = pushNeedsChoice(e)));
+    if (ask) await this.openDiverged(path, "push");
+  }
+
+  /** The dialog for a branch that went a different way than its remote copy. */
+  diverged = $state<{ path: string; mode: "pull" | "push"; info: Divergence } | null>(null);
+
+  async openDiverged(path: string, mode: "pull" | "push") {
+    this.busy[path] = "Comparing with the remote";
+    try {
+      const info = await api.divergence(path, mode === "push");
+      if (info.theirsCount === 0) this.toast("info", `${info.remote}/${info.target} has nothing that ${info.branch} doesn't. Try again.`);
+      else this.diverged = { path, mode, info };
+    } catch (e) {
+      this.toast("error", `Comparing with the remote failed\n${errorText(e)}`);
+    } finally {
+      delete this.busy[path];
     }
   }
 

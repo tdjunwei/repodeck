@@ -259,7 +259,7 @@ pub fn fetch(repo: &str) -> GitResult<String> {
 }
 
 /// The remote the checked-out branch pulls from, or pushes to.
-fn branch_remote(repo: &str, push: bool) -> String {
+pub fn branch_remote(repo: &str, push: bool) -> String {
     let b = current_branch(repo).unwrap_or_default();
     let mut keys = vec![format!("branch.{b}.remote")];
     if push {

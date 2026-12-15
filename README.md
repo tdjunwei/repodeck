@@ -96,6 +96,12 @@ onto `main`, or start a pull request from `feature` to `main`.
 
 ![The menu shown after dropping a feature branch on main](docs/media/drag-menu.webp)
 
+### When a branch and its remote differ
+
+If both have commits the other doesn't, **Pull** asks whether to merge or rebase. **Push** shows the commits on
+each side and offers to pull first or to force push. A force push replaces only what you were shown: if someone
+pushed in the meantime, it stops.
+
 ### Commit
 
 Select the **// WIP** row to see your changes. Stage all of them, or tick the files you want, then write a

@@ -682,9 +682,10 @@
     }
     if (isHead) {
       items.push(
-        { label: "Pull", run: () => app.run(path, "Pull", "pull") },
-        { label: "Push", run: () => app.run(path, "Push", "push") },
+        { label: "Pull", run: () => app.pull(path) },
+        { label: "Push", run: () => app.push(path) },
       );
+      if (status?.branch.behind) items.push({ label: "Force push…", danger: true, run: () => app.openDiverged(path, "push") });
     }
     items.push({
       label: `Create branch from ${ref.name}…`,
@@ -984,10 +985,10 @@
     {/if}
     <div class="actions" bind:clientWidth={actionsW}>
       <button onclick={() => app.run(path, "Fetch", "fetch")} disabled={!!busy} title="Fetch"><Icon name="fetch" /> <span class="lbl">Fetch</span></button>
-      <button onclick={() => app.run(path, "Pull", "pull")} disabled={!!busy || !head} title="Pull">
+      <button onclick={() => app.pull(path)} disabled={!!busy || !head} title="Pull">
         <Icon name="pull" /> <span class="lbl">Pull</span>{#if status?.branch.behind}<span class="badge info">{status.branch.behind}</span>{/if}
       </button>
-      <button onclick={() => app.run(path, "Push", "push")} disabled={!!busy || !head} title="Push">
+      <button onclick={() => app.push(path)} disabled={!!busy || !head} title="Push">
         <Icon name="push" /> <span class="lbl">Push</span>{#if status?.branch.ahead}<span class="badge good">{status.branch.ahead}</span>{/if}
       </button>
       <button onclick={() => newBranch(head ?? "HEAD")} disabled={!!busy} title="New branch"><Icon name="branch" /> <span class="lbl">Branch</span></button>
