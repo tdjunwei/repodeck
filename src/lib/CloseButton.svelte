@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
   // The ✕ in a dialog's corner: a real button, easy to see and hit.
-  let { onclick, disabled = false, label = "Close" }: { onclick: () => void; disabled?: boolean; label?: string } = $props();
+  let { onclick, disabled = false, label = t("common.close") }: { onclick: () => void; disabled?: boolean; label?: string } = $props();
 </script>
 
-<button class="close" {onclick} {disabled} title={`${label} (Esc)`} aria-label={label}
+<button class="close" {onclick} {disabled} title={t("common.escTip", { label })} aria-label={label}
   ><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" /></svg></button
 >
 

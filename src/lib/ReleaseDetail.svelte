@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, dateTime } from "./i18n/index.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import type { Release } from "./api";
 
@@ -7,21 +8,21 @@
 
 <div class="rel">
   <div class="top">
-    <span class="muted small">{release.draft ? "Draft release" : release.prerelease ? "Pre-release" : "Release"}</span>
+    <span class="muted small">{release.draft ? t("release.draft") : release.prerelease ? t("release.pre") : t("release.release")}</span>
     <span class="spacer"></span>
-    <button class="mini" onclick={() => openUrl(release.url)}>Open on GitHub</button>
-    <button class="mini" onclick={onclose} title="Back to commit details">✕</button>
+    <button class="mini" onclick={() => openUrl(release.url)}>{t("common.openOn", { site: "GitHub" })}</button>
+    <button class="mini" onclick={onclose} title={t("common.backToCommit")}>✕</button>
   </div>
   <h3>{release.name}</h3>
   <div class="muted small">
     <code>{release.tag}</code>
     {#if release.author} · {release.author}{/if}
-    {#if release.publishedAt} · {new Date(release.publishedAt).toLocaleString()}{/if}
+    {#if release.publishedAt} · {dateTime(release.publishedAt)}{/if}
   </div>
-  {#if onjump}<div><button class="mini" onclick={onjump}>Go to its commit</button></div>{/if}
-  {#if release.body.trim()}<pre class="text">{release.body}</pre>{:else}<div class="muted small">No release notes.</div>{/if}
+  {#if onjump}<div><button class="mini" onclick={onjump}>{t("release.goToCommit")}</button></div>{/if}
+  {#if release.body.trim()}<pre class="text">{release.body}</pre>{:else}<div class="muted small">{t("release.noNotes")}</div>{/if}
   {#if release.assets.length}
-    <div class="label">Files</div>
+    <div class="label">{t("common.files")}</div>
     {#each release.assets as a (a)}<div class="small">{a}</div>{/each}
   {/if}
 </div>

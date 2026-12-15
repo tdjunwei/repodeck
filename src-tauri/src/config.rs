@@ -52,6 +52,8 @@ pub struct Settings {
     /// Unannounced integrations (GitHub Enterprise Server, GitLab Self-Managed,
     /// Bitbucket, Azure DevOps, Jira). Switched in Settings → About.
     pub experimental: bool,
+    /// The app's language: "system", or one of i18n::LANGUAGES.
+    pub language: String,
 }
 
 /// Bigger than this and the panes no longer fit a laptop screen.
@@ -65,6 +67,9 @@ impl Settings {
             self.ui_scale = 1.0;
         }
         self.ui_scale = self.ui_scale.clamp(UI_SCALE_MIN, UI_SCALE_MAX);
+        if !crate::i18n::LANGUAGES.contains(&self.language.as_str()) {
+            self.language = "system".into();
+        }
         self
     }
 }
@@ -102,6 +107,7 @@ impl Default for Settings {
             ai_off_profiles: vec![],
             ui_scale: 1.0,
             experimental: false,
+            language: "system".into(),
         }
     }
 }
@@ -183,5 +189,21 @@ mod tests {
         assert_eq!(load(dir.clone()).ui_scale, UI_SCALE_MAX);
         std::fs::write(path(dir.clone()), r#"{"roots":["/w"]}"#).unwrap();
         assert_eq!(load(dir).ui_scale, 1.0);
+    }
+
+    #[test]
+    fn the_language_is_kept_and_an_old_or_odd_settings_file_follows_the_system() {
+        let dir = crate::profiles::testutil::home();
+        let with = |json: &str| {
+            std::fs::write(path(dir.clone()), json).unwrap();
+            load(dir.clone())
+        };
+        let old = with(r#"{"roots":["/w"],"uiScale":1.1}"#);
+        assert_eq!((old.language.as_str(), old.roots.len(), old.ui_scale), ("system", 1, 1.1));
+        assert_eq!(with(r#"{"roots":["/w"],"language":"tlh"}"#).language, "system");
+        for l in crate::i18n::LANGUAGES {
+            save(dir.clone(), &Settings { language: l.into(), ..Settings::default() }).unwrap();
+            assert_eq!(load(dir.clone()).language, l);
+        }
     }
 }

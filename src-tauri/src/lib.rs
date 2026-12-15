@@ -1,4 +1,5 @@
 pub mod config;
+mod i18n;
 pub mod platform;
 pub mod git;
 pub mod graph;
@@ -686,45 +687,71 @@ fn repo_name(path: String) -> String {
     repo::display_name(&path)
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// The macOS menu bar: Settings… (⌘,) and Check for Updates… in the app menu,
 /// plus the standard Edit menu so copy and paste work in text fields.
 #[cfg(target_os = "macos")]
-fn app_menu(app: &mut tauri::App) -> tauri::Result<()> {
+fn app_menu(app: &AppHandle, language: &str) -> tauri::Result<()> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
-    use tauri::Emitter;
-    let settings = MenuItemBuilder::with_id("settings", "Settings…").accelerator("CmdOrCtrl+,").build(app)?;
-    let updates = MenuItemBuilder::with_id("updates", "Check for Updates…").build(app)?;
-    let refresh = MenuItemBuilder::with_id("refresh", "Refresh").accelerator("CmdOrCtrl+R").build(app)?;
-    let find = MenuItemBuilder::with_id("find", "Find in History…").accelerator("CmdOrCtrl+F").build(app)?;
+    let w = i18n::menu(language);
+    let settings = MenuItemBuilder::with_id("settings", w.settings).accelerator("CmdOrCtrl+,").build(app)?;
+    let updates = MenuItemBuilder::with_id("updates", w.updates).build(app)?;
+    let refresh = MenuItemBuilder::with_id("refresh", w.refresh).accelerator("CmdOrCtrl+R").build(app)?;
+    let find = MenuItemBuilder::with_id("find", w.find).accelerator("CmdOrCtrl+F").build(app)?;
     let app_sub = SubmenuBuilder::new(app, "RepoDeck")
-        .about(None)
+        .about_with_text(w.about, None)
         .item(&updates)
         .separator()
         .item(&settings)
         .separator()
-        .services()
+        .services_with_text(w.services)
         .separator()
-        .hide()
-        .hide_others()
-        .show_all()
+        .hide_with_text(w.hide)
+        .hide_others_with_text(w.hide_others)
+        .show_all_with_text(w.show_all)
         .separator()
-        .quit()
+        .quit_with_text(w.quit)
         .build()?;
-    let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().separator().item(&find).build()?;
-    let view = SubmenuBuilder::new(app, "View").item(&refresh).separator().fullscreen().build()?;
-    let window = SubmenuBuilder::new(app, "Window").minimize().maximize().separator().close_window().build()?;
+    let edit = SubmenuBuilder::new(app, w.edit)
+        .undo_with_text(w.undo)
+        .redo_with_text(w.redo)
+        .separator()
+        .cut_with_text(w.cut)
+        .copy_with_text(w.copy)
+        .paste_with_text(w.paste)
+        .select_all_with_text(w.select_all)
+        .separator()
+        .item(&find)
+        .build()?;
+    let view = SubmenuBuilder::new(app, w.view).item(&refresh).separator().fullscreen_with_text(w.fullscreen).build()?;
+    let window = SubmenuBuilder::new(app, w.window)
+        .minimize_with_text(w.minimize)
+        .maximize_with_text(w.zoom)
+        .separator()
+        .close_window_with_text(w.close)
+        .build()?;
     let menu = MenuBuilder::new(app).items(&[&app_sub, &edit, &view, &window]).build()?;
     app.set_menu(menu)?;
-    app.on_menu_event(|app, event| {
-        let id = event.id().0.as_str();
-        if matches!(id, "settings" | "updates" | "refresh" | "find") {
-            let _ = app.emit("menu", id);
-        }
-    });
     Ok(())
 }
 
+/// The menu bar in the app's language; the page knows which one "system" is.
+#[tauri::command]
+fn menu_language(app: AppHandle, language: String) -> GitResult<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let handle = app.clone();
+        // menus belong to the main thread
+        app.run_on_main_thread(move || {
+            let _ = app_menu(&handle, &language);
+        })
+        .map_err(|e| GitError::Failed(e.to_string()))?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, language);
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     platform::learn_shell_path();
     tauri::Builder::default()
@@ -734,10 +761,18 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let settings = config::load(config_dir(app.handle()));
+            #[cfg(target_os = "macos")]
+            {
+                app_menu(app.handle(), &settings.language)?;
+                app.on_menu_event(|app, event| {
+                    let id = event.id().0.as_str();
+                    if matches!(id, "settings" | "updates" | "refresh" | "find") {
+                        let _ = tauri::Emitter::emit(app, "menu", id);
+                    }
+                });
+            }
             app.manage(AppState { settings: Mutex::new(settings) });
             app.manage(watch::RepoWatch::default());
-            #[cfg(target_os = "macos")]
-            app_menu(app)?;
             // REPODECK_LAYOUT_CHECK=1: every 15 s the page reports overflowing and
             // overlapping elements (written to stderr). For checking the UI by hand.
             if std::env::var_os("REPODECK_LAYOUT_CHECK").is_some() {
@@ -761,6 +796,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
+            menu_language,
             scan_repos,
             repo_statuses,
             repo_status,

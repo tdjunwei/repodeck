@@ -4,13 +4,14 @@
 </script>
 
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
   // Open pull requests of the repo, in the branch panel.
   import { api, errorText, type PullSummary } from "./api";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
   import { ui } from "./ui.svelte";
   import { app } from "./store.svelte";
-  import { cap, refOf, siteOf } from "./site.svelte";
+  import { cap, nounOf, refOf, siteOf } from "./site.svelte";
 
   let {
     path,
@@ -77,10 +78,10 @@
   <button class="section" onclick={() => ui.toggle("pulls")}>
     <span class="caret" class:open={!closed}><Icon name="chevron" size={13} /></span>
     <Icon name="pr" size={13} />
-    <span class="sname">{cap(site.noun)}s</span>
+    <span class="sname">{cap(t("pulls.title", { noun: nounOf(site) }))}</span>
     <span class="count">{loaded ? list.length : ""}</span>
   </button>
-  <button class="mini new" title={`Create a ${site.noun}`} onclick={oncreate}>＋</button>
+  <button class="mini new" title={t("pulls.create", { noun: nounOf(site) })} onclick={oncreate}>＋</button>
 </div>
 {#if !closed}
   <div class="sec-body">
@@ -88,14 +89,14 @@
     <div class="note">{error}</div>
   {:else if !shown.length}
     <!-- same height while loading and when empty, so nothing below jumps -->
-    <div class="note">{loaded ? (filter ? `No matching ${site.noun}s.` : `No open ${site.noun}s.`) : `Loading ${site.noun}s…`}</div>
+    <div class="note">{loaded ? (filter ? t("pulls.noMatch", { noun: nounOf(site) }) : t("pulls.empty", { noun: nounOf(site) })) : t("pulls.loading", { noun: nounOf(site) })}</div>
   {/if}
   {#each shown as pr (pr.number)}
     <button class="pr" class:sel={selected === pr.number} onclick={() => onselect(pr)} title={`${pr.title}\n${pr.head} → ${pr.base}`}>
       <Avatar name={pr.author} email={pr.author} picture={pr.authorAvatar} size={18} />
       <span class="t">
         <span class="title">{pr.title}</span>
-        <span class="sub">{refOf(site, pr.number)} · {pr.head}{pr.draft ? " · draft" : ""}</span>
+        <span class="sub">{refOf(site, pr.number)} · {pr.head}{pr.draft ? ` · ${t("pulls.draft")}` : ""}</span>
       </span>
     </button>
   {/each}

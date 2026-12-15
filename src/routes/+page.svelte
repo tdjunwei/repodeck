@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { t } from "#lib/i18n/index.svelte.ts";
+  import Rich from "#lib/Rich.svelte";
   import { onMount } from "svelte";
   import "../app.css";
   import { app } from "#lib/store.svelte.ts";
@@ -80,7 +82,7 @@
     if (!once("refresh")) return;
     app.refreshAll(true).then(() => {
       app.version++;
-      app.toast("info", "Refreshed");
+      app.toast("info", t("main.refreshed"));
     });
   }
   function find() {
@@ -125,10 +127,10 @@
   {#if app.settings && !app.settings.roots.length}
     <div class="empty">
       <div class="welcome">
-        <h1>Welcome to RepoDeck</h1>
-        <p>Choose the folders that hold your git repositories. RepoDeck scans them and lists every repo it finds.</p>
-        <button class="primary" onclick={chooseFirstFolder}>Choose folders…</button>
-        <p class="hint">You can change this later in Settings → Folders.</p>
+        <h1>{t("main.welcome")}</h1>
+        <p>{t("main.welcomeText")}</p>
+        <button class="primary" onclick={chooseFirstFolder}>{t("main.choose")}</button>
+        <p class="hint">{t("main.changeLater")}</p>
       </div>
     </div>
   {:else if app.selected}
@@ -147,7 +149,7 @@
     <div class="empty">
       <div>
         <h1>RepoDeck</h1>
-        <p>{app.scanning ? "Scanning for repos…" : `${app.repoPaths.length} repos found. Pick one on the left.`}</p>
+        <p>{app.scanning ? t("main.scanning") : t("main.found", { n: app.repoPaths.length })}</p>
       </div>
     </div>
   {/if}
@@ -178,14 +180,14 @@
 {#if app.update}
   <div class="update">
     <div>
-      <strong>RepoDeck {app.update.version}</strong> is available.
-      {#if app.updateState === "downloading"}<span class="muted">Downloading… {app.updateProgress}%</span>{/if}
+      <Rich k="main.available" args={{ version: app.update.version }} />
+      {#if app.updateState === "downloading"}<span class="muted">{t("main.downloading", { percent: app.updateProgress })}</span>{/if}
       {#if app.updateState === "error" && app.updateMessage}<div class="err">{app.updateMessage}</div>{/if}
     </div>
     <button class="primary" onclick={() => app.installUpdate()} disabled={app.updateState === "downloading"}>
-      Install &amp; restart
+      {t("main.install")}
     </button>
-    <button onclick={() => (app.update = null)} title="Later">Later</button>
+    <button onclick={() => (app.update = null)} title={t("main.later")}>{t("main.later")}</button>
   </div>
 {/if}
 

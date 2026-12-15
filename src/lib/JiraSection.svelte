@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
   // Jira issues assigned to me, for the repo's profile (shown only when it has a Jira account).
   import { api, errorText, type JiraIssue } from "./api";
   import Icon from "./Icon.svelte";
@@ -79,22 +80,22 @@
     <button class="section" onclick={() => ui.toggle("jira")}>
       <span class="caret" class:open={!closed}><Icon name="chevron" size={13} /></span>
       <Icon name="jira" size={13} />
-      <span class="sname">Jira issues</span>
+      <span class="sname">{t("jira.title")}</span>
       <span class="count">{loaded ? list.length : ""}</span>
     </button>
   </div>
   {#if !closed}
     <div class="sec-body">
       {#if branchKey}
-        <button class="pr" class:sel={selected === branchKey} onclick={() => onselect(branchKey)} title="The issue this branch is named after">
+        <button class="pr" class:sel={selected === branchKey} onclick={() => onselect(branchKey)} title={t("jira.branchTip")}>
           <span class="key">{branchKey}</span>
-          <span class="t"><span class="title">This branch's issue</span></span>
+          <span class="t"><span class="title">{t("jira.branchIssue")}</span></span>
         </button>
       {/if}
       {#if error}
         <div class="note">{error}</div>
       {:else if !shown.length}
-        <div class="note">{loaded ? (filter ? "No matching issues." : "Nothing assigned to you that's still open.") : "Loading issues…"}</div>
+        <div class="note">{loaded ? (filter ? t("jira.noMatch") : t("jira.empty")) : t("jira.loading")}</div>
       {/if}
       {#each shown as i (i.key)}
         <button class="pr" class:sel={selected === i.key} onclick={() => onselect(i.key)} title={`${i.key} ${i.summary}\n${i.issueType} · ${i.status}`}>

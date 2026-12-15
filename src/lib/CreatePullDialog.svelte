@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { refOf, siteOf } from "./site.svelte";
+  import { t } from "./i18n/index.svelte";
+  import { ask } from "./dialog";
+  import { nounOf, refOf, siteOf } from "./site.svelte";
   // Create a pull request (merge request on GitLab); a branch that was never pushed is pushed first.
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { ask } from "@tauri-apps/plugin-dialog";
   import { api, errorText, type PullSummary } from "./api";
   import { app } from "./store.svelte";
   import { untrack } from "svelte";
@@ -40,7 +41,7 @@
   let aiNote = $state<string | null>(null);
 
   async function aiWrite() {
-    if (body.trim() && !(await ask("Replace the title and description you wrote with the AI's?", { title: "RepoDeck" }))) return;
+    if (body.trim() && !(await ask(t("newPull.askReplace")))) return;
     aiBusy = true;
     error = null;
     try {
@@ -60,7 +61,7 @@
     error = null;
     try {
       const pr = await api.prCreate(path, base, head, title, body, draft);
-      app.toast("success", `Opened ${site.noun} ${refOf(site, pr.number)}`);
+      app.toast("success", t("newPull.opened", { noun: nounOf(site), ref: refOf(site, pr.number) }));
       oncreated(pr);
     } catch (e) {
       error = errorText(e);
@@ -83,40 +84,40 @@
 
 <div class="overlay" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && !busy && onclose()}>
   <div class="dialog">
-    <h2>New {site.noun}</h2>
+    <h2>{t("newPull.title", { noun: nounOf(site) })}</h2>
     <div class="row">
       <label class="field">
-        <span>Merge</span>
+        <span>{t("newPull.merge")}</span>
         <select bind:value={head}>{#each branches as b (b)}<option value={b}>{b}</option>{/each}</select>
       </label>
       <span class="arrow">→</span>
       <label class="field">
-        <span>into</span>
+        <span>{t("newPull.into")}</span>
         <select bind:value={base}>{#each branches as b (b)}<option value={b}>{b}</option>{/each}</select>
       </label>
     </div>
     <div class="ai">
-      <button onclick={aiWrite} disabled={aiBusy || busy || head === base}>{aiBusy ? "Writing…" : "AI write title and description"}</button>
+      <button onclick={aiWrite} disabled={aiBusy || busy || head === base}>{aiBusy ? t("newPull.writing") : t("newPull.aiWrite")}</button>
       {#if aiNote}<span class="note">{aiNote}</span>{/if}
     </div>
     <label class="field">
-      <span>Title</span>
+      <span>{t("newPull.titleField")}</span>
       <!-- svelte-ignore a11y_autofocus -->
       <input bind:value={title} autofocus />
     </label>
     <label class="field">
-      <span>Description <em>optional</em></span>
+      <span>{t("common.description")} <em>{t("common.optional")}</em></span>
       <textarea bind:value={body} rows="7"></textarea>
     </label>
-    <label class="check"><input type="checkbox" bind:checked={draft} /> Create as draft</label>
-    {#if head === base}<div class="error">Pick two different branches.</div>{/if}
+    <label class="check"><input type="checkbox" bind:checked={draft} /> {t("newPull.draft")}</label>
+    {#if head === base}<div class="error">{t("newPull.pickTwo")}</div>{/if}
     {#if error}<div class="error">{error}</div>{/if}
     <div class="actions">
-      <button class="link" onclick={inBrowser}>Open in browser instead</button>
+      <button class="link" onclick={inBrowser}>{t("newPull.inBrowser")}</button>
       <span class="spacer"></span>
-      <button onclick={onclose} disabled={busy}>Cancel</button>
+      <button onclick={onclose} disabled={busy}>{t("common.cancel")}</button>
       <button class="primary" onclick={create} disabled={busy || !title.trim() || head === base}>
-        {busy ? "Creating…" : `Create ${site.noun}`}
+        {busy ? t("common.creating") : t("newPull.create", { noun: nounOf(site) })}
       </button>
     </div>
   </div>

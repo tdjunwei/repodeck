@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { ask } from "@tauri-apps/plugin-dialog";
+  import { t, backendText } from "./i18n/index.svelte";
+  import Rich from "./Rich.svelte";
+  import { ask } from "./dialog";
+  import { profileName } from "./names";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { api, errorText, type Connection, type DeviceStart, type Profile, type ProviderId } from "./api";
   import { app } from "./store.svelte";
@@ -19,15 +22,15 @@
     tokenUrl: (host: string, org: string) => string;
   }
 
-  const PROVIDERS: ProviderInfo[] = [
+  const PROVIDERS = $derived<ProviderInfo[]>([
     {
       id: "github",
       name: "GitHub",
       defaultHost: "github.com",
       browser: true,
       cli: "gh",
-      tokenName: "Personal access token",
-      tokenHelp: "Fine-grained or classic token with repository read/write access.",
+      tokenName: t("accounts.pat"),
+      tokenHelp: t("accounts.githubHelp"),
       tokenUrl: () => "https://github.com/settings/tokens?type=beta",
     },
     {
@@ -36,8 +39,8 @@
       defaultHost: "gitlab.com",
       browser: true,
       cli: "glab",
-      tokenName: "Personal access token",
-      tokenHelp: "Scope: api (merge requests need it), or read_api and write_repository to only clone and push.",
+      tokenName: t("accounts.pat"),
+      tokenHelp: t("accounts.gitlabHelp"),
       tokenUrl: (h) => `https://${h}/-/user_settings/personal_access_tokens`,
     },
     {
@@ -45,9 +48,9 @@
       name: "Bitbucket",
       defaultHost: "bitbucket.org",
       browser: false,
-      tokenName: "API token",
+      tokenName: t("accounts.apiToken"),
       tokenHelp:
-        "Create an API token with scopes read:user:bitbucket, read:repository:bitbucket, write:repository:bitbucket, read:pullrequest:bitbucket, write:pullrequest:bitbucket. Bitbucket Cloud has no secret-free browser sign-in.",
+        t("accounts.bitbucketHelp"),
       tokenUrl: () => "https://id.atlassian.com/manage-profile/security/api-tokens",
     },
     {
@@ -55,8 +58,8 @@
       name: "Azure DevOps",
       defaultHost: "dev.azure.com",
       browser: false,
-      tokenName: "Personal access token",
-      tokenHelp: "Scope: Code (Read & write). Browser sign-in comes later.",
+      tokenName: t("accounts.pat"),
+      tokenHelp: t("accounts.azureHelp"),
       tokenUrl: (_h, org) => `https://dev.azure.com/${org || "<organization>"}/_usersSettings/tokens`,
     },
     {
@@ -64,11 +67,11 @@
       name: "Jira",
       defaultHost: "",
       browser: false,
-      tokenName: "API token",
-      tokenHelp: "Jira Cloud: an Atlassian API token with your account email. RepoDeck only reads issues.",
+      tokenName: t("accounts.apiToken"),
+      tokenHelp: t("accounts.jiraHelp"),
       tokenUrl: () => "https://id.atlassian.com/manage-profile/security/api-tokens",
     },
-  ];
+  ]);
 
   const jiraCloud = (h: string) => !h.trim() || /\.(atlassian\.net|jira\.com)\/?$/i.test(h.trim().replace(/^https?:\/\//, ""));
   const isCloud = (h: string) => !h.trim() || h.trim().toLowerCase() === "bitbucket.org";
@@ -112,7 +115,7 @@
     onchange?.();
     open = null;
     device = null;
-    app.toast("success", `Connected ${c.username} on ${c.host} to ${profile.label}`);
+    app.toast("success", t("accounts.connected", { user: c.username, host: c.host, profile: profileName(profile) }));
   }
 
   async function connectToken(p: ProviderInfo) {
@@ -177,7 +180,7 @@
         if (r.status === "Done") return done(r.connection);
         if (r.status === "SlowDown") wait += 5000;
         if (r.status === "Denied") {
-          error = r.message;
+          error = backendText(r.message);
           device = null;
           return;
         }
@@ -188,7 +191,7 @@
       }
     }
     if (device && !cancelled) {
-      error = "The code expired. Start again.";
+      error = t("accounts.codeExpired");
       device = null;
     }
   }
@@ -200,8 +203,12 @@
 
   async function remove(c: Connection) {
     const ok = await ask(
-      `Disconnect ${c.username} on ${c.host} from ${profile.label}? ${c.method === "cli" ? "" : "Its saved token is removed unless another profile still uses it. "}You can connect again any time.`,
-      { title: "RepoDeck", kind: "warning" },
+      t(c.method === "cli" ? "accounts.askDisconnectCli" : "accounts.askDisconnect", {
+        user: c.username,
+        host: c.host,
+        profile: profileName(profile),
+      }),
+      { kind: "warning" },
     );
     if (!ok) return;
     try {
@@ -213,16 +220,12 @@
     }
   }
 
-  const methodLabel = { oauth: "browser sign-in", token: "token", cli: "local CLI" } as const;
+  const methodLabel = (m: Connection["method"]) => (m === "oauth" ? t("accounts.byBrowser") : m === "cli" ? t("accounts.byCli") : t("accounts.byToken"));
 </script>
 
 <div class="accounts">
   <p class="intro">
-    Accounts of <strong>{profile.label}</strong>. RepoDeck uses them for this profile's repos (fetch, pull, push) and
-    lists their repositories when you clone with this profile. {#if !profile.isDefault}Connecting also sets this
-    profile's push account, so Terminal git in its folders uses the same account.{/if} Tokens stay in the system
-    keychain. To sign in to a different account with the browser, switch accounts on the website first or use a private
-    window.
+    <Rich k={profile.isDefault ? "accounts.introDefault" : "accounts.intro"} args={{ profile: profileName(profile) }} />
   </p>
 
   {#each PROVIDERS.filter((x) => experimental || x.id === "github" || x.id === "gitlab") as p (p.id)}
@@ -231,10 +234,10 @@
       <div class="head">
         <strong>{p.name}</strong>
         <span class="spacer"></span>
-        {#if list.length}<span class="muted small">add another:</span>{/if}
-        {#if p.browser}<button onclick={() => start(p, "browser")}>Sign in with browser</button>{/if}
-        {#if p.cli}<button onclick={() => start(p, "cli")}>Use {p.cli}</button>{/if}
-        <button onclick={() => start(p, "token")} title={p.tokenName}>Use token</button>
+        {#if list.length}<span class="muted small">{t("accounts.addAnother")}</span>{/if}
+        {#if p.browser}<button onclick={() => start(p, "browser")}>{t("accounts.signIn")}</button>{/if}
+        {#if p.cli}<button onclick={() => start(p, "cli")}>{t("accounts.use", { name: p.cli })}</button>{/if}
+        <button onclick={() => start(p, "token")} title={p.tokenName}>{t("accounts.useToken")}</button>
       </div>
 
       {#each list as c (c.id)}
@@ -246,17 +249,17 @@
               <span class="muted">· {c.host}{c.orgs.length ? ` · ${c.orgs.join(", ")}` : ""}</span>
             </div>
             <div class="muted small">
-              {methodLabel[c.method]}
-              {#if c.needsReconnect}<span class="bad"> · sign-in expired, connect again</span>{/if}
+              {methodLabel(c.method)}
+              {#if c.needsReconnect}<span class="bad">{" · "}{t("accounts.expired")}</span>{/if}
             </div>
           </div>
-          <button class="danger" onclick={() => remove(c)}>Disconnect</button>
+          <button class="danger" onclick={() => remove(c)}>{t("accounts.disconnect")}</button>
         </div>
         {#if c.provider === "github" || c.provider === "gitlab"}
           <SshKeyPanel conn={c} isDefault={profile.isDefault} />
         {/if}
       {:else}
-        <div class="muted small">Not connected.</div>
+        <div class="muted small">{t("accounts.none")}</div>
       {/each}
 
       {#if open?.id === p.id}
@@ -264,91 +267,89 @@
           {#if open.mode === "browser"}
             {#if experimental && (p.id === "gitlab" || p.id === "github")}
               <label
-                >Server <em>{p.id === "github" ? "github.com or a GitHub Enterprise Server" : "gitlab.com or a self-managed GitLab"}</em>
+                >{t("accounts.server")} <em>{p.id === "github" ? t("accounts.serverGithub") : t("accounts.serverGitlab")}</em>
                 <input bind:value={host} placeholder={p.defaultHost} /></label
               >
               {#if host.trim().toLowerCase() !== p.defaultHost}
                 <label
-                  >Client ID of an OAuth app on this server <em
-                    >{p.id === "github" ? "device flow enabled" : "non-confidential, device grant allowed"}</em
+                  >{t("accounts.clientId")} <em
+                    >{p.id === "github" ? t("accounts.clientIdGithub") : t("accounts.clientIdGitlab")}</em
                   >
-                  <input bind:value={clientId} placeholder="client id" /></label
+                  <input bind:value={clientId} placeholder={t("accounts.clientIdPlaceholder")} /></label
                 >
               {/if}
             {/if}
             {#if device}
               <div class="device">
-                <div>Enter this code on the page that just opened (it's on your clipboard):</div>
+                <div>{t("accounts.enterCode")}</div>
                 <div class="code">{device.userCode}</div>
                 <div class="row">
-                  <button onclick={() => openUrl(device!.verificationUri)}>Open the page again</button>
-                  <button onclick={cancelDevice}>Cancel</button>
-                  <span class="muted small">Waiting for you to approve…</span>
+                  <button onclick={() => openUrl(device!.verificationUri)}>{t("accounts.openAgain")}</button>
+                  <button onclick={cancelDevice}>{t("common.cancel")}</button>
+                  <span class="muted small">{t("accounts.waiting")}</span>
                 </div>
               </div>
             {:else}
               <div class="row">
                 <button class="primary" onclick={() => startBrowser(p)} disabled={busy}>
-                  {busy ? "Starting…" : "Continue in browser"}
+                  {busy ? t("accounts.starting") : t("accounts.continue")}
                 </button>
-                <button onclick={() => (open = null)}>Cancel</button>
+                <button onclick={() => (open = null)}>{t("common.cancel")}</button>
               </div>
             {/if}
           {:else if open.mode === "cli"}
             {#if cliLogins[p.id] === undefined}
-              <div class="muted small">Checking {p.cli}…</div>
+              <div class="muted small">{t("accounts.checkingCli", { cli: p.cli! })}</div>
             {:else if cliLogins[p.id]!.length}
               <div>
-                Which {p.cli} account belongs to {profile.label}? RepoDeck asks {p.cli} for that account's credentials and
-                never sees a token. To add another account, run <code>{p.cli} auth login</code> in Terminal.
+                <Rich k="accounts.whichCli" args={{ cli: p.cli!, profile: profileName(profile) }} />
               </div>
               <div class="row wrap">
                 {#each cliLogins[p.id]! as name (name)}
-                  <button class="primary" onclick={() => connectCli(p, name)} disabled={busy}>Use {name}</button>
+                  <button class="primary" onclick={() => connectCli(p, name)} disabled={busy}>{t("accounts.use", { name })}</button>
                 {/each}
-                <button onclick={() => (open = null)}>Cancel</button>
+                <button onclick={() => (open = null)}>{t("common.cancel")}</button>
               </div>
             {:else}
               <div class="muted small">
-                {p.cli} is not installed or not signed in. Install it and run <code>{p.cli} auth login</code> in Terminal,
-                then try again.
+                <Rich k="accounts.noCli" args={{ cli: p.cli! }} />
               </div>
             {/if}
           {:else}
             {#if experimental && (p.id === "gitlab" || p.id === "github")}
-              <label>Server <input bind:value={host} placeholder={p.defaultHost} /></label>
+              <label>{t("accounts.server")} <input bind:value={host} placeholder={p.defaultHost} /></label>
             {/if}
             {#if p.id === "bitbucket"}
-              <label>Server <em>bitbucket.org, or a Data Center such as git.corp or https://git.corp:7990/bitbucket</em> <input bind:value={host} placeholder={p.defaultHost} /></label>
+              <label>{t("accounts.server")} <em>{t("accounts.serverBitbucket")}</em> <input bind:value={host} placeholder={p.defaultHost} /></label>
               {#if isCloud(host)}
-                <label>Atlassian account email <input bind:value={login} placeholder="you@example.com" /></label>
+                <label>{t("accounts.atlassianEmail")} <input bind:value={login} placeholder="you@example.com" /></label>
               {/if}
             {/if}
             {#if p.id === "jira"}
-              <label>Site <em>yourcompany.atlassian.net, or your Jira Data Center URL</em> <input bind:value={host} placeholder="yourcompany.atlassian.net" /></label>
+              <label>{t("accounts.site")} <em>{t("accounts.siteHint")}</em> <input bind:value={host} placeholder="yourcompany.atlassian.net" /></label>
               {#if jiraCloud(host)}
-                <label>Atlassian account email <input bind:value={login} placeholder="you@example.com" /></label>
+                <label>{t("accounts.atlassianEmail")} <input bind:value={login} placeholder="you@example.com" /></label>
               {/if}
             {/if}
             {#if p.id === "azure"}
-              <label>Organizations <em>comma separated</em> <input bind:value={orgs} placeholder="contoso, fabrikam" /></label>
+              <label>{t("accounts.orgs")} <em>{t("accounts.orgsHint")}</em> <input bind:value={orgs} placeholder="contoso, fabrikam" /></label>
             {/if}
             <label>{p.tokenName} <input type="password" bind:value={token} autocomplete="off" /></label>
             <div class="muted small">
               {p.id === "bitbucket" && !isCloud(host)
-                ? "An HTTP access token from your profile (Manage account → HTTP access tokens) with Repository write permission."
+                ? t("accounts.bitbucketServerHelp")
                 : p.id === "jira" && host.trim() && !jiraCloud(host)
-                  ? "A personal access token from your Jira profile (Personal Access Tokens). RepoDeck only reads issues."
+                  ? t("accounts.jiraServerHelp")
                   : p.tokenHelp}
               <button class="link" onclick={() => openUrl(p.id === "jira" && host.trim() && !jiraCloud(host) ? `${host.includes("://") ? host.trim().replace(/\/+$/, "") : `https://${host.trim()}`}/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens` : p.id === "bitbucket" && !isCloud(host) ? `${host.includes("://") ? host.trim().replace(/\/+$/, "") : `https://${host.trim()}`}/plugins/servlet/access-tokens/manage` : p.tokenUrl(host.trim(), orgs.split(/[,\s]+/)[0] ?? ""))}
-                >Create one…</button
+                >{t("accounts.createToken")}</button
               >
             </div>
             <div class="row">
               <button class="primary" onclick={() => connectToken(p)} disabled={busy || !token.trim()}>
-                {busy ? "Checking…" : "Connect"}
+                {busy ? t("common.checking") : t("accounts.connect")}
               </button>
-              <button onclick={() => (open = null)}>Cancel</button>
+              <button onclick={() => (open = null)}>{t("common.cancel")}</button>
             </div>
           {/if}
           {#if error}<div class="error">{error}</div>{/if}
@@ -470,8 +471,5 @@
     all: unset;
     color: var(--accent);
     cursor: pointer;
-  }
-  code {
-    font-family: var(--mono);
   }
 </style>

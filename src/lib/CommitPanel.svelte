@@ -4,12 +4,14 @@
 </script>
 
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
+  import Rich from "./Rich.svelte";
+  import { ask } from "./dialog";
   import FileList from "./FileList.svelte";
   import FileViewControls from "./FileViewControls.svelte";
   import { ui } from "./ui.svelte";
   // Stage, unstage and commit the working tree of one repo.
   import { untrack } from "svelte";
-  import { ask } from "@tauri-apps/plugin-dialog";
   import { api, errorText, type AiReview, type FileChange } from "./api";
   import { app } from "./store.svelte";
   import { sentNote } from "./aiFormat";
@@ -36,20 +38,16 @@
   /** false when nothing was discarded (empty list, or the user said no) */
   async function discard(list: FileChange[]): Promise<boolean> {
     if (!list.length) return false;
-    const what = list.length === 1 ? list[0].path : `all ${list.length} changed files`;
+    const question = list.length === 1 ? t("commit.askDiscardOne", { file: list[0].path }) : t("commit.askDiscardMany", { n: list.length });
     const confirm = app.settings?.confirmDiscard ?? true;
     if (
       confirm &&
-      !(await ask(`Discard the changes to ${what}? New files are deleted. This can't be undone.\n\n(You can turn this question off in Settings.)`, {
-        title: "RepoDeck",
-        kind: "warning",
-        okLabel: "Discard",
-      }))
+      !(await ask(question, { kind: "warning", okLabel: t("commit.discard") }))
     )
       return false;
     const tracked = list.filter((f) => !f.untracked).map((f) => f.path);
     const untracked = list.filter((f) => f.untracked).map((f) => f.path);
-    await run("Discard", () => api.discardChanges(path, tracked, untracked));
+    await run(t("commit.discard"), () => api.discardChanges(path, tracked, untracked));
     app.version++;
     return true;
   }
@@ -66,7 +64,7 @@
   });
 
   async function aiMessage() {
-    if ((summary.trim() || body.trim()) && !(await ask("Replace the message you wrote with the AI's?", { title: "RepoDeck" }))) return;
+    if ((summary.trim() || body.trim()) && !(await ask(t("commit.askReplace")))) return;
     const p = path;
     aiBusy = "message";
     aiNote = null;
@@ -137,7 +135,7 @@
     try {
       await f();
     } catch (e) {
-      app.toast("error", `${label} failed\n${errorText(e)}`);
+      app.toast("error", t("toast.failed", { what: label, error: errorText(e) }));
       return false;
     } finally {
       working = null;
@@ -145,23 +143,19 @@
     }
     return true;
   }
-  const stage = (paths: string[]) => run("Stage", () => api.stageFiles(path, paths));
+  const stage = (paths: string[]) => run(t("commit.stage"), () => api.stageFiles(path, paths));
 
   /** Staging a conflicted file tells git it is resolved: check that it looks so. */
   async function resolve(list: FileChange[]): Promise<boolean> {
     const left = await api.conflictMarkers(path, list.filter((f) => f.conflicted).map((f) => f.path)).catch(() => [] as string[]);
     if (left.length) {
-      const what = left.length === 1 ? left[0] : `${left.length} files`;
-      const ok = await ask(`${what} still ${left.length === 1 ? "has" : "have"} conflict markers (<<<<<<<). Mark as resolved anyway?`, {
-        title: "RepoDeck",
-        kind: "warning",
-        okLabel: "Mark resolved",
-      });
+      const question = left.length === 1 ? t("commit.askMarkersOne", { file: left[0] }) : t("commit.askMarkersMany", { n: left.length });
+      const ok = await ask(question, { kind: "warning", okLabel: t("commit.markResolved") });
       if (!ok) return false;
     }
     return stage(list.map((f) => f.path));
   }
-  const unstage = (paths: string[]) => run("Unstage", () => api.unstageFiles(path, paths));
+  const unstage = (paths: string[]) => run(t("commit.unstage"), () => api.unstageFiles(path, paths));
 
   // files ticked for stage / unstage / discard, per list; only ones still listed count
   let ticked = $state<{ worktree: string[]; index: string[] }>({ worktree: [], index: [] });
@@ -197,11 +191,15 @@
   }
 
   async function commit(thenPush: boolean) {
-    const label = amend ? "Amend" : "Commit";
+    const label = amend ? t("commit.amend") : t("commit.commit");
     app.busy[path] = label;
-    const ok = await run(label, () => api.commitChanges(path, message, amend)).finally(() => delete app.busy[path]);
+    app.committing[path] = true;
+    const ok = await run(label, () => api.commitChanges(path, message, amend)).finally(() => {
+      delete app.busy[path];
+      delete app.committing[path];
+    });
     if (!ok) return;
-    app.toast("success", amend ? "Amended the last commit" : `Committed: ${summary.trim()}`);
+    app.toast("success", amend ? t("commit.amended") : t("commit.committed", { summary: summary.trim() }));
     summary = "";
     body = "";
     amend = false;
@@ -214,11 +212,11 @@
 
 <div class="cp">
   <div class="top">
-    <button class="trash" title="Discard all changes" disabled={!files.length || !!busy} onclick={() => discard(files)}
+    <button class="trash" title={t("commit.discardAll")} disabled={!files.length || !!busy} onclick={() => discard(files)}
       ><Icon name="trash" size={15} /></button
     >
     <span class="summary-line"
-      >{files.length} file change{files.length === 1 ? "" : "s"}{#if branch}{" on "}<span class="branch">{branch}</span>{/if}</span
+      >{#if branch}<Rich k="commit.changesOn" args={{ n: files.length, branch }} />{:else}{t("commit.changes", { n: files.length })}{/if}</span
     >
     {#if files.length}<FileViewControls />{/if}
   </div>
@@ -233,26 +231,26 @@
         checked={on}
         disabled={!!busy}
         onchange={() => tick(side, f.path)}
-        aria-label={`Select ${f.path}`}
-        title="Select to stage, unstage or discard several files at once"
+        aria-label={t("commit.select", { file: f.path })}
+        title={t("commit.selectTip")}
       />
       <button class="frow" onclick={() => onshow(f)} title={f.path}>
-        <span class="st st-{letter(f, side) === "+" ? "A" : letter(f, side)}" title={f.untracked ? "New file" : undefined}>{letter(f, side)}</span>
+        <span class="st st-{letter(f, side) === "+" ? "A" : letter(f, side)}" title={f.untracked ? t("commit.newFile") : undefined}>{letter(f, side)}</span>
         <span class="fpath"
           >{#if ui.fileView === "path"}<span class="fdir">{dir(f.path) ? dir(f.path) + "/" : ""}</span>{/if}<span class="fname">{name(f.path)}</span></span
         >
       </button>
       {#if side === "worktree"}
-        <button class="act discard" title="Discard changes to this file" disabled={!!busy} onclick={() => discard([f])}><Icon name="trash" size={13} /></button>
+        <button class="act discard" title={t("commit.discardFile")} disabled={!!busy} onclick={() => discard([f])}><Icon name="trash" size={13} /></button>
         {#if f.conflicted}
-          <button class="act stage always" title="Fix the conflict in your editor first; this stages the file as it is now" disabled={!!busy} onclick={() => resolve([f])}
-            >Mark resolved</button
+          <button class="act stage always" title={t("commit.resolveTip")} disabled={!!busy} onclick={() => resolve([f])}
+            >{t("commit.markResolved")}</button
           >
         {:else}
-          <button class="act stage" title="Stage" disabled={!!busy} onclick={() => stage([f.path])}>Stage</button>
+          <button class="act stage" title={t("commit.stage")} disabled={!!busy} onclick={() => stage([f.path])}>{t("commit.stage")}</button>
         {/if}
       {:else}
-        <button class="act" title="Unstage" disabled={!!busy} onclick={() => unstage([f.path])}>Unstage</button>
+        <button class="act" title={t("commit.unstage")} disabled={!!busy} onclick={() => unstage([f.path])}>{t("commit.unstage")}</button>
       {/if}
     </div>
   {/snippet}
@@ -265,23 +263,23 @@
         checked={pickedWork.length === unstaged.length}
         indeterminate={pickedWork.length > 0 && pickedWork.length < unstaged.length}
         onchange={() => tickAll("worktree")}
-        aria-label="Select all unstaged files"
-        title="Select all"
+        aria-label={t("commit.selectUnstaged")}
+        title={t("commit.selectAll")}
       />
     {/if}
     <div class="fold" role="button" tabindex="0" onclick={() => (showUnstaged = !showUnstaged)} onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (showUnstaged = !showUnstaged)}
-      ><span class="caret" class:open={showUnstaged}><Icon name="chevron" size={13} /></span><span class="fold-label">Unstaged files ({unstaged.length})</span></div
+      ><span class="caret" class:open={showUnstaged}><Icon name="chevron" size={13} /></span><span class="fold-label">{t("commit.unstagedFiles", { n: unstaged.length })}</span></div
     >
     {#if pickedWork.length}
-      <button class="discard-some" disabled={!!busy} onclick={() => withTicked("worktree", (l) => discard(l))} title="Discard the selected files' changes"
-        >Discard {pickedWork.length}</button
+      <button class="discard-some" disabled={!!busy} onclick={() => withTicked("worktree", (l) => discard(l))} title={t("commit.discardSelected")}
+        >{t("commit.discardN", { n: pickedWork.length })}</button
       >
       <button class="stage-all" disabled={!!busy} onclick={() => withTicked("worktree", (l) => resolve(l))}
-        >Stage {pickedWork.length}</button
+        >{t("commit.stageN", { n: pickedWork.length })}</button
       >
     {:else}
       <button class="stage-all" disabled={!unstaged.some((f) => !f.conflicted) || !!busy} onclick={() => stage(unstaged.filter((f) => !f.conflicted).map((f) => f.path))}
-        >Stage all changes</button
+        >{t("commit.stageAll")}</button
       >
     {/if}
   </div>
@@ -289,7 +287,7 @@
     <div class="files">
       {#if unstaged.length}
         <FileList files={unstaged}>{#snippet item(f)}{@render row(f, "worktree")}{/snippet}</FileList>
-      {:else}<div class="empty">No unstaged changes.</div>{/if}
+      {:else}<div class="empty">{t("commit.noUnstaged")}</div>{/if}
     </div>
   {/if}
 
@@ -301,56 +299,56 @@
         checked={pickedIndex.length === staged.length}
         indeterminate={pickedIndex.length > 0 && pickedIndex.length < staged.length}
         onchange={() => tickAll("index")}
-        aria-label="Select all staged files"
-        title="Select all"
+        aria-label={t("commit.selectStaged")}
+        title={t("commit.selectAll")}
       />
     {/if}
     <div class="fold" role="button" tabindex="0" onclick={() => (showStaged = !showStaged)} onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (showStaged = !showStaged)}
-      ><span class="caret" class:open={showStaged}><Icon name="chevron" size={13} /></span><span class="fold-label">Staged files ({staged.length})</span></div
+      ><span class="caret" class:open={showStaged}><Icon name="chevron" size={13} /></span><span class="fold-label">{t("commit.stagedFiles", { n: staged.length })}</span></div
     >
     {#if pickedIndex.length}
-      <button class="unstage-all" disabled={!!busy} onclick={() => withTicked("index", (l) => unstage(l.map((f) => f.path)))}>Unstage {pickedIndex.length}</button>
+      <button class="unstage-all" disabled={!!busy} onclick={() => withTicked("index", (l) => unstage(l.map((f) => f.path)))}>{t("commit.unstageN", { n: pickedIndex.length })}</button>
     {:else}
-      <button class="unstage-all" disabled={!staged.length || !!busy} onclick={() => unstage(staged.map((f) => f.path))}>Unstage all</button>
+      <button class="unstage-all" disabled={!staged.length || !!busy} onclick={() => unstage(staged.map((f) => f.path))}>{t("commit.unstageAll")}</button>
     {/if}
   </div>
   {#if showStaged}
     <div class="files">
       {#if staged.length}
         <FileList files={staged}>{#snippet item(f)}{@render row(f, "index")}{/snippet}</FileList>
-      {:else}<div class="empty">Stage files to commit them.</div>{/if}
+      {:else}<div class="empty">{t("commit.noStaged")}</div>{/if}
     </div>
   {/if}
 
   <div class="msg">
     <div class="msg-head">
-      <label class="check"><input type="checkbox" checked={amend} onchange={toggleAmend} /> Amend previous commit</label>
+      <label class="check"><input type="checkbox" checked={amend} onchange={toggleAmend} /> {t("commit.amendPrevious")}</label>
       <span class="spacer"></span>
-      <button class="mini" disabled={!staged.length || !!aiBusy} onclick={aiReview} title="Ask AI to review the staged changes"
-        >{aiBusy === "review" ? "Reviewing…" : "AI review"}</button
+      <button class="mini" disabled={!staged.length || !!aiBusy} onclick={aiReview} title={t("commit.reviewTip")}
+        >{aiBusy === "review" ? t("common.reviewing") : t("common.aiReview")}</button
       >
     </div>
     <div class="box">
       <div class="sumline">
-        <input bind:value={summary} placeholder="Commit summary" maxlength="200" />
+        <input bind:value={summary} placeholder={t("commit.summary")} maxlength="200" />
         <span class="left" class:over={summary.length > 72}>{72 - summary.length}</span>
-        <button class="ai" disabled={!staged.length || !!aiBusy} onclick={aiMessage} title="Write the message with AI from the staged changes"
+        <button class="ai" disabled={!staged.length || !!aiBusy} onclick={aiMessage} title={t("commit.aiTip")}
           >{aiBusy === "message" ? "…" : "AI"}</button
         >
       </div>
-      <textarea bind:value={body} rows="4" placeholder="Description"></textarea>
+      <textarea bind:value={body} rows="4" placeholder={t("common.description")}></textarea>
     </div>
     {#if aiNote}<div class="note">{aiNote}</div>{/if}
     {#if review}<div class="pad"><AiFindings {review} onclose={() => (review = null)} /></div>{/if}
-    {#if conflicted}<div class="warn">Resolve the conflicts before committing.</div>{/if}
+    {#if conflicted}<div class="warn">{t("commit.resolveFirst")}</div>{/if}
     <div class="actions">
       <button class="commit" disabled={!canCommit} onclick={() => commit(false)}>
-        {#if busy === "Commit" || busy === "Amend"}Committing…
-        {:else if amend}Amend previous commit
-        {:else if !staged.length}Stage changes to commit
-        {:else}Commit changes{branch ? ` to ${branch}` : ""}{/if}
+        {#if app.committing[path]}{t("commit.committing")}
+        {:else if amend}{t("commit.amendPrevious")}
+        {:else if !staged.length}{t("commit.stageFirst")}
+        {:else}{branch ? t("commit.commitTo", { branch }) : t("commit.commitChanges")}{/if}
       </button>
-      <button disabled={!canCommit} onclick={() => commit(true)} title="Commit, then push the branch">& Push</button>
+      <button disabled={!canCommit} onclick={() => commit(true)} title={t("commit.pushTip")}>{t("commit.andPush")}</button>
     </div>
   </div>
 </div>
@@ -378,7 +376,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .branch {
+  .summary-line :global(strong) {
+    font-weight: inherit;
     padding: 1px 7px;
     border-radius: 5px;
     background: color-mix(in srgb, var(--accent) 30%, transparent);

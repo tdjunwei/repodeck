@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, backendText } from "./i18n/index.svelte";
   let { diff, loading = false }: { diff: string | null; loading?: boolean } = $props();
 
   interface Line {
@@ -24,13 +25,15 @@
       } else if (!inHunk || raw.startsWith("diff --git")) {
         inHunk = false;
         if (/^(diff --git|index |--- |\+\+\+ |new file|deleted file|similarity|rename )/.test(raw)) continue;
-        if (raw.trim()) out.push({ kind: "meta", text: raw, oldNo: null, newNo: null });
+        if (raw.trim()) out.push({ kind: "meta", text: backendText(raw), oldNo: null, newNo: null });
       } else if (raw.startsWith("+")) {
         out.push({ kind: "add", text: raw.slice(1), oldNo: null, newNo: n++ });
       } else if (raw.startsWith("-")) {
         out.push({ kind: "del", text: raw.slice(1), oldNo: o++, newNo: null });
       } else if (raw.startsWith("\\")) {
-        out.push({ kind: "meta", text: raw, oldNo: null, newNo: null });
+        out.push({ kind: "meta", text: backendText(raw), oldNo: null, newNo: null });
+      } else if (raw.startsWith("…")) {
+        out.push({ kind: "meta", text: backendText(raw), oldNo: null, newNo: null }); // the backend's note that it stopped there
       } else {
         out.push({ kind: "ctx", text: raw.slice(1), oldNo: o++, newNo: n++ });
       }
@@ -41,11 +44,11 @@
 
 <div class="diff">
   {#if loading}
-    <div class="note">Loading diff…</div>
+    <div class="note">{t("diff.loading")}</div>
   {:else if diff === null}
-    <div class="note">Select a file to see its changes.</div>
+    <div class="note">{t("diff.select")}</div>
   {:else if !lines.length}
-    <div class="note">No textual changes (binary file or mode change only).</div>
+    <div class="note">{t("diff.none")}</div>
   {:else}
     <table>
       <tbody>

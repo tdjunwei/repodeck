@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { t, backendText } from "./i18n/index.svelte";
+  import Rich from "./Rich.svelte";
+  import { ask } from "./dialog";
   // SSH key of one connected account (GitHub / GitLab): generate, use an existing one, add it to the account.
-  import { ask, open } from "@tauri-apps/plugin-dialog";
+  import { open } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { api, errorText, type Connection, type SshInfo } from "./api";
   import { app } from "./store.svelte";
@@ -43,7 +46,7 @@
     note = null;
     try {
       const r = await api.sshAddToAccount(conn.id, title);
-      note = r.message;
+      note = backendText(r.message);
       if (!r.added) {
         await navigator.clipboard.writeText(r.publicKey).catch(() => {});
         await openUrl(r.manualUrl);
@@ -65,8 +68,8 @@
     const p = await open({
       multiple: false,
       defaultPath: undefined,
-      filters: kind === "public" ? [{ name: "Public key", extensions: ["pub"] }] : undefined,
-      title: kind === "public" ? "Choose the public SSH key (.pub)" : "Choose the private SSH key",
+      filters: kind === "public" ? [{ name: t("ssh.publicKey"), extensions: ["pub"] }] : undefined,
+      title: kind === "public" ? t("ssh.choosePublic") : t("ssh.choosePrivate"),
     });
     if (typeof p !== "string") return;
     await act("browse", () => api.sshUse(conn.id, toSlash(p), "", terminal && !isDefault));
@@ -74,58 +77,56 @@
   }
 
   async function remove() {
-    if (!(await ask(`Stop using this SSH key for ${conn.username}? The key files stay in place.`, { title: "RepoDeck" }))) return;
+    if (!(await ask(t("ssh.askStop", { user: conn.username })))) return;
     await act("remove", () => api.sshRemove(conn.id));
   }
 
   async function copy() {
     if (info?.publicKey) {
       await navigator.clipboard.writeText(info.publicKey);
-      note = "Public key copied.";
+      note = t("ssh.copied");
     }
   }
 </script>
 
 <div class="ssh">
   <div class="line">
-    <span class="label">SSH key</span>
+    <span class="label">{t("ssh.title")}</span>
     {#if info?.key}
-      <span class="fp" title={info.key}>{info.fingerprint ?? "(unreadable)"}</span>
+      <span class="fp" title={info.key}>{info.fingerprint ?? t("ssh.unreadable")}</span>
       <span class="spacer"></span>
-      <button class="mini" onclick={copy} disabled={!!busy}>Copy public key</button>
-      <button class="mini" onclick={addToAccount} disabled={!!busy}>{busy === "add" ? "Adding…" : `Add key to ${service}`}</button>
-      <button class="mini" onclick={() => (openPanel = !openPanel)} disabled={!!busy}>Change</button>
-      <button class="mini danger" onclick={remove} disabled={!!busy}>Remove</button>
+      <button class="mini" onclick={copy} disabled={!!busy}>{t("ssh.copy")}</button>
+      <button class="mini" onclick={addToAccount} disabled={!!busy}>{busy === "add" ? t("ssh.adding") : t("ssh.addTo", { service })}</button>
+      <button class="mini" onclick={() => (openPanel = !openPanel)} disabled={!!busy}>{t("ssh.change")}</button>
+      <button class="mini danger" onclick={remove} disabled={!!busy}>{t("common.remove")}</button>
     {:else}
-      <span class="muted">none — SSH remotes use your normal SSH setup</span>
+      <span class="muted">{t("ssh.none")}</span>
       <span class="spacer"></span>
-      <button class="mini" onclick={() => (openPanel = !openPanel)}>Set up SSH…</button>
+      <button class="mini" onclick={() => (openPanel = !openPanel)}>{t("ssh.setUp")}</button>
     {/if}
   </div>
   {#if info?.key}
-    <div class="path" title={info.key}>{info.key}{info.terminal ? " · Terminal git in this profile uses it too" : ""}</div>
+    <div class="path" title={info.key}>{info.key}{info.terminal ? ` · ${t("ssh.terminalToo")}` : ""}</div>
   {/if}
   {#if openPanel}
     <div class="panel">
       <label class="field">
-        <span>Generate a new key</span>
-        <input bind:value={title} placeholder="(optional) a title for the new key" />
+        <span>{t("ssh.generate")}</span>
+        <input bind:value={title} placeholder={t("ssh.titlePlaceholder")} />
       </label>
-      <button class="gen" onclick={generate} disabled={!!busy}>{busy === "generate" ? "Generating…" : `Generate SSH key and add to ${service}`}</button>
-      <div class="or">or use a key you already have</div>
+      <button class="gen" onclick={generate} disabled={!!busy}>{busy === "generate" ? t("ssh.generating") : t("ssh.generateAndAdd", { service })}</button>
+      <div class="or">{t("ssh.or")}</div>
       <div class="row">
-        <button class="browse" onclick={() => browse("private")} disabled={!!busy}>Browse for <strong>private</strong> key</button>
-        <button class="browse" onclick={() => browse("public")} disabled={!!busy}>Browse for <strong>public</strong> key</button>
+        <button class="browse" onclick={() => browse("private")} disabled={!!busy}><Rich k="ssh.browsePrivate" /></button>
+        <button class="browse" onclick={() => browse("public")} disabled={!!busy}><Rich k="ssh.browsePublic" /></button>
       </div>
       {#if !isDefault}
         <label class="check"
-          ><input type="checkbox" bind:checked={terminal} /> Also use it for Terminal git in this profile's folders
-          <em>(core.sshCommand in the profile's gitconfig; ~/.ssh/config is not touched)</em></label
+          ><input type="checkbox" bind:checked={terminal} /> <span><Rich k="ssh.alsoTerminal" /></span></label
         >
       {/if}
       <div class="muted small">
-        New keys are ed25519 without a passphrase, saved in ~/.ssh as repodeck_{conn.host}_{conn.username}. Keys with a
-        passphrase can't be used by RepoDeck.
+        {t("ssh.newKeys", { file: `repodeck_${conn.host}_${conn.username}` })}
       </div>
     </div>
   {/if}
@@ -220,10 +221,6 @@
   }
   .check input {
     margin: 0;
-  }
-  em {
-    font-style: normal;
-    color: var(--muted);
   }
   .muted {
     color: var(--muted);

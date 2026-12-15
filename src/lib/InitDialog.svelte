@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
+  import Rich from "./Rich.svelte";
+  import { profileName } from "./names";
   import CloseButton from "./CloseButton.svelte";
   import { toSlash } from "./platform";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -23,14 +26,14 @@
 
   async function create() {
     if (name.includes("/")) {
-      error = "Use a folder name without slashes; pick the parent folder above.";
+      error = t("init.noSlash");
       return;
     }
     busy = true;
     error = null;
     try {
       const path = await api.initRepo(dest);
-      app.toast("success", `Created repository ${name}`);
+      app.toast("success", t("init.done", { name }));
       onclose();
       await app.addRepo(path);
     } catch (e) {
@@ -46,35 +49,34 @@
 <div class="overlay" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && !busy && onclose()}>
   <div class="dialog">
     <div class="top">
-      <h2>New repository</h2>
+      <h2>{t("init.title")}</h2>
       <CloseButton onclick={onclose} disabled={busy} />
     </div>
     <label class="field">
-      <span>Parent folder</span>
+      <span>{t("init.parent")}</span>
       <div class="row">
         <input bind:value={parent} placeholder="/path/to/folder" />
-        <button onclick={browse}>Browse…</button>
+        <button onclick={browse}>{t("common.browse")}</button>
       </div>
     </label>
     <label class="field">
-      <span>Name</span>
+      <span>{t("init.name")}</span>
       <input bind:value={name} placeholder="my-project" />
     </label>
     {#if dest}
       <div class="preview">
-        <div><Icon name="folder" /> <code>{dest}</code> <span class="muted">· branch main</span></div>
+        <div><Icon name="folder" /> <code>{dest}</code> <span class="muted">· {t("init.branch")}</span></div>
         {#if profile}
           <div class="muted">
-            Commits here will use <strong>{profile.label}</strong> ({profile.userName ?? "?"} &lt;{profile.userEmail ??
-              "?"}&gt;)
+            <Rich k="common.commitsHere" args={{ profile: profileName(profile), name: profile.userName ?? "?", email: profile.userEmail ?? "?" }} />
           </div>
         {/if}
       </div>
     {/if}
     {#if error}<div class="error">{error}</div>{/if}
     <div class="actions">
-      <button onclick={onclose} disabled={busy}>Cancel</button>
-      <button class="primary" onclick={create} disabled={busy || !dest}>{busy ? "Creating…" : "Create"}</button>
+      <button onclick={onclose} disabled={busy}>{t("common.cancel")}</button>
+      <button class="primary" onclick={create} disabled={busy || !dest}>{busy ? t("common.creating") : t("common.create")}</button>
     </div>
   </div>
 </div>

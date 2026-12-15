@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, backendText } from "./i18n/index.svelte";
   // A commit's message in the detail pane; click it (or the pencil) to change it.
   import { api, errorText, type AiSent } from "./api";
   import { app } from "./store.svelte";
@@ -37,7 +38,7 @@
     api.rewordInfo(path, sha).then((i) => sha === openFor && (info = i));
   });
 
-  // long messages show folded with "Show more"; a new commit starts folded again
+  // long messages show folded with t("message.more"); a new commit starts folded again
   let expanded = $state(false);
   let clipped = $state(false);
   let subjectEl = $state<HTMLElement | null>(null);
@@ -64,7 +65,7 @@
     try {
       await api.rewordCommit(path, sha, full);
       editing = false;
-      app.toast("success", "Commit message changed");
+      app.toast("success", t("message.changed"));
       ondone();
     } catch (e) {
       error = errorText(e);
@@ -92,41 +93,41 @@
 </script>
 
 {#if !editing}
-  <button class="view" onclick={() => (editing = true)} title="Click to edit the commit message">
+  <button class="view" onclick={() => (editing = true)} title={t("message.editTip")}>
     <span class="subject" class:folded={!expanded} bind:this={subjectEl}>{subject}</span>
     <span class="pen" aria-hidden="true">✎</span>
   </button>
   {#if rest}<pre class="body-text" class:folded={!expanded} class:fade={!expanded && clipped} bind:this={bodyEl}>{rest}</pre>{/if}
   {#if clipped || expanded}
-    <button class="link more" onclick={() => (expanded = !expanded)}>{expanded ? "Show less" : "Show more"}</button>
+    <button class="link more" onclick={() => (expanded = !expanded)}>{expanded ? t("message.less") : t("message.more")}</button>
   {/if}
 {:else}
   <div class="edit">
     <div class="line">
-      <input bind:value={summary} placeholder="Summary" />
+      <input bind:value={summary} placeholder={t("message.summary")} />
       <span class="count" class:over={summary.length > 72}>{72 - summary.length}</span>
-      <button class="ai" onclick={ai} disabled={!!busy} title="Rewrite the message with AI from this commit's changes"
+      <button class="ai" onclick={ai} disabled={!!busy} title={t("message.aiTip")}
         >{busy === "ai" ? "…" : "AI"}</button
       >
     </div>
-    <textarea bind:value={body} rows="4" placeholder="Description"></textarea>
+    <textarea bind:value={body} rows="4" placeholder={t("common.description")}></textarea>
     {#if aiSent}<div class="note">{sentNote(aiSent)}</div>{/if}
     {#if info?.blocked}
-      <div class="warn">{info.blocked}</div>
+      <div class="warn">{backendText(info.blocked)}</div>
     {:else if info}
       <div class="note">
         {info.after
-          ? `Changing this message rebuilds the ${info.after} commit${info.after === 1 ? "" : "s"} after it (same files and authors).`
-          : "This is the latest commit; staged changes stay staged."}
-        {#if info.pushed}<span class="warn"> It's already pushed: you'll need to force push.</span>{/if}
+          ? t("message.rebuilds", { n: info.after })
+          : t("message.latest")}
+        {#if info.pushed}<span class="warn">{" "}{t("message.pushed")}</span>{/if}
       </div>
     {/if}
     {#if error}<div class="error">{error}</div>{/if}
     <div class="buttons">
       <button class="update" onclick={save} disabled={!!busy || !summary.trim() || !!info?.blocked}
-        >{busy === "save" ? "Updating…" : "Update message"}</button
+        >{busy === "save" ? t("message.updating") : t("message.update")}</button
       >
-      <button class="cancel" onclick={() => (editing = false)} disabled={busy === "save"}>Cancel</button>
+      <button class="cancel" onclick={() => (editing = false)} disabled={busy === "save"}>{t("common.cancel")}</button>
     </div>
   </div>
 {/if}

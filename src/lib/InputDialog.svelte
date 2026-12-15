@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
   import { untrack } from "svelte";
   let {
     title,
     placeholder = "",
     optional = false,
     value = "",
-    confirmLabel = "OK",
+    confirmLabel = t("common.ok"),
     onsubmit,
     oncancel,
   }: {
@@ -35,7 +36,7 @@
     <div class="title">{title}</div>
     <input bind:this={input} bind:value={text} {placeholder} onkeydown={(e) => e.key === "Escape" && oncancel()} />
     <div class="actions">
-      <button type="button" onclick={oncancel}>Cancel</button>
+      <button type="button" onclick={oncancel}>{t("common.cancel")}</button>
       <button type="submit" class="primary" disabled={!text.trim() && !optional}>{confirmLabel}</button>
     </div>
   </form>

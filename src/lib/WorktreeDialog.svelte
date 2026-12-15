@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
   // A new worktree: a second working folder of the same repo, on its own branch.
   import { open } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
@@ -18,7 +19,7 @@
   let existing = $state(untrack(() => branches.find((b) => b !== initialBase) ?? branches[0] ?? ""));
   let base = $state(untrack(() => initialBase));
   // a commit (from the graph's menu) is offered alongside the branches
-  const baseLabel = (b: string) => (/^[0-9a-f]{40}$/.test(b) ? `commit ${b.slice(0, 7)}` : b);
+  const baseLabel = (b: string) => (/^[0-9a-f]{40}$/.test(b) ? t("newTree.commit", { sha: b.slice(0, 7) }) : b);
   const bases = $derived(branches.includes(initialBase) ? branches : [initialBase, ...branches]);
   let folder = $state("");
   let folderEdited = $state(false);
@@ -60,35 +61,35 @@
 
 <div class="overlay" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && !busy && onclose()}>
   <div class="dialog">
-    <h2>New worktree</h2>
-    <p class="muted">A second folder of {repoName} checked out on another branch, so you (or an agent) can work there without touching this one.</p>
+    <h2>{t("newTree.title")}</h2>
+    <p class="muted">{t("newTree.intro", { repo: repoName })}</p>
     <div class="seg">
-      <button class:on={mode === "new"} onclick={() => (mode = "new")}>New branch</button>
-      <button class:on={mode === "existing"} onclick={() => (mode = "existing")}>Existing branch</button>
+      <button class:on={mode === "new"} onclick={() => (mode = "new")}>{t("newTree.newBranch")}</button>
+      <button class:on={mode === "existing"} onclick={() => (mode = "existing")}>{t("newTree.existing")}</button>
     </div>
     {#if mode === "new"}
       <div class="row">
-        <label class="field grow"><span>Branch name</span><input bind:value={name} placeholder="feature/my-task" /></label>
-        <label class="field"><span>from</span>
+        <label class="field grow"><span>{t("newTree.branchName")}</span><input bind:value={name} placeholder="feature/my-task" /></label>
+        <label class="field"><span>{t("newTree.from")}</span>
           <select bind:value={base}>{#each bases as b (b)}<option value={b}>{baseLabel(b)}</option>{/each}</select></label
         >
       </div>
     {:else}
-      <label class="field"><span>Branch</span>
+      <label class="field"><span>{t("newTree.branch")}</span>
         <select bind:value={existing}>{#each branches as b (b)}<option value={b}>{b}</option>{/each}</select></label
       >
     {/if}
     <label class="field">
-      <span>Folder</span>
+      <span>{t("newTree.folder")}</span>
       <div class="row">
         <input class="grow" bind:value={folder} oninput={() => (folderEdited = true)} />
-        <button onclick={browse}>Browse…</button>
+        <button onclick={browse}>{t("common.browse")}</button>
       </div>
     </label>
     {#if error}<div class="error">{error}</div>{/if}
     <div class="actions">
-      <button onclick={onclose} disabled={busy}>Cancel</button>
-      <button class="primary" onclick={create} disabled={busy || !branch || !folder.trim()}>{busy ? "Creating…" : "Create worktree"}</button>
+      <button onclick={onclose} disabled={busy}>{t("common.cancel")}</button>
+      <button class="primary" onclick={create} disabled={busy || !branch || !folder.trim()}>{busy ? t("common.creating") : t("newTree.create")}</button>
     </div>
   </div>
 </div>

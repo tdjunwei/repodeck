@@ -1,4 +1,6 @@
+import { t, backendText } from "./i18n/index.svelte";
 import { invoke as call } from "@tauri-apps/api/core";
+import type { LanguageSetting, Locale } from "./i18n/locale";
 
 // A repo that brings its own programs isn't touched before the user trusts it
 // (trust.rs). When that stops something the user just asked for, ask them and,
@@ -17,7 +19,7 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
     const path = args?.path ?? args?.dir;
     if (e !== `${UNTRUSTED}:act` || typeof path !== "string" || !askTrust) throw e;
     if (await askTrust(path)) return call<T>(cmd, args);
-    throw "Nothing was done: this repo isn't trusted.";
+    throw t("errors.notTrusted");
   }
 }
 
@@ -43,6 +45,8 @@ export interface Settings {
   aiOffProfiles: string[];
   uiScale: number;
   experimental: boolean;
+  /** The app's language, or the system's. */
+  language: LanguageSetting;
 }
 
 export interface RemoteRepo {
@@ -466,6 +470,8 @@ export const api = {
   listProfiles: () => invoke<Profile[]>("list_profiles"),
   saveProfile: (input: ProfileInput) => invoke<Profile>("save_profile", { input }),
   deleteProfile: (id: string) => invoke<void>("delete_profile", { id }),
+  /** The macOS menu bar in the app's language (nothing elsewhere). */
+  menuLanguage: (language: Locale) => call<void>("menu_language", { language }),
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
   scanRepos: (roots: string[], depth: number) => invoke<string[]>("scan_repos", { roots, depth }),
@@ -493,9 +499,10 @@ export const api = {
   openIn: (app: "vscode" | "terminal" | "finder", path: string) => invoke<void>("open_in", { app, path }),
 };
 
+/** What went wrong, for the screen. To find out which error it is, look at the error itself: this is translated. */
 export function errorText(e: unknown): string {
-  if (typeof e === "string" && isUntrusted(e)) return "This repo brings its own programs and isn't trusted yet.";
-  if (typeof e === "string") return e;
+  if (typeof e === "string" && isUntrusted(e)) return t("errors.untrusted");
+  if (typeof e === "string") return backendText(e);
   if (e instanceof Error) return e.message;
   return JSON.stringify(e);
 }
@@ -503,12 +510,12 @@ export function errorText(e: unknown): string {
 export function relativeTime(epochSeconds: number | null): string {
   if (!epochSeconds) return "";
   const diff = Date.now() / 1000 - epochSeconds;
-  if (diff < 60) return "now";
-  if (diff < 3600) return `${Math.floor(diff / 60)}m`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
-  if (diff < 86400 * 30) return `${Math.floor(diff / 86400)}d`;
-  if (diff < 86400 * 365) return `${Math.floor(diff / (86400 * 30))}mo`;
-  return `${Math.floor(diff / (86400 * 365))}y`;
+  if (diff < 60) return t("time.now");
+  if (diff < 3600) return t("time.minutes", { n: Math.floor(diff / 60) });
+  if (diff < 86400) return t("time.hours", { n: Math.floor(diff / 3600) });
+  if (diff < 86400 * 30) return t("time.days", { n: Math.floor(diff / 86400) });
+  if (diff < 86400 * 365) return t("time.months", { n: Math.floor(diff / (86400 * 30)) });
+  return t("time.years", { n: Math.floor(diff / (86400 * 365)) });
 }
 
 export function formatDate(epochSeconds: number): string {

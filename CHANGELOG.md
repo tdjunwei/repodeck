@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- RepoDeck speaks English, Simplified Chinese, Traditional Chinese, Japanese and Korean: the window, the
+  macOS menu bar, the questions it asks and its own error messages. It follows the system's language;
+  pick another under Settings → Folders → Language, and it changes at once. What git says, commit
+  messages, branch names and AI text stay as they are.
+
+### Fixed
+- The settings fit a low window: they scroll instead of running off the screen.
+
 ## 0.4.5 — 2026-12-15
 
 ### Added

@@ -4,10 +4,12 @@
 </script>
 
 <script lang="ts">
+  import { t } from "./i18n/index.svelte";
+  import { ask } from "./dialog";
   import { tick, untrack } from "svelte";
   import { authorsOf, emptyFilter, isActive, matcher, type HistoryFilter } from "./historyFilter";
-  import { fileManagerName } from "./platform";
-  import { ask, save } from "@tauri-apps/plugin-dialog";
+  import { fileManagerName, operationName, profileName } from "./names";
+  import { save } from "@tauri-apps/plugin-dialog";
   import {
     api,
     changeCount,
@@ -49,6 +51,7 @@
   import { fileRows } from "./fileTree";
   import type { Release, Stash, Tag } from "./api";
   import { stashAction } from "./stashActions";
+  import { nounOf, siteOf } from "./site.svelte";
 
   let props: { path: string } = $props();
   // This view belongs to one repo for its whole life (the page makes a new one per
@@ -101,15 +104,15 @@
 
   function stashNow() {
     input = {
-      title: "Stash your changes",
-      placeholder: "What were you working on? (optional)",
-      confirm: "Stash",
+      title: t("repo.stashTitle"),
+      placeholder: t("repo.stashPlaceholder"),
+      confirm: t("action.stash"),
       optional: true,
       submit: async (msg) => {
         input = null;
         try {
           await api.stashPush(path, msg, true);
-          app.toast("success", "Changes stashed");
+          app.toast("success", t("repo.stashed"));
         } catch (e) {
           app.toast("error", errorText(e));
         } finally {
@@ -125,7 +128,7 @@
       const [latest] = await api.stashList(path);
       if (!latest) return;
       await api.stashApply(path, latest.sha, true);
-      app.toast("success", "Stash popped");
+      app.toast("success", t("stash.popped"));
     } catch (e) {
       app.toast("error", errorText(e));
     } finally {
@@ -140,16 +143,13 @@
 
   async function revertCommit(sha: string, subject: string) {
     const pushed = await api.commitPushed(path, sha).catch(() => false);
-    const ok = await ask(
-      `Revert "${subject}"? This adds a new commit that undoes it${pushed ? "; the original stays in the history (it's already pushed)" : ""}.`,
-      { title: "RepoDeck", kind: "warning" },
-    );
+    const ok = await ask(t(pushed ? "repo.askRevertPushed" : "repo.askRevert", { subject }), { kind: "warning" });
     if (!ok) return;
     try {
       await api.revertCommit(path, sha);
-      app.toast("success", `Reverted ${sha.slice(0, 7)}`);
+      app.toast("success", t("repo.reverted", { sha: sha.slice(0, 7) }));
     } catch (e) {
-      app.toast("error", `Revert stopped\n${errorText(e)}`);
+      app.toast("error", t("repo.revertStopped", { error: errorText(e) }));
     } finally {
       await app.refreshOne(path);
       app.version++;
@@ -167,12 +167,12 @@
       jiraShown = null;
     });
   });
-  function jumpToTag(t: Tag): boolean {
-    if (!graph?.rows.some((r) => r.commit.sha === t.sha)) {
-      app.toast("info", `${t.name} is older than the ${graph?.rows.length ?? 0} commits loaded. Raise "Commits loaded in the graph" in Settings.`);
+  function jumpToTag(tag: Tag): boolean {
+    if (!graph?.rows.some((r) => r.commit.sha === tag.sha)) {
+      app.toast("info", t("repo.tagTooOld", { tag: tag.name, n: graph?.rows.length ?? 0 }));
       return false;
     }
-    scrollToSha(t.sha);
+    scrollToSha(tag.sha);
     return true;
   }
   function tagOf(name: string): Tag | undefined {
@@ -484,9 +484,9 @@
   }
 
   function labelTitle(g: RefGroup): string {
-    if (g.tag) return `tag ${g.label}`;
+    if (g.tag) return t("repo.tagTip", { name: g.label });
     const names = [g.local, ...g.remotes].filter(Boolean).join("\n");
-    return g.isHead ? names : `${names}\nDouble-click: checkout`;
+    return g.isHead ? names : `${names}\n${t("repo.dblclickTip")}`;
   }
 
   /** Double-click a branch (panel row or graph label): check it out. */
@@ -494,7 +494,7 @@
     if (!ref || switching || (!ref.remote && ref.name === head)) return;
     switching = refKey(ref);
     try {
-      await app.run(path, `Checkout ${ref.name}`, "checkout", [ref.name, ref.remote ? "remote" : "local"]);
+      await app.run(path, t("action.checkout", { name: ref.name }), "checkout", [ref.name, ref.remote ? "remote" : "local"]);
     } finally {
       switching = null;
     }
@@ -532,12 +532,12 @@
 
   function labelsMenu(e: MouseEvent, labels: RefGroup[], sha: string) {
     e.stopPropagation();
-    const items: MenuItem[] = [{ header: "Refs on this commit" }];
+    const items: MenuItem[] = [{ header: t("repo.refsHere") }];
     for (const g of labels) {
       const ref = refForLabel(g, sha);
       items.push({
         label: g.tag ? `🏷 ${g.label}` : [g.local, ...g.remotes].filter(Boolean).join("  ·  "),
-        hint: g.isHead ? "checked out" : ref ? "checkout" : "",
+        hint: g.isHead ? t("repo.checkedOut") : ref ? t("repo.checkoutHint") : "",
         disabled: !ref || g.isHead,
         run: () => checkoutRef(ref),
       });
@@ -587,11 +587,11 @@
     const match = (b: Branch) => !q || b.name.toLowerCase().includes(q);
     const local = branches.filter((b) => !b.remote && match(b));
     const lk = `br:${path}:local`;
-    const out = [{ key: lk, title: "Local", count: local.length, items: tree(local, lk, "") }];
+    const out = [{ key: lk, local: true, title: t("repo.local"), count: local.length, items: tree(local, lk, "") }];
     for (const [remote, list] of remoteGroups) {
       const l = list.filter(match);
       const rk = `br:${path}:remote:${remote}`;
-      out.push({ key: rk, title: remote, count: l.length, items: tree(l, rk, remote + "/") });
+      out.push({ key: rk, local: false, title: remote, count: l.length, items: tree(l, rk, remote + "/") });
     }
     return out;
   });
@@ -636,9 +636,9 @@
     drag = null;
     hoverTarget = null;
     if (!d?.active) return;
-    const t = dropTargetAt(e.clientX, e.clientY);
-    if (!t) return;
-    const specs = t.branch ? dropOnBranch(d.ref, t.branch, { head }) : dropOnCommit(d.ref, t.sha!, { head });
+    const at = dropTargetAt(e.clientX, e.clientY);
+    if (!at) return;
+    const specs = at.branch ? dropOnBranch(d.ref, at.branch, { head, noun: nounOf(siteOf(path)) }) : dropOnCommit(d.ref, at.sha!, { head });
     if (specs.length) menu = { x: e.clientX, y: e.clientY, items: specs.map(toMenuItem) };
   }
 
@@ -657,10 +657,10 @@
   }
 
   async function runSpec(s: ActionSpec) {
-    if (s.confirm && !(await ask(s.confirm, { title: "RepoDeck", kind: "warning" }))) return;
+    if (s.confirm && !(await ask(s.confirm, { kind: "warning" }))) return;
     const op = s.op!;
     if (op.kind === "checkout") {
-      await app.run(path, `Checkout ${op.name}`, "checkout", [op.name, "local"]);
+      await app.run(path, t("action.checkout", { name: op.name }), "checkout", [op.name, "local"]);
     } else if (op.kind === "pr") {
       openNewPull(op.base, op.head);
     } else {
@@ -671,9 +671,9 @@
   async function copyBranchName(name: string) {
     try {
       await navigator.clipboard.writeText(name);
-      app.toast("success", `Copied ${name}`);
+      app.toast("success", t("common.copied", { what: name }));
     } catch (e) {
-      app.toast("error", `Couldn't copy ${name}\n${errorText(e)}`);
+      app.toast("error", t("repo.cantCopy", { name, error: errorText(e) }));
     }
   }
 
@@ -692,39 +692,39 @@
     const isHead = !ref.remote && ref.name === head;
     if (!isHead) {
       items.push({
-        label: ref.remote ? `Checkout ${ref.name} (tracking)` : `Checkout ${ref.name}`,
-        hint: "or double-click",
+        label: ref.remote ? t("repo.checkoutTracking", { name: ref.name }) : t("action.checkout", { name: ref.name }),
+        hint: t("repo.orDblclick"),
         run: () => checkoutRef(ref),
       });
     }
     if (isHead) {
       items.push(
-        { label: "Pull", run: () => app.pull(path) },
-        { label: "Push", run: () => app.push(path) },
+        { label: t("action.pull"), run: () => app.pull(path) },
+        { label: t("action.push"), run: () => app.push(path) },
       );
-      if (status?.branch.behind) items.push({ label: "Force push…", danger: true, run: () => app.openDiverged(path, "push") });
+      if (status?.branch.behind) items.push({ label: t("repo.forcePushMenu"), danger: true, run: () => app.openDiverged(path, "push") });
     }
     items.push({
-      label: `Create branch from ${ref.name}…`,
+      label: t("repo.branchFrom", { name: ref.name }),
       run: () => newBranch(ref.name),
     });
     const remote = ref.remote ? ref.name : ref.upstream;
     if (remote) {
       items.push({
-        label: `Create pull request from ${ref.name}…`,
+        label: t("repo.pullFrom", { noun: nounOf(siteOf(path)), name: ref.name }),
         run: () => openNewPull(defaultBase(), remote),
       });
     }
-    items.push({ separator: true }, { label: "Copy branch name", hint: "⌘C / Ctrl+C", run: () => copyBranchName(ref.name) });
+    items.push({ separator: true }, { label: t("repo.copyBranch"), hint: "⌘C / Ctrl+C", run: () => copyBranchName(ref.name) });
     if (!ref.remote && !isHead) {
       items.push({
-        label: `Delete ${ref.name}`,
+        label: t("action.delete", { name: ref.name }),
         danger: true,
         run: async () => {
-          if (!(await ask(`Delete local branch ${ref.name}?`, { title: "RepoDeck", kind: "warning" }))) return;
-          const ok = await app.run(path, `Delete ${ref.name}`, "deleteBranch", [ref.name, "safe"]);
-          if (!ok && (await ask(`${ref.name} is not fully merged. Delete it anyway?`, { title: "RepoDeck", kind: "warning" }))) {
-            await app.run(path, `Force delete ${ref.name}`, "deleteBranch", [ref.name, "force"]);
+          if (!(await ask(t("repo.askDelete", { name: ref.name }), { kind: "warning" }))) return;
+          const ok = await app.run(path, t("action.delete", { name: ref.name }), "deleteBranch", [ref.name, "safe"]);
+          if (!ok && (await ask(t("repo.askForceDelete", { name: ref.name }), { kind: "warning" }))) {
+            await app.run(path, t("action.forceDelete", { name: ref.name }), "deleteBranch", [ref.name, "force"]);
           }
         },
       });
@@ -737,37 +737,34 @@
     const c = row.commit;
     const sha = c.sha;
     const short = sha.slice(0, 7);
-    const noHead = head ? undefined : "no branch checked out";
+    const noHead = head ? undefined : t("repo.noBranch");
     const r: Ref | null = head ? { name: head, remote: false, sha: status?.branch.oid ?? "", upstream: status?.branch.upstream ?? null } : null;
     const resets = r ? dropOnCommit(r, sha, { head }).filter((s) => !s.header && !s.separator).map(toMenuItem) : [];
     const items: MenuItem[] = [
-      { label: "Checkout this commit", hint: "detached", run: () => app.run(path, `Checkout ${short}`, "checkoutCommit", [sha]) },
+      { label: t("repo.checkoutCommit"), hint: t("common.detached"), run: () => app.run(path, t("action.checkout", { name: short }), "checkoutCommit", [sha]) },
       { separator: true },
-      { label: "Create worktree from this commit…", run: () => (newWorktree = sha) },
+      { label: t("repo.treeFromCommit"), run: () => (newWorktree = sha) },
       { separator: true },
-      { label: "Create branch here…", run: () => newBranch(sha) },
+      { label: t("repo.branchHere"), run: () => newBranch(sha) },
       {
-        label: "Cherry pick commit",
-        hint: noHead ?? (head ? `onto ${head}` : ""),
+        label: t("repo.cherryPickMenu"),
+        hint: noHead ?? (head ? t("repo.onto", { name: head }) : ""),
         disabled: !head || sha === status?.branch.oid,
-        run: () => app.run(path, `Cherry-pick ${short}`, "cherryPick", [sha]),
+        run: () => app.run(path, t("action.cherryPick", { name: short }), "cherryPick", [sha]),
       },
       {
-        label: head ? `Rebase ${head} onto this commit` : "Rebase onto this commit",
+        label: head ? t("repo.rebaseOnto", { name: head }) : t("repo.rebaseOntoNoHead"),
         hint: noHead,
         disabled: !head || sha === status?.branch.oid,
         run: async () => {
-          const ok = await ask(`Rebase ${head} onto ${short}? Its commits after the common base are replayed on top of ${short}; pushed commits would need a force push.`, {
-            title: "RepoDeck",
-            kind: "warning",
-          });
-          if (ok) app.run(path, `Rebase ${head}`, "rebase", [head!, sha]);
+          const ok = await ask(t("repo.askRebase", { name: head!, sha: short }), { kind: "warning" });
+          if (ok) app.run(path, t("action.rebase", { name: head! }), "rebase", [head!, sha]);
         },
       },
-      { label: head ? `Reset ${head} to this commit` : "Reset to this commit", hint: noHead, disabled: !head, children: resets },
-      { label: "Revert commit…", run: () => revertCommit(sha, c.subject) },
+      { label: head ? t("repo.resetTo", { name: head }) : t("repo.resetToNoHead"), hint: noHead, disabled: !head, children: resets },
+      { label: t("repo.revertMenu"), run: () => revertCommit(sha, c.subject) },
       {
-        label: "Edit commit message",
+        label: t("repo.editMessage"),
         run: () => {
           selected = sha;
           // after the detail pane has switched to this commit
@@ -775,13 +772,13 @@
         },
       },
       { separator: true },
-      { label: "Copy commit SHA", run: () => copySha(sha) },
-      { label: "Copy commit message", run: () => navigator.clipboard.writeText(c.subject) },
-      { label: "Copy link to this commit on origin", run: () => copyLink(sha) },
-      { label: "Save as patch…", run: () => savePatch(sha, c.subject) },
+      { label: t("repo.copySha"), run: () => copySha(sha) },
+      { label: t("repo.copyMessage"), run: () => navigator.clipboard.writeText(c.subject) },
+      { label: t("repo.copyLink"), run: () => copyLink(sha) },
+      { label: t("repo.savePatchMenu"), run: () => savePatch(sha, c.subject) },
       { separator: true },
-      { label: "Create tag here…", run: () => newTag(sha, false) },
-      { label: "Create annotated tag here…", run: () => newTag(sha, true) },
+      { label: t("repo.tagHere"), run: () => newTag(sha, false) },
+      { label: t("repo.annotatedTagHere"), run: () => newTag(sha, true) },
     ];
     menu = { x: e.clientX, y: e.clientY, items };
   }
@@ -790,7 +787,7 @@
     try {
       const url = await api.commitUrl(path, sha);
       await navigator.clipboard.writeText(url);
-      app.toast("success", "Copied the commit's link");
+      app.toast("success", t("repo.copiedLink"));
     } catch (err) {
       app.toast("error", errorText(err));
     }
@@ -798,11 +795,11 @@
 
   async function savePatch(sha: string, subject: string) {
     const name = `${sha.slice(0, 7)}-${subject.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "commit"}.patch`;
-    const dest = await save({ title: "Save patch", defaultPath: name, filters: [{ name: "Patch", extensions: ["patch"] }] });
+    const dest = await save({ title: t("repo.savePatch"), defaultPath: name, filters: [{ name: t("repo.patch"), extensions: ["patch"] }] });
     if (!dest) return;
     try {
       await api.savePatch(path, sha, dest);
-      app.toast("success", `Saved ${dest.split(/[\\/]/).pop()}`);
+      app.toast("success", t("repo.saved", { file: dest.split(/[\\/]/).pop() ?? dest }));
     } catch (err) {
       app.toast("error", errorText(err));
     }
@@ -811,22 +808,22 @@
   function newTag(sha: string, annotated: boolean) {
     const short = sha.slice(0, 7);
     input = {
-      title: `New ${annotated ? "annotated " : ""}tag at ${short}`,
+      title: t(annotated ? "repo.newAnnotatedTag" : "repo.newTag", { sha: short }),
       placeholder: "v1.2.0",
-      confirm: annotated ? "Next" : "Create tag",
+      confirm: annotated ? t("repo.next") : t("repo.createTag"),
       submit: (name) => {
         if (!annotated) {
           input = null;
-          app.run(path, `Tag ${name}`, "createTag", [name, sha]);
+          app.run(path, t("action.tag", { name }), "createTag", [name, sha]);
           return;
         }
         input = {
-          title: `Message for tag ${name}`,
-          placeholder: "Release notes or a short description",
-          confirm: "Create tag",
+          title: t("repo.tagMessage", { name }),
+          placeholder: t("repo.tagMessagePlaceholder"),
+          confirm: t("repo.createTag"),
           submit: (msg) => {
             input = null;
-            app.run(path, `Tag ${name}`, "createTag", [name, sha, msg]);
+            app.run(path, t("action.tag", { name }), "createTag", [name, sha, msg]);
           },
         };
       },
@@ -835,18 +832,18 @@
 
   async function copySha(sha: string) {
     await navigator.clipboard.writeText(sha);
-    app.toast("success", `Copied ${sha.slice(0, 10)}`);
+    app.toast("success", t("common.copied", { what: sha.slice(0, 10) }));
   }
 
   function newBranch(at: string, name = "") {
     input = {
-      title: `New branch from ${at.length === 40 ? at.slice(0, 7) : at}`,
+      title: t("repo.newBranchFrom", { name: at.length === 40 ? at.slice(0, 7) : at }),
       placeholder: "feature/my-branch",
       value: name,
-      confirm: "Create & checkout",
+      confirm: t("repo.createCheckout"),
       submit: (name) => {
         input = null;
-        app.run(path, `Create ${name}`, "createBranch", [name, at, "checkout"]);
+        app.run(path, t("action.create", { name }), "createBranch", [name, at, "checkout"]);
       },
     };
   }
@@ -957,12 +954,12 @@
     ondblclick={() => !b.isHead && checkoutRef(ref)}
     oncontextmenu={(e) => branchMenu(e, ref)}
     onkeydown={(e) => onBranchKey(e, b)}
-    title={`${b.name}\nClick: jump · Double-click: checkout · Drag onto another branch: merge / rebase / …`}
+    title={`${b.name}\n${t("repo.branchTip")}`}
   >
     {#if b.isHead}<span class="here" aria-hidden="true"></span>{/if}
     <span class="bname">{b.name.slice(prefix.length)}</span>
-    {#if b.isHead}<span class="here-tag">current</span>{/if}
-    {#if b.track}<span class="track">{b.track.replace(/[[\]]/g, "").replace("ahead ", "↑").replace("behind ", "↓")}</span>{/if}
+    {#if b.isHead}<span class="here-tag">{t("repo.current")}</span>{/if}
+    {#if b.track}<span class="track">{b.track.replace(/[[\]]/g, "").replace("ahead ", "↑").replace("behind ", "↓").replace("gone", t("repo.gone"))}</span>{/if}
   </div>
 {/snippet}
 
@@ -979,9 +976,9 @@
       <button
         class="pick-account"
         onclick={() => app.openSettings("profiles", app.profileOf(path)?.id)}
-        title="Several accounts are connected for this host. Choose one in this repo's profile, or RepoDeck uses your system git credentials."
+        title={t("repo.chooseAccountTip")}
       >
-        ⚠ Choose a {identity.pushHost} account
+        ⚠ {t("repo.chooseAccount", { host: identity.pushHost })}
       </button>
     {/if}
     {#if identity}
@@ -991,51 +988,51 @@
           const prof = app.profileOf(path);
           app.openSettings("profiles", prof?.id, prof ? undefined : (app.statuses[path]?.profile ?? undefined));
         }}
-        title={`Click to edit this profile\nCommits as ${identity.name} <${identity.email}>\nfrom ${identity.source ?? "?"}${identity.pushAccount ? `\nPushes to ${identity.pushHost} as ${identity.pushAccount}` : ""}\n\nSet per folder by includeIf in ~/.gitconfig`}
+        title={`${t("repo.identityTip", { name: identity.name ?? "?", email: identity.email ?? "?", file: identity.source ?? "?" })}${identity.pushAccount ? `\n${t("repo.identityPush", { host: identity.pushHost ?? "?", user: identity.pushAccount })}` : ""}\n\n${t("repo.identityWhy")}`}
       >
         <span class="avatar">{(identity.name ?? "?").slice(0, 1).toUpperCase()}</span>
         <div class="id-text">
-          <div class="id-name">{identity.name ?? "no user.name"}{#if identity.pushAccount}<span class="muted">{" · "}@{identity.pushAccount}</span>{/if}</div>
+          <div class="id-name">{identity.name ?? t("repo.noUserName")}{#if identity.pushAccount}<span class="muted">{" · "}@{identity.pushAccount}</span>{/if}</div>
           <div class="id-src">{identity.source ?? ""}</div>
         </div>
       </button>
     {/if}
     <div class="actions" bind:clientWidth={actionsW}>
-      <button onclick={() => app.run(path, "Fetch", "fetch")} disabled={!!busy} title="Fetch"><Icon name="fetch" /> <span class="lbl">Fetch</span></button>
-      <button onclick={() => app.pull(path)} disabled={!!busy || !head} title="Pull">
-        <Icon name="pull" /> <span class="lbl">Pull</span>{#if status?.branch.behind}<span class="badge info">{status.branch.behind}</span>{/if}
+      <button onclick={() => app.run(path, t("action.fetch"), "fetch")} disabled={!!busy} title={t("action.fetch")}><Icon name="fetch" /> <span class="lbl">{t("action.fetch")}</span></button>
+      <button onclick={() => app.pull(path)} disabled={!!busy || !head} title={t("action.pull")}>
+        <Icon name="pull" /> <span class="lbl">{t("action.pull")}</span>{#if status?.branch.behind}<span class="badge info">{status.branch.behind}</span>{/if}
       </button>
-      <button onclick={() => app.push(path)} disabled={!!busy || !head} title="Push">
-        <Icon name="push" /> <span class="lbl">Push</span>{#if status?.branch.ahead}<span class="badge good">{status.branch.ahead}</span>{/if}
+      <button onclick={() => app.push(path)} disabled={!!busy || !head} title={t("action.push")}>
+        <Icon name="push" /> <span class="lbl">{t("action.push")}</span>{#if status?.branch.ahead}<span class="badge good">{status.branch.ahead}</span>{/if}
       </button>
-      <button onclick={() => newBranch(head ?? "HEAD")} disabled={!!busy} title="New branch"><Icon name="branch" /> <span class="lbl">Branch</span></button>
-      <button onclick={stashNow} disabled={!!busy || !wipCount} title="Put your uncommitted changes aside (new files too)"
-        ><Icon name="stash" /> <span class="lbl">Stash</span></button
+      <button onclick={() => newBranch(head ?? "HEAD")} disabled={!!busy} title={t("repo.newBranch")}><Icon name="branch" /> <span class="lbl">{t("repo.branchButton")}</span></button>
+      <button onclick={stashNow} disabled={!!busy || !wipCount} title={t("repo.stashTip")}
+        ><Icon name="stash" /> <span class="lbl">{t("action.stash")}</span></button
       >
-      <button onclick={popNow} disabled={!!busy || !stashCount} title="Bring back the latest stash and delete it"
-        ><Icon name="pop" /> <span class="lbl">Pop</span></button
+      <button onclick={popNow} disabled={!!busy || !stashCount} title={t("repo.popTip")}
+        ><Icon name="pop" /> <span class="lbl">{t("repo.pop")}</span></button
       >
-      <button onclick={openFind} class:on={findOpen} title="Search the history: message, author, SHA, dates (⌘F / Ctrl+F)"
-        ><Icon name="search" /> <span class="lbl">Search</span></button
+      <button onclick={openFind} class:on={findOpen} title={t("repo.searchTip")}
+        ><Icon name="search" /> <span class="lbl">{t("repo.search")}</span></button
       >
       <span class="divider"></span>
-      <button onclick={() => api.openIn("vscode", path)} title="Open in VS Code"><Icon name="code" /> <span class="lbl">VS Code</span></button>
-      <button onclick={() => api.openIn("terminal", path)} title="Open in Terminal"><Icon name="terminal" /> <span class="lbl">Terminal</span></button>
-      <button onclick={() => api.openIn("finder", path)} title={`Show in ${fileManagerName}`}><Icon name="open" /> <span class="lbl">{fileManagerName}</span></button>
+      <button onclick={() => api.openIn("vscode", path)} title={t("common.openVscode")}><Icon name="code" /> <span class="lbl">VS Code</span></button>
+      <button onclick={() => api.openIn("terminal", path)} title={t("common.openTerminal")}><Icon name="terminal" /> <span class="lbl">{t("repo.terminal")}</span></button>
+      <button onclick={() => api.openIn("finder", path)} title={t("common.showIn", { app: fileManagerName() })}><Icon name="open" /> <span class="lbl">{fileManagerName()}</span></button>
     </div>
     {#if busy}<div class="busy">{busy}…</div>{/if}
   </header>
 
   {#if status?.operation}
     <div class="banner">
-      <strong>{status.operation} in progress</strong>
-      {#if status.conflicted}— {status.conflicted} conflicted file{status.conflicted === 1 ? "" : "s"}: fix {status.conflicted === 1 ? "it" : "them"} in your editor, click Mark resolved, then continue.{:else}— no conflicts left.{/if}
+      <strong>{t("repo.inProgress", { what: operationName(status.operation) })}</strong>
+      {status.conflicted ? t("repo.conflicts", { n: status.conflicted }) : t("repo.noConflictsLeft")}
       <span class="spacer"></span>
       <button
         disabled={!!busy || !!status.conflicted}
-        title={status.conflicted ? "Mark the conflicted files resolved first" : undefined}
-        onclick={() => app.run(path, `Continue ${status!.operation}`, "continue", [status!.operation!])}>Continue</button>
-      <button class="danger" disabled={!!busy} onclick={() => app.run(path, `Abort ${status!.operation}`, "abort", [status!.operation!])}>Abort</button>
+        title={status.conflicted ? t("repo.resolveFirst") : undefined}
+        onclick={() => app.run(path, t("action.continue", { what: operationName(status!.operation!) }), "continue", [status!.operation!])}>{t("repo.continue")}</button>
+      <button class="danger" disabled={!!busy} onclick={() => app.run(path, t("action.abort", { what: operationName(status!.operation!) }), "abort", [status!.operation!])}>{t("repo.abort")}</button>
     </div>
   {/if}
 
@@ -1044,23 +1041,23 @@
     {#if !selectedFile}
       <nav class="branches" style="width:{ui.layout.branchesW}px">
         <div class="b-tools">
-          <input class="b-filter" placeholder="Filter branches…" bind:value={branchFilter} />
+          <input class="b-filter" placeholder={t("repo.filterBranches")} bind:value={branchFilter} />
           {#if branchFilter.trim()}
             <button
               class="link to-history"
-              title="Search commit messages, authors and SHAs for this text"
+              title={t("repo.searchHistoryTip")}
               onclick={() => {
                 find.text = branchFilter.trim();
                 openFind();
-              }}><Icon name="search" size={12} /> Search history for “{branchFilter.trim()}”</button
+              }}><Icon name="search" size={12} /> {t("repo.searchHistoryFor", { text: branchFilter.trim() })}</button
             >
           {/if}
           <div class="b-fold">
-            <button class="mini" title="Expand all sections" onclick={() => ui.setAll(branchKeys, false)}
-              ><Icon name="expand" /> <span class="lbl">Expand</span></button
+            <button class="mini" title={t("repo.expandTip")} onclick={() => ui.setAll(branchKeys, false)}
+              ><Icon name="expand" /> <span class="lbl">{t("common.expand")}</span></button
             >
-            <button class="mini" title="Collapse all sections" onclick={() => ui.setAll(branchKeys, true)}
-              ><Icon name="collapse" /> <span class="lbl">Collapse</span></button
+            <button class="mini" title={t("repo.collapseTip")} onclick={() => ui.setAll(branchKeys, true)}
+              ><Icon name="collapse" /> <span class="lbl">{t("common.collapse")}</span></button
             >
           </div>
         </div>
@@ -1069,7 +1066,7 @@
             {@const closed = ui.isCollapsed(sec.key) && !branchFilter}
             <button class="section" class:open={!closed} onclick={() => ui.toggle(sec.key)}>
               <span class="caret" class:open={!closed}><Icon name="chevron" size={13} /></span>
-              {#if sec.title === "Local"}<Icon name="laptop" />{:else}<Icon name="cloud" />{/if}
+              {#if sec.local}<Icon name="laptop" />{:else}<Icon name="cloud" />{/if}
               <span class="sname">{sec.title}</span>
               <span class="count">{sec.count}</span>
             </button>
@@ -1158,10 +1155,10 @@
           <span class="diff-path" title={selectedFile.path}>{selectedFile.path}</span>
           <span class="muted small">{fileIndex + 1} / {fileList.length}</span>
           <span class="spacer"></span>
-          <button onclick={() => stepFile(-1)} disabled={fileIndex <= 0} title="Previous file">‹</button>
-          <button onclick={() => stepFile(1)} disabled={fileIndex >= fileList.length - 1} title="Next file">›</button>
-          <button onclick={() => api.openIn("vscode", path + "/" + selectedFile!.path)} title="Open file in VS Code">VS Code</button>
-          <button onclick={closeDiff} title="Back to the graph (Esc)">✕</button>
+          <button onclick={() => stepFile(-1)} disabled={fileIndex <= 0} title={t("repo.previousFile")}>‹</button>
+          <button onclick={() => stepFile(1)} disabled={fileIndex >= fileList.length - 1} title={t("repo.nextFile")}>›</button>
+          <button onclick={() => api.openIn("vscode", path + "/" + selectedFile!.path)} title={t("repo.openFileVscode")}>VS Code</button>
+          <button onclick={closeDiff} title={t("repo.backToGraph")}>✕</button>
         </div>
         <div class="diff-body"><DiffView {diff} loading={diffLoading} /></div>
       </div>
@@ -1177,40 +1174,40 @@
             bind:this={findInput}
             bind:value={find.text}
             onkeydown={findKey}
-            placeholder="Message, author or SHA"
-            aria-label="Search the history"
+            placeholder={t("repo.findPlaceholder")}
+            aria-label={t("repo.searchHistory")}
           />
-          <select bind:value={find.author} aria-label="Author" class="f-author">
-            <option value="">All authors</option>
+          <select bind:value={find.author} aria-label={t("repo.author")} class="f-author">
+            <option value="">{t("repo.allAuthors")}</option>
             {#each authors as a (a.email)}<option value={a.email}>{a.name} ({a.count})</option>{/each}
           </select>
-          <label class="f-date">From <input type="date" bind:value={find.since} max={find.until || undefined} /></label>
-          <label class="f-date">To <input type="date" bind:value={find.until} min={find.since || undefined} /></label>
-          <label class="f-only"><input type="checkbox" bind:checked={onlyMatches} /> Only matches</label>
-          <span class="f-count">{filtering ? (matches.length ? `${matchPos >= 0 ? matchPos + 1 : "–"} / ${matches.length}` : "No matches") : ""}</span>
-          <button class="mini" onclick={() => stepMatch(-1)} disabled={!matches.length} title="Previous match (Shift+Enter)">‹</button>
-          <button class="mini" onclick={() => stepMatch(1)} disabled={!matches.length} title="Next match (Enter)">›</button>
-          <button class="mini" onclick={closeFind} title="Close search (Esc)">✕</button>
+          <label class="f-date">{t("repo.since")} <input type="date" bind:value={find.since} max={find.until || undefined} /></label>
+          <label class="f-date">{t("repo.until")} <input type="date" bind:value={find.until} min={find.since || undefined} /></label>
+          <label class="f-only"><input type="checkbox" bind:checked={onlyMatches} /> {t("repo.onlyMatches")}</label>
+          <span class="f-count">{filtering ? (matches.length ? `${matchPos >= 0 ? matchPos + 1 : "–"} / ${matches.length}` : t("repo.noMatches")) : ""}</span>
+          <button class="mini" onclick={() => stepMatch(-1)} disabled={!matches.length} title={t("repo.previousMatch")}>‹</button>
+          <button class="mini" onclick={() => stepMatch(1)} disabled={!matches.length} title={t("repo.nextMatch")}>›</button>
+          <button class="mini" onclick={closeFind} title={t("repo.closeSearch")}>✕</button>
         </div>
         {#if filtering && graph?.truncated}
-          <div class="f-note">Searching the latest {graph.rows.length} commits. Raise "Commits loaded in the graph" in Settings to search further back.</div>
+          <div class="f-note">{t("repo.searchLimit", { n: graph.rows.length })}</div>
         {/if}
       {/if}
       <div class="graph-head" bind:this={headEl}>
         <div class="gh-inner" style="min-width:{contentMin}px">
-        <span class="c-refs" style="width:{ui.layout.refsW}px">Branch / Tag</span>
+        <span class="c-refs" style="width:{ui.layout.refsW}px">{t("repo.colRefs")}</span>
         <Splitter value={ui.layout.refsW} min={80} max={520} onchange={(v) => (ui.layout.refsW = v)} />
-        <span class="c-graph" style="width:{graphCol}px">Graph</span>
+        <span class="c-graph" style="width:{graphCol}px">{t("repo.colGraph")}</span>
         <Splitter value={graphCol} min={48} max={700} onchange={(v) => (ui.layout.graphW = v)} />
-        <span class="c-msg">Commit message</span>
-        <span class="c-author">Author</span>
-        <span class="c-date">Date</span>
+        <span class="c-msg">{t("repo.colMessage")}</span>
+        <span class="c-author">{t("repo.author")}</span>
+        <span class="c-date">{t("repo.colDate")}</span>
       </div>
       </div>
       {#if loadError}
         <div class="note error">{loadError}</div>
       {:else if loading && !graph}
-        <div class="note late">Loading history…</div>
+        <div class="note late">{t("repo.loadingHistory")}</div>
       {/if}
       <div
         class="graph"
@@ -1249,7 +1246,7 @@
                     <circle cx={x(graph?.rows[0]?.col ?? 0)} cy={ROW / 2} r="6" class="wip-dot" />
                   </svg>
                 </span>
-                <span class="c-msg"><em>// WIP</em> &nbsp;<span class="muted">{wipCount} changed file(s)</span></span>
+                <span class="c-msg"><em>// WIP</em> &nbsp;<span class="muted">{t("repo.wipFiles", { n: wipCount })}</span></span>
                 <span class="c-author"></span>
                 <span class="c-date"></span>
               </div>
@@ -1340,7 +1337,7 @@
           {/each}
         </div>
         {#if graph?.truncated}
-          <div class="note">Showing the latest {graph.rows.length} commits.</div>
+          <div class="note">{t("repo.showingLatest", { n: graph.rows.length })}</div>
         {/if}
       </div>
     </div>
@@ -1350,16 +1347,16 @@
     <aside class="detail" style="width:{ui.layout.detailW}px">
       {#if selected !== "WIP" && wipCount > 0}
         <div class="wip-bar">
-          <span>{wipCount} file change{wipCount === 1 ? "" : "s"} in working directory</span>
-          <button onclick={() => (selected = "WIP")}>View changes</button>
+          <span>{t("repo.wipBar", { n: wipCount })}</span>
+          <button onclick={() => (selected = "WIP")}>{t("repo.viewChanges")}</button>
         </div>
       {/if}
       {#if releaseShown}
         {@const rel = releaseShown}
-        {@const t = tagOf(rel.tag)}
+        {@const tag = tagOf(rel.tag)}
         <ReleaseDetail
           release={rel}
-          onjump={t ? () => jumpToTag(t) : undefined}
+          onjump={tag ? () => jumpToTag(tag) : undefined}
           onclose={() => (releaseShown = null)}
         />
       {:else if jiraShown}
@@ -1389,20 +1386,20 @@
           {#if stashShown}
             {@const st = stashShown}
             <div class="stash-head">
-              <span class="stash-tag"><Icon name="stash" size={13} /> Stash</span>
+              <span class="stash-tag"><Icon name="stash" size={13} /> {t("action.stash")}</span>
               <code class="muted small">{st.name}</code>
               <span class="muted small">{relativeTime(st.time)}</span>
             </div>
             <div class="stash-msg">{st.message}</div>
             <div class="stash-actions">
               <button class="primary" disabled={!!busy} onclick={async () => (await stashAction(path, st, "pop")) && (selected = wipCount ? "WIP" : null)}
-                >Pop</button
+                >{t("repo.pop")}</button
               >
-              <button disabled={!!busy} onclick={() => stashAction(path, st, "apply")} title="Apply the changes and keep the stash">Apply</button>
+              <button disabled={!!busy} onclick={() => stashAction(path, st, "apply")} title={t("repo.applyTip")}>{t("repo.apply")}</button>
               <span class="spacer"></span>
-              <button class="danger" disabled={!!busy} onclick={async () => (await stashAction(path, st, "drop")) && (selected = null)}>Delete</button>
+              <button class="danger" disabled={!!busy} onclick={async () => (await stashAction(path, st, "drop")) && (selected = null)}>{t("repo.deleteStash")}</button>
             </div>
-            <div class="muted small">Pop puts these changes back in your working directory and deletes the stash; Apply keeps it.</div>
+            <div class="muted small">{t("repo.popHelp")}</div>
           {:else}
           <CommitMessage
             {path}
@@ -1419,11 +1416,11 @@
             <Avatar name={detail.author} email={detail.email} picture={pictureOf(detail.email)} size={36} />
             <div>
               <div><strong>{detail.author}</strong> <span class="muted small">{detail.email}</span></div>
-              <div class="muted small">authored {formatDate(detail.time)}</div>
+              <div class="muted small">{t("repo.authored", { date: formatDate(detail.time) })}</div>
             </div>
           </div>
           <div class="small">
-            <button class="sha" onclick={() => copySha(detail!.sha)} title="Copy the full SHA ({detail.sha})">
+            <button class="sha" onclick={() => copySha(detail!.sha)} title={t("repo.copyFullSha", { sha: detail.sha })}>
               <code>{detail.sha.slice(0, 10)}</code><Icon name="copy" size={13} />
             </button>
             {#each detail.parents as p (p)}
@@ -1432,7 +1429,7 @@
           </div>
         </div>
         <div class="files-head">
-          <span class="fh-title">{detail.files.length} changed file{detail.files.length === 1 ? "" : "s"}</span>
+          <span class="fh-title">{t("repo.wipFiles", { n: detail.files.length })}</span>
           {#if detail.files.length}<FileViewControls />{/if}
         </div>
         <div class="files">
@@ -1449,10 +1446,10 @@
               </button>
             {/snippet}
           </FileList>
-          {#if !detail.files.length}<div class="note">No file changes.</div>{/if}
+          {#if !detail.files.length}<div class="note">{t("repo.noFileChanges")}</div>{/if}
         </div>
       {:else}
-        <div class="note">Select a commit.</div>
+        <div class="note">{t("repo.selectCommit")}</div>
       {/if}
     </aside>
   </div>
@@ -1481,7 +1478,7 @@
     onclose={() => (newWorktree = null)}
     ondone={async (dir) => {
       newWorktree = null;
-      app.toast("success", `Worktree created at ${dir}`);
+      app.toast("success", t("repo.treeCreated", { dir }));
       app.version++;
     }}
   />
