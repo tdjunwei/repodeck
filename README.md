@@ -35,6 +35,7 @@
 - **Profiles**: the right name, email and account for each folder.
 - **Agents**: see what Claude Code and Codex are doing in each worktree.
 - **Trust**: a repo's own hooks and programs don't run until you allow it.
+- **Five languages**: English, 简体中文, 繁體中文, 日本語 and 한국어.
 
 Built with Tauri 2 (Rust) and Svelte 5. Git work is done by your own `git`, so `includeIf` identities,
 Keychain credentials, LFS and (once you trust the repo) hooks behave exactly as in the terminal.
@@ -168,6 +169,7 @@ Open Settings with the gear button.
 | --- | --- | --- |
 | Folders to scan | Where RepoDeck looks for repos | chosen on first start |
 | Scan depth | How many folder levels to search (1–6) | 3 |
+| Language | Follows your system, or pick English, 简体中文, 繁體中文, 日本語 or 한국어. Changes at once; git's own output stays as it is | System |
 | Text size | Size of the text and interface (85–120%) | 100% |
 | Repo list shows | All repos, or only the current profile's | All repos |
 | Switch `gh` with the profile | Also changes the GitHub account `gh` uses in your terminal | off |
