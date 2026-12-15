@@ -18,7 +18,7 @@
   --hunk-bg: rgba(79, 163, 255, 0.1);
   --warn-bg: rgba(245, 165, 36, 0.14);
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
-  --mono: "SF Mono", Menlo, monospace;
+  --mono: "SF Mono", Menlo, Consolas, monospace;
   color-scheme: dark;
 }
 
