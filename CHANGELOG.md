@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.5 — 2026-12-15
 
 ### Added
 - When a push is refused because the remote branch has other commits, RepoDeck shows what each side has
