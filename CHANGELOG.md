@@ -2,10 +2,16 @@
 
 ## 0.4.7 — 2026-12-15
 
+### Added
+- A button to copy the code of a browser sign-in. It says so when the code couldn't be copied.
+
 ### Fixed
 - Signing in with the browser: the code goes away and the account shows as connected once you approve it.
   Before, RepoDeck kept waiting although the account was connected. When you decline, or the code runs out,
   it says so right away.
+- The browser sign-in no longer gets stuck when the code can't be copied, and one that was cancelled stops
+  asking in the background.
+- Opening another profile while a browser sign-in waits no longer connects the account to that profile.
 
 ## 0.4.6 — 2026-12-15
 

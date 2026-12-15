@@ -5,6 +5,7 @@
   import { profileName } from "./names";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { api, errorText, type Connection, type DeviceStart, type Profile, type ProviderId } from "./api";
+  import { atMost, waitForApproval } from "./signIn";
   import { app } from "./store.svelte";
   import SshKeyPanel from "./SshKeyPanel.svelte";
 
@@ -91,9 +92,12 @@
   // accounts the local CLI is signed in to, per provider (undefined: not checked yet)
   let cliLogins = $state<Record<string, string[] | undefined>>({});
   let device = $state<(DeviceStart & { provider: ProviderId; host: string; custom: boolean }) | null>(null);
-  let cancelled = false;
+  /** Counts sign-ins: whatever belongs to an earlier or cancelled one stops. */
+  let attempt = 0;
+  let copied = $state<boolean | null>(null);
 
   function start(p: ProviderInfo, mode: "browser" | "token" | "cli") {
+    cancelDevice();
     open = { id: p.id, mode };
     host = p.defaultHost;
     clientId = "";
@@ -110,12 +114,12 @@
   const byProvider = (id: ProviderId) =>
     app.connections.filter((c) => c.provider === id && c.profile === profile.id);
 
-  async function done(c: Connection) {
+  async function done(c: Connection, to = profile) {
     await app.loadConnections();
     onchange?.();
     open = null;
     device = null;
-    app.toast("success", t("accounts.connected", { user: c.username, host: c.host, profile: profileName(profile) }));
+    app.toast("success", t("accounts.connected", { user: c.username, host: c.host, profile: profileName(to) }));
   }
 
   async function connectToken(p: ProviderInfo) {
@@ -146,59 +150,62 @@
   async function startBrowser(p: ProviderInfo) {
     busy = true;
     error = null;
-    cancelled = false;
+    const mine = ++attempt;
+    // read once: another profile may be open by the time it is approved
+    const to = profile;
     try {
       const h = host.trim().toLowerCase();
       const custom = clientId.trim();
       const d = await api.deviceStart(p.id, h, custom || null);
+      if (mine !== attempt) return;
       device = { ...d, provider: p.id, host: h, custom: !!custom };
-      await navigator.clipboard.writeText(d.userCode).catch(() => {});
-      await openUrl(d.verificationUri);
-      poll();
+      finish(mine, device, to);
+      // the page takes the focus, and copying needs it; but copying may also never end
+      await atMost(1000, copyCode());
+      if (mine === attempt) await openUrl(d.verificationUri);
     } catch (e) {
-      error = errorText(e);
+      if (mine === attempt) error = errorText(e);
     } finally {
       busy = false;
     }
   }
 
-  async function poll() {
-    let wait = (device?.interval ?? 5) * 1000;
-    const deadline = Date.now() + (device?.expiresIn ?? 900) * 1000;
-    while (device && !cancelled && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, wait));
-      if (!device || cancelled) return;
-      try {
-        const r = await api.devicePoll(
-          device.provider,
-          device.host,
-          device.clientId,
-          device.deviceCode,
-          device.custom,
-          profile.id,
-        );
-        if (r.status === "done") return done(r.connection);
-        if (r.status === "slowDown") wait += 5000;
-        if (r.status === "denied") {
-          error = backendText(r.message);
-          device = null;
-          return;
-        }
-      } catch (e) {
-        error = errorText(e);
-        device = null;
+  async function copyCode() {
+    const mine = attempt;
+    copied = null;
+    let ok = true;
+    try {
+      await navigator.clipboard.writeText(device!.userCode);
+    } catch {
+      ok = false;
+    }
+    if (mine === attempt) copied = ok;
+  }
+
+  async function finish(mine: number, d: NonNullable<typeof device>, to: Profile) {
+    const current = () => mine === attempt;
+    try {
+      const r = await waitForApproval(d, () => api.devicePoll(d.provider, d.host, d.clientId, d.deviceCode, d.custom, to.id), current);
+      if (!r) return;
+      if (r.status === "done") {
+        if (current()) return await done(r.connection, to);
+        // cancelled while the approval came in: it is connected all the same
+        await app.loadConnections();
+        onchange?.();
         return;
       }
+      error = r.status === "denied" ? backendText(r.message) : t("accounts.codeExpired");
+    } catch (e) {
+      if (!current()) return;
+      error = errorText(e);
     }
-    if (device && !cancelled) {
-      error = t("accounts.codeExpired");
-      device = null;
-    }
+    device = null;
   }
 
   function cancelDevice() {
-    cancelled = true;
+    attempt++;
     device = null;
+    copied = null;
   }
 
   async function remove(c: Connection) {
@@ -282,7 +289,11 @@
             {#if device}
               <div class="device">
                 <div>{t("accounts.enterCode")}</div>
-                <div class="code">{device.userCode}</div>
+                <div class="row">
+                  <div class="code">{device.userCode}</div>
+                  <button onclick={copyCode}>{copied ? t("accounts.codeCopied") : t("accounts.copyCode")}</button>
+                </div>
+                {#if copied === false}<div class="muted small">{t("accounts.copyFailed")}</div>{/if}
                 <div class="row">
                   <button onclick={() => openUrl(device!.verificationUri)}>{t("accounts.openAgain")}</button>
                   <button onclick={cancelDevice}>{t("common.cancel")}</button>
@@ -294,7 +305,7 @@
                 <button class="primary" onclick={() => startBrowser(p)} disabled={busy}>
                   {busy ? t("accounts.starting") : t("accounts.continue")}
                 </button>
-                <button onclick={() => (open = null)}>{t("common.cancel")}</button>
+                <button onclick={() => (cancelDevice(), (open = null))}>{t("common.cancel")}</button>
               </div>
             {/if}
           {:else if open.mode === "cli"}
