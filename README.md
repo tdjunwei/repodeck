@@ -21,8 +21,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/media/repodeck-demo.mp4"><img src="docs/media/repodeck-demo.gif" alt="RepoDeck demo: open a repo, read a diff, commit, rebase by dragging a branch, view a pull request, open a profile" width="100%"></a>
-  <br><sub>Click for the full-quality video (42 seconds). The repos and people shown are made up.</sub>
+  <img src="docs/media/repodeck-demo.gif" alt="RepoDeck demo: open a repo, read a diff, commit, rebase by dragging a branch, view a pull request, open a profile" width="100%">
+  <br><sub><a href="docs/media/repodeck-demo.mp4?raw=true">Download the full-quality video</a> (42 seconds, 2.6 MB). The repos and people shown are made up.</sub>
 </p>
 
 - **Every repo in one list**, with its branch, changes, and commits ahead or behind.
