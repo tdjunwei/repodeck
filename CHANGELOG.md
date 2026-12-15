@@ -28,6 +28,8 @@
 - A crash while saving can't lose your settings: the previous ones are kept and used.
 - Continuing a cherry-pick or revert whose conflict was resolved to "no change" finishes it.
 - Saving the settings no longer unpins repos you added by hand.
+- The card shown when hovering a commit stays open when you move the pointer onto it, and a long message
+  scrolls.
 - A file that is both staged and unstaged counts as one change; diffs have no extra last line.
 - Git errors show the command without RepoDeck's internal options.
 - Reading a repo's status starts git once instead of five times when nothing in its settings changed, which
