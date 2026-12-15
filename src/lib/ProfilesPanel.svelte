@@ -58,11 +58,11 @@
     load(p);
   }
 
-  // open on the requested profile, or the one a browser sign-in waits for; when the repo's
+  // open on the requested profile, or the one that is signing in with the browser; when the repo's
   // identity is not a profile, open on nothing
   untrack(() => {
-    const byId = (id?: string) => app.profiles.find((p) => p.id === id);
-    const first = initialId ? byId(initialId) : origin ? undefined : (byId(signIn.waiting?.profile.id) ?? app.profiles[0]);
+    const byId = (id: string | null | undefined) => app.profiles.find((p) => p.id === id);
+    const first = initialId ? byId(initialId) : origin ? undefined : (byId(signIn.profileId) ?? app.profiles[0]);
     if (first) select(first);
     else selectedId = null;
   });

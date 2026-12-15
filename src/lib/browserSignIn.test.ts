@@ -43,7 +43,7 @@ describe("the browser sign-in under way", () => {
   }
   const seconds = (n: number) => vi.advanceTimersByTimeAsync(n * 1000);
   const begin = async (p = work) => {
-    signIn.begin("github", "github.com", null, p);
+    signIn.begin({ provider: "github", host: "github.com", ownClientId: null, profile: p });
     await seconds(0);
   };
 
@@ -87,6 +87,15 @@ describe("the browser sign-in under way", () => {
     expect(signIn.waiting).toBeNull();
   });
 
+  it("knows its profile from the start until the end", async () => {
+    expect(signIn.profileId).toBeNull();
+    await begin(home);
+    expect(signIn.profileId).toBe("home");
+    answer = { status: "done", connection };
+    await seconds(2);
+    expect(signIn.profileId).toBeNull();
+  });
+
   it("makes way for a new one", async () => {
     await begin(work);
     await begin(home);
@@ -99,8 +108,9 @@ describe("the browser sign-in under way", () => {
   it("opens no page when it was cancelled before the code came", async () => {
     const asked = start;
     start = async () => (await new Promise((r) => setTimeout(r, 2000)), asked());
-    signIn.begin("github", "github.com", null, work);
-    expect(signIn.starting).toBe("work");
+    signIn.begin({ provider: "github", host: "github.com", ownClientId: null, profile: work });
+    expect(signIn.startingFor("work")).toMatchObject({ provider: "github", host: "github.com" });
+    expect([signIn.startingFor("home"), signIn.profileId]).toEqual([null, "work"]);
     signIn.cancel();
     await seconds(5);
     expect([opened, polled.length, signIn.waiting, signIn.starting]).toEqual([0, 0, null, null]);

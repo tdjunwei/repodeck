@@ -4,13 +4,17 @@
 import type { Connection, DeviceStart, PollResult, Profile, ProviderId } from "./api";
 import { atMost, waitForApproval } from "./signIn";
 
-export interface Waiting extends DeviceStart {
+/** What was asked for. */
+export interface Asked {
   provider: ProviderId;
   host: string;
-  custom: boolean;
+  /** Of the server's own OAuth application, if it needs one. */
+  ownClientId: string | null;
   /** The profile the account goes to: the one that was open at the start. */
   profile: Profile;
 }
+/** The website gave a code; it has to be approved there. */
+export type Waiting = Asked & DeviceStart;
 
 /** An accounts panel on screen. */
 export interface Panel {
@@ -33,8 +37,8 @@ interface Deps {
 
 export class BrowserSignIn {
   waiting = $state<Waiting | null>(null);
-  /** The profile a code is being asked for. */
-  starting = $state<string | null>(null);
+  /** The website was asked for a code. */
+  starting = $state<Asked | null>(null);
   /** Whether the code is on the clipboard; null: not known yet. */
   copied = $state<boolean | null>(null);
   /** Counts sign-ins: whatever belongs to an earlier or cancelled one stops. */
@@ -48,6 +52,16 @@ export class BrowserSignIn {
     return this.waiting?.profile.id === profileId ? this.waiting : null;
   }
 
+  /** The one this profile is still to get a code for. */
+  startingFor(profileId: string): Asked | null {
+    return this.starting?.profile.id === profileId ? this.starting : null;
+  }
+
+  /** The profile that is signing in. */
+  get profileId(): string | null {
+    return (this.waiting ?? this.starting)?.profile.id ?? null;
+  }
+
   /** Tell a panel what happens while it is on screen; call the result when it goes. */
   watch(panel: Panel): () => void {
     this.panels.add(panel);
@@ -55,14 +69,15 @@ export class BrowserSignIn {
   }
 
   /** There is one at a time: a new one takes the place of the one before. */
-  async begin(provider: ProviderId, host: string, clientId: string | null, profile: Profile) {
+  async begin(asked: Asked) {
+    const { provider, host, ownClientId, profile } = asked;
     this.cancel();
     const mine = this.attempt;
-    this.starting = profile.id;
+    this.starting = asked;
     try {
-      const d = await this.deps.start(provider, host, clientId);
+      const d = await this.deps.start(provider, host, ownClientId);
       if (mine !== this.attempt) return;
-      const w: Waiting = { ...d, provider, host, custom: !!clientId, profile };
+      const w: Waiting = { ...asked, ...d };
       this.waiting = w;
       this.finish(mine, w);
       // the page takes the focus, and copying needs it; but copying may also never end

@@ -94,12 +94,13 @@
   let cliLogins = $state<Record<string, string[] | undefined>>({});
   // a browser sign-in of this profile; it goes on while this panel is away
   const device = $derived(signIn.of(profile.id));
-  const starting = $derived(signIn.starting === profile.id);
+  const starting = $derived(signIn.startingFor(profile.id));
   $effect(() => {
-    if (!device) return;
-    open = { id: device.provider, mode: "browser" };
-    host = device.host;
-    clientId = device.custom ? device.clientId : "";
+    const now = device ?? starting;
+    if (!now) return;
+    open = { id: now.provider, mode: "browser" };
+    host = now.host;
+    clientId = now.ownClientId ?? "";
   });
   $effect(() =>
     signIn.watch({
@@ -167,7 +168,7 @@
 
   function startBrowser(p: ProviderInfo) {
     error = null;
-    signIn.begin(p.id, host.trim().toLowerCase(), clientId.trim() || null, profile);
+    signIn.begin({ provider: p.id, host: host.trim().toLowerCase(), ownClientId: clientId.trim() || null, profile });
   }
 
   async function remove(c: Connection) {
@@ -264,7 +265,7 @@
               </div>
             {:else}
               <div class="row">
-                <button class="primary" onclick={() => startBrowser(p)} disabled={busy || starting}>
+                <button class="primary" onclick={() => startBrowser(p)} disabled={busy || !!starting}>
                   {starting ? t("accounts.starting") : t("accounts.continue")}
                 </button>
                 <button onclick={() => (cancelSignIn(), (open = null))}>{t("common.cancel")}</button>

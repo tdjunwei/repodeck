@@ -8,7 +8,7 @@ import { app } from "./store.svelte";
 
 export const signIn = new BrowserSignIn({
   start: (provider, host, clientId) => api.deviceStart(provider, host, clientId),
-  poll: (w) => api.devicePoll(w.provider, w.host, w.clientId, w.deviceCode, w.custom, w.profile.id),
+  poll: (w) => api.devicePoll(w.provider, w.host, w.clientId, w.deviceCode, !!w.ownClientId, w.profile.id),
   openPage: (url) => openUrl(url),
   copy: (text) => navigator.clipboard.writeText(text),
   added: () => Promise.all([app.loadConnections(), app.loadProfiles()]),
