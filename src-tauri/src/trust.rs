@@ -281,9 +281,18 @@ impl Trusted {
 
 fn store() -> PathBuf {
     if cfg!(test) {
-        return std::env::temp_dir().join(format!("repodeck-trust-{}", std::process::id())).join("trust.json");
+        return test_store();
     }
     crate::platform::config_dir().join("trust.json")
+}
+
+#[cfg(test)]
+fn test_store() -> PathBuf {
+    crate::profiles::testutil::scratch().join("trust/trust.json")
+}
+#[cfg(not(test))]
+fn test_store() -> PathBuf {
+    unreachable!("only tests keep their own list")
 }
 
 static STORE: Mutex<()> = Mutex::new(());

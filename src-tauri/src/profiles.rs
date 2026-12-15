@@ -430,13 +430,55 @@ pub(crate) mod testutil {
 
     static N: AtomicUsize = AtomicUsize::new(0);
 
+    /// This run's folder for everything the tests write. Removed when the run
+    /// ends; one left behind by a run that was killed goes the next time.
+    pub fn scratch() -> PathBuf {
+        static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        ROOT.get_or_init(|| {
+            sweep(&std::env::temp_dir(), std::time::Duration::from_secs(3600));
+            let dir = std::env::temp_dir().join(format!("repodeck-test-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            unsafe extern "C" {
+                fn atexit(f: extern "C" fn()) -> std::ffi::c_int;
+            }
+            extern "C" fn clean() {
+                let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("repodeck-test-{}", std::process::id())));
+            }
+            unsafe { atexit(clean) };
+            dir
+        })
+        .clone()
+    }
+
+    fn sweep(temp: &Path, older_than: std::time::Duration) {
+        for e in std::fs::read_dir(temp).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let ours = ["repodeck-test-", "repodeck-trust-"].iter().any(|p| name.strip_prefix(p).is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit())));
+            let old = e.metadata().is_ok_and(|m| m.is_dir() && m.modified().is_ok_and(|t| t.elapsed().is_ok_and(|a| a > older_than)));
+            if ours && old {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+
+    #[test]
+    fn only_old_test_folders_are_swept() {
+        let t = home();
+        for d in ["repodeck-test-12-3", "repodeck-trust-9", "repodeck-testing", "someone-elses"] {
+            std::fs::create_dir_all(t.join(d)).unwrap();
+        }
+        sweep(&t, std::time::Duration::from_secs(60));
+        assert!(t.join("repodeck-test-12-3").exists(), "another run may be using it");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        sweep(&t, std::time::Duration::ZERO);
+        assert!(!t.join("repodeck-test-12-3").exists() && !t.join("repodeck-trust-9").exists());
+        assert!(t.join("repodeck-testing").exists() && t.join("someone-elses").exists());
+    }
+
     /// A fresh fake HOME with an empty `.gitconfig`.
     pub fn home() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "repodeck-test-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::SeqCst)
-        ));
+        let dir = scratch().join(N.fetch_add(1, Ordering::SeqCst).to_string());
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(".gitconfig"), "").unwrap();

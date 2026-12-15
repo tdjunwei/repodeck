@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- The card shown when hovering a commit opens again when you move from one commit to the next (since 0.4.5
+  it only did after leaving the list).
+  Near the window's right edge it now opens beside the pointer instead of under it.
+
 ## 0.4.5 — 2026-12-15
 
 ### Added

@@ -59,7 +59,8 @@
 
   const refs = $derived(commit.refs.map((r) => r.replace(/^HEAD -> /, "").replace(/^tag: /, "")).filter((r) => r !== "origin/HEAD"));
   // keep the whole card inside the window: below the row, or above it when there's no room
-  const left = $derived(Math.max(8, Math.min(anchor.x + 14, window.innerWidth - w - 8)));
+  // right of the pointer, or left of it: never under it, or moving on to the next commit would land on the card
+  const left = $derived(anchor.x + 14 + w + 8 <= window.innerWidth ? anchor.x + 14 : Math.max(8, anchor.x - w - 14));
   const top = $derived(anchor.bottom + h + 8 > window.innerHeight ? Math.max(8, anchor.top - h - 6) : anchor.bottom + 6);
 </script>
 

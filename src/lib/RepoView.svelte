@@ -47,6 +47,7 @@
   import FileList from "./FileList.svelte";
   import FileViewControls from "./FileViewControls.svelte";
   import { fileRows } from "./fileTree";
+  import { HoverIntent } from "./hoverIntent";
   import type { Release, Stash, Tag } from "./api";
   import { stashAction } from "./stashActions";
 
@@ -401,32 +402,18 @@
 
   // hovering a commit for a moment shows its full message in a floating card
   let hoverCard = $state<{ row: GraphRow; anchor: { x: number; top: number; bottom: number } } | null>(null);
-  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
-  let hoverCloseTimer: ReturnType<typeof setTimeout> | undefined;
+  const hover = new HoverIntent(() => (hoverCard = null));
+  $effect(() => () => hover.end());
   function hoverStart(e: PointerEvent, row: GraphRow) {
-    clearTimeout(hoverTimer);
-    // back from the card to its own row: leave the card where it is
-    if (hoverCard?.row.commit.sha === row.commit.sha) return hoverKeep();
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const x = e.clientX;
-    hoverTimer = setTimeout(() => {
-      if (!menu && !drag?.active) hoverCard = { row, anchor: { x, top: r.top, bottom: r.bottom } };
-    }, 450);
+    hover.enter(row.commit.sha, () => {
+      if (menu || drag?.active) return false;
+      hoverCard = { row, anchor: { x, top: r.top, bottom: r.bottom } };
+      return true;
+    });
   }
-  /** Left the row or the card: close after a moment, so the pointer can reach the card to scroll it. */
-  function hoverLeave() {
-    clearTimeout(hoverTimer);
-    clearTimeout(hoverCloseTimer);
-    hoverCloseTimer = setTimeout(hoverEnd, 300);
-  }
-  function hoverKeep() {
-    clearTimeout(hoverCloseTimer);
-  }
-  function hoverEnd() {
-    clearTimeout(hoverTimer);
-    clearTimeout(hoverCloseTimer);
-    hoverCard = null;
-  }
+  const hoverEnd = () => hover.end();
 
   function rowAt(i: number): GraphRow | "WIP" | undefined {
     if (showWip) return i === 0 ? "WIP" : shownRows[i - 1];
@@ -1268,7 +1255,7 @@
                 tabindex="-1"
                 onclick={() => (selected = c.sha)}
                 onpointerenter={(e) => hoverStart(e, row)}
-                onpointerleave={hoverLeave}
+                onpointerleave={() => hover.leave()}
                 onpointerdown={hoverEnd}
                 oncontextmenu={(e) => (hoverEnd(), commitMenu(e, row))}
                 onkeydown={() => {}}
@@ -1468,8 +1455,8 @@
     commit={hoverCard.row.commit}
     anchor={hoverCard.anchor}
     picture={pictureOf(hoverCard.row.commit.email)}
-    onenter={hoverKeep}
-    onleave={hoverLeave}
+    onenter={() => hover.keep()}
+    onleave={() => hover.leave()}
   />
 {/if}
 

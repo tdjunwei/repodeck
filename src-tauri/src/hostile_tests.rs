@@ -343,7 +343,7 @@ fn an_address_to_clone_is_never_a_command() {
 fn a_huge_new_file_is_not_read() {
     let b = Bait::new();
     let f = std::fs::File::create(b.dir.join("log.txt")).unwrap();
-    f.set_len(3 << 30).unwrap(); // takes no space on disk
+    f.set_len(21 << 20).unwrap(); // just over the limit: Windows really takes the space
     let t = std::time::Instant::now();
     assert!(crate::repo::worktree_file_diff(&b.path(), "log.txt", true).unwrap().contains("too large"));
     assert!(t.elapsed().as_secs() < 20);
