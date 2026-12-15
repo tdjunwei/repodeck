@@ -105,7 +105,8 @@ describe("the backend's messages", () => {
       .replace(/\{\{|\}\}/g, (m) => m[0]);
   const rust = Object.entries(sources)
     .filter(([f]) => !f.endsWith("hostile_tests.rs"))
-    .map(([, s]) => s.split("#[cfg(test)]\nmod tests")[0]);
+    // git checks the sources out with \r\n on Windows
+    .map(([, s]) => s.replace(/\r\n/g, "\n").split("#[cfg(test)]\nmod tests")[0]);
   const literals = new Set(rust.flatMap((s) => [...s.matchAll(token)].flatMap((m) => (m[1] === undefined ? [] : [blank(unescape(m[1])).trim()]))));
   const backend = keys.filter((k) => k.startsWith("backend."));
 
