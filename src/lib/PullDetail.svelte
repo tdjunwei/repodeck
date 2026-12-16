@@ -6,6 +6,7 @@
   import { api, errorText, type PullDetail } from "./api";
   import { app } from "./store.svelte";
   import Avatar from "./Avatar.svelte";
+  import Markdown from "./Markdown.svelte";
   import AiFindings from "./AiFindings.svelte";
   import { reviewComment } from "./aiFormat";
   import type { AiReview } from "./api";
@@ -133,11 +134,12 @@
 </script>
 
 <div class="pr">
+  <div class="page">
   <div class="top">
     <span class="muted small">{cap(nounOf(site))} {ref}</span>
     <span class="spacer"></span>
     {#if pr}<button class="mini" onclick={() => openUrl(pr!.summary.url)}>{t("common.openOn", { site: site.name })}</button>{/if}
-    <button class="mini" onclick={onclose} title={t("common.backToCommit")}>✕</button>
+    <button class="mini" onclick={onclose} title={t("repo.backToGraph")}>✕</button>
   </div>
 
   {#if error}
@@ -162,9 +164,13 @@
       </div>
     </div>
 
-    {#if pr.state === "open"}
-      <div class="actions">
+    <div class="actions">
+      {#if pr.state === "open"}
         <button onclick={checkout} disabled={!!busy}>{busy === "checkout" ? t("pull.checkingOut") : t("pull.checkout")}</button>
+      {/if}
+      <button onclick={aiReview} disabled={!!busy}>{busy === "review" ? t("common.reviewing") : t("common.aiReview")}</button>
+      {#if review}<button onclick={postReview} disabled={!!busy}>{t("pull.post")}</button>{/if}
+      {#if pr.state === "open"}
         <span class="spacer"></span>
         <select bind:value={method} disabled={!!busy}>
           {#each pr.mergeMethods as m (m)}<option value={m}>{methodLabel(m)}</option>{/each}
@@ -173,7 +179,9 @@
           >{busy === "merge" ? t("pull.merging") : t("pull.merge")}</button
         >
         <button class="danger" onclick={close} disabled={!!busy}>{t("pull.close")}</button>
-      </div>
+      {/if}
+    </div>
+    {#if pr.state === "open"}
       {#if pr.mergeable === false}
         <div class="warn small">{pr.mergeableState ? t("pull.cantMergeWhy", { site: site.name, why: pr.mergeableState }) : t("pull.cantMerge", { site: site.name })}</div>
       {:else if s.draft}
@@ -181,14 +189,11 @@
       {/if}
     {/if}
 
-    <div class="actions">
-      <button onclick={aiReview} disabled={!!busy}>{busy === "review" ? t("common.reviewing") : t("common.aiReview")}</button>
-      {#if review}<button onclick={postReview} disabled={!!busy}>{t("pull.post")}</button>{/if}
-    </div>
     {#if review}<AiFindings {review} onclose={() => (review = null)} />{/if}
 
+    <div class="cols">
     {#if pr.checks.length}
-      <div class="block">
+      <div class="block checks">
         <div class="label">
           {t("pull.checks")} · <span class="good">{t("pull.passed", { n: passed })}</span>{#if failed} · <span class="bad">{t("pull.failed", { n: failed })}</span>{/if}{#if running} · {t("pull.running", { n: running })}{/if}
         </div>
@@ -202,22 +207,10 @@
         {/each}
       </div>
     {/if}
-
+    <div class="main">
     {#if pr.body.trim()}
-      <div class="block"><div class="label">{t("common.description")}</div><pre class="text">{pr.body}</pre></div>
+      <div class="block"><div class="label">{t("common.description")}</div><Markdown text={pr.body} /></div>
     {/if}
-
-    <div class="block">
-      <div class="label">{t("common.files")}</div>
-      {#each pr.files as f (f.filename)}
-        <div class="file" title={f.filename}>
-          <span class="st st-{f.status}">{f.status.slice(0, 1).toUpperCase()}</span>
-          <span class="fname">{f.filename}</span>
-          <span class="good small">+{f.additions}</span><span class="bad small">−{f.deletions}</span>
-        </div>
-      {/each}
-    </div>
-
     <div class="block">
       <div class="label">{t("pull.conversation")}</div>
       {#each pr.conversation as c, i (i)}
@@ -229,7 +222,7 @@
               {#if c.state}<span class="rstate {c.state.toLowerCase()}">{stateLabel[c.state] ?? c.state}</span>{/if}
               <span class="muted">{dateTime(c.at)}</span>
             </div>
-            {#if c.body.trim()}<pre class="text">{c.body}</pre>{/if}
+            {#if c.body.trim()}<Markdown text={c.body} />{/if}
           </div>
         </div>
       {:else}
@@ -241,18 +234,60 @@
         <button onclick={send} disabled={!!busy || !reply.trim()}>{busy === "comment" ? t("pull.posting") : t("pull.comment")}</button>
       </div>
     </div>
+    </div>
+    <div class="block files">
+      <div class="label">{t("common.files")} · {pr.files.length}</div>
+      {#each pr.files as f (f.filename)}
+        <div class="file" title={f.filename}>
+          <span class="st st-{f.status}">{f.status.slice(0, 1).toUpperCase()}</span>
+          <span class="fname">{f.filename.split("/").pop()} <span class="muted">{f.filename.split("/").slice(0, -1).join("/")}</span></span>
+          <span class="good small">+{f.additions}</span><span class="bad small">−{f.deletions}</span>
+        </div>
+      {/each}
+    </div>
+    </div>
   {/if}
+  </div>
 </div>
 
 <style>
   .pr {
+    height: 100%;
+    overflow-y: auto;
+    container-type: inline-size;
+  }
+  .page {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 14px 24px 32px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 12px 14px 24px;
-    overflow-y: auto;
-    height: 100%;
-    box-sizing: border-box;
+    gap: 12px;
+  }
+  .cols,
+  .main {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+  }
+  /* room for two columns: what to read on the left, checks and files beside it */
+  @container (min-width: 1040px) {
+    .cols {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 300px;
+      grid-template-rows: auto 1fr;
+      gap: 14px 28px;
+    }
+    .main {
+      grid-column: 1;
+      grid-row: 1 / span 2;
+    }
+    .checks,
+    .files {
+      grid-column: 2;
+      align-content: start;
+    }
   }
   .top,
   .actions,
@@ -268,8 +303,9 @@
   }
   h3 {
     margin: 0;
-    font-size: 15px;
+    font-size: 20px;
     line-height: 1.35;
+    overflow-wrap: anywhere;
   }
   .badge {
     font-size: 11px;
@@ -293,9 +329,10 @@
   .block {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
     border-top: 1px solid var(--line);
-    padding-top: 8px;
+    padding-top: 12px;
+    min-width: 0;
   }
   .label {
     font-size: 11px;
@@ -303,20 +340,12 @@
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }
-  .text {
-    margin: 0;
-    white-space: pre-wrap;
-    word-break: break-word;
-    font-family: inherit;
-    font-size: 12.5px;
-    line-height: 1.5;
-  }
   .check,
   .file {
     display: flex;
     gap: 6px;
     align-items: center;
-    font-size: 12px;
+    font-size: 12.5px;
   }
   .fname {
     flex: 1;
@@ -338,9 +367,9 @@
   }
   .comment {
     display: flex;
-    gap: 8px;
+    gap: 10px;
     align-items: flex-start;
-    padding: 4px 0;
+    padding: 8px 0;
   }
   .cbody {
     min-width: 0;
@@ -360,7 +389,7 @@
     width: 100%;
     box-sizing: border-box;
     font: inherit;
-    font-size: 12.5px;
+    font-size: 14px;
     resize: vertical;
   }
   .mini {

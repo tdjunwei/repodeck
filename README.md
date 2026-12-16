@@ -22,7 +22,7 @@
 
 <p align="center">
   <img src="docs/media/repodeck-demo.gif" alt="RepoDeck demo: open a repo, read a diff, commit, rebase by dragging a branch, choose how to push when the remote differs, view a pull request, open a profile, decide whether to trust a repo" width="100%">
-  <br><sub><a href="docs/media/repodeck-demo.mp4?raw=true">Download the full-quality video</a> (59 seconds, 3.8 MB). The repos and people shown are made up.</sub>
+  <br><sub><a href="docs/media/repodeck-demo.mp4?raw=true">Download the full-quality video</a> (59 seconds, 3.6 MB). The repos and people shown are made up.</sub>
 </p>
 
 - **Every repo in one list**, with its branch, changes, and commits ahead or behind.
@@ -131,9 +131,9 @@ changes, and **AI review** checks them for problems.
 
 ### Pull requests
 
-The branch panel lists the repo's open pull requests (merge requests on GitLab). Click one to see its checks,
-files and conversation, and to comment, check it out, merge or close it. The **+** button creates a new one;
-type part of a branch's name to find it.
+The branch panel lists the repo's open pull requests (merge requests on GitLab). Click one to read it in
+place of the graph, with its checks, files and conversation, and to comment, check it out, merge or close it. Press
+`Esc` to go back. The **+** button creates a new one; type part of a branch's name to find it.
 
 ![A pull request with its checks, files and conversation](docs/media/pull-request.webp)
 

@@ -5,6 +5,8 @@
 ### Changed
 - The settings window keeps one size and place on every tab, and the tabs glide from one to the next. In
   **Folders**, **Cancel** and **Save & rescan** stay in view while you scroll.
+- A pull request opens large, in place of the graph, and its description and comments are laid out: headings,
+  lists, tables, code and links. Pictures are shown as links, so nothing is loaded from other sites. `Esc` goes back.
 - Branches for a new pull request or worktree are found by typing part of the name.
 
 ### Fixed

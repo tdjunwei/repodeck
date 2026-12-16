@@ -84,6 +84,7 @@
 
   // pull requests: the one shown in the detail pane, the create dialog, list reloads
   let pullShown = $state<number | null>(null);
+  const pullOpen = $derived(pullShown !== null);
   let pullReload = $state(0);
   let newPull = $state<{ base: string; head: string; title: string } | null>(null);
   // the detail pane's message is being edited
@@ -355,6 +356,7 @@
   });
 
   async function openFind() {
+    await showGraph();
     findOpen = true;
     await tick();
     findInput?.focus();
@@ -425,12 +427,19 @@
     return shownRows[i];
   }
 
-  function scrollToSha(sha: string) {
+  async function scrollToSha(sha: string) {
+    await showGraph();
     const idx = shownRows.findIndex((r) => r.commit.sha === sha);
     if (idx < 0 || !scroller) return;
     const i = idx + (showWip ? 1 : 0);
-    scroller.scrollTop = Math.max(0, i * ROW - viewHeight / 3);
+    scroller.scrollTop = Math.max(0, i * ROW - scroller.clientHeight / 3);
     selected = sha;
+  }
+  /** Back from a pull request, which covers the graph. */
+  async function showGraph() {
+    if (pullShown === null) return;
+    pullShown = null;
+    await tick();
   }
 
   function onKey(e: KeyboardEvent) {
@@ -870,7 +879,13 @@
   }
 
   function onWindowKey(e: KeyboardEvent) {
-    if (!selectedFile || menu || input) return;
+    if (menu || input) return;
+    if (pullOpen && !selectedFile) {
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName);
+      if (e.key === "Escape" && !typing && !document.querySelector(".overlay, dialog[open]")) pullShown = null;
+      return;
+    }
+    if (!selectedFile) return;
     if (e.key === "Escape") closeDiff();
     else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -1157,8 +1172,15 @@
       </div>
     {/if}
 
+    <!-- a pull request is for reading: it takes the graph's place and the details' -->
+    {#if pullOpen}
+      <div class="center-diff">
+        <PullDetail {path} number={pullShown!} onchanged={() => pullReload++} onclose={() => (pullShown = null)} />
+      </div>
+    {/if}
+
     <!-- graph -->
-    <div class="graph-wrap" class:hidden={!!selectedFile}>
+    <div class="graph-wrap" class:hidden={!!selectedFile || pullOpen}>
       {#if findOpen}
         <div class="findbar">
           <span class="f-icon"><Icon name="search" size={13} /></span>
@@ -1336,6 +1358,7 @@
     </div>
 
     <!-- detail -->
+    {#if !pullOpen}
     <Splitter value={ui.layout.detailW} min={280} max={960} invert onchange={(v) => (ui.layout.detailW = v)} />
     <aside class="detail" style="width:{ui.layout.detailW}px">
       {#if selected !== "WIP" && wipCount > 0}
@@ -1358,13 +1381,6 @@
           issueKey={jiraShown}
           onbranch={(name) => newBranch(head ?? "HEAD", name)}
           onclose={() => (jiraShown = null)}
-        />
-      {:else if pullShown !== null}
-        <PullDetail
-          {path}
-          number={pullShown}
-          onchanged={() => pullReload++}
-          onclose={() => (pullShown = null)}
         />
       {:else if selected === "WIP"}
         <CommitPanel
@@ -1445,6 +1461,7 @@
         <div class="note">{t("repo.selectCommit")}</div>
       {/if}
     </aside>
+    {/if}
   </div>
 
   {#if drag?.active}
