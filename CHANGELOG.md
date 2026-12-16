@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.9 — 2026-12-16
 
 ### Changed
 - The settings window keeps one size and place on every tab, and the tabs glide from one to the next. In
