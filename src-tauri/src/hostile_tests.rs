@@ -575,23 +575,6 @@ fn survey() {
 }
 
 #[test]
-fn pushing_into_a_folder_with_hooks_is_asked_about() {
-    let b = Bait::new();
-    let base = b.dir.parent().unwrap().to_path_buf();
-    g(&base, &["clone", "-q", "--bare", "bait", "hub.git"]);
-    g(&b.dir, &["remote", "add", "origin", &crate::platform::slash(&base.join("hub.git"))]);
-    crate::trust::act(&b.path()).expect("a plain repo on the same disk is fine");
-    b.write_hook(&base.join("hub.git/hooks"), "post-receive");
-    assert!(crate::trust::act(&b.path()).is_err(), "full path");
-    g(&b.dir, &["config", "remote.origin.url", "../hub.git"]);
-    assert!(crate::trust::act(&b.path()).is_err(), "relative path");
-    g(&b.dir, &["config", "remote.origin.url", "https://github.com/o/r.git"]);
-    crate::trust::act(&b.path()).expect("a site");
-    g(&b.dir, &["config", "remote.origin.pushurl", "../hub.git"]);
-    assert!(crate::trust::act(&b.path()).is_err(), "push address");
-}
-
-#[test]
 fn a_folder_posing_as_a_trusted_repos_worktree_isnt_trusted() {
     let b = Bait::new();
     let base = b.dir.parent().unwrap().to_path_buf();
@@ -734,27 +717,72 @@ fn a_submodule_is_found_however_it_is_written_down() {
     assert!(!crate::trust::findings(&b.path()).unwrap().hooks.is_empty());
 }
 
-#[cfg(unix)]
+/// A push into a folder runs its hooks. Every spelling here got past a check of
+/// the folder itself, on one system or another, before 0.4.9.
 #[test]
-fn a_push_address_is_read_as_git_reads_it() {
+fn a_push_into_a_folder_is_asked_about_however_it_is_written() {
+    let site = "https://github.com/o/r.git";
     let b = Bait::new();
     let hub = b.hub();
-    let h = hub.to_string_lossy().to_string();
-    g(&b.dir, &["remote", "add", "origin", &h]);
     b.write_hook(&hub.join("hooks"), "post-receive");
-    for a in [h.clone(), format!("file://{h}"), format!("file://x{h}"), format!("file://{}", h.replace("hub", "h%75b")), "~/hub.git".into(), "../hub".into()] {
-        g(&b.dir, &["config", "remote.origin.url", &a]);
-        assert!(crate::trust::act(&b.path()).is_err(), "{a}");
-    }
-    for a in ["git@github.com:o/r.git", "ssh://git@github.com/o/r", "https://github.com/o/r%20x.git", "../not-there"] {
+    let full = crate::platform::slash(&hub);
+    g(&b.base(), &["clone", "-q", "--bare", "bait", "bait/evil.git"]);
+    b.write_hook(&b.dir.join("evil.git/hooks"), "post-receive");
+    std::fs::create_dir_all(b.dir.join("evil")).unwrap();
+    g(&b.dir, &["remote", "add", "origin", site]);
+    crate::trust::push(&b.path()).expect("a site");
+    let asks = |what: &str| {
+        assert!(!b.runs(crate::trust::push, |r| drop(crate::repo::push(r))), "{what}: it ran");
+        assert!(crate::trust::push(&b.path()).is_err(), "{what}");
+        crate::trust::act(&b.path()).unwrap_or_else(|e| panic!("{what}: only a push needs the question: {e}"));
+    };
+    let mut written: Vec<String> = ["evil", "evil/", "./evil/", "evil//", "evil.git", "../hub.git", "..\\hub.git", "~/hub.git", ".", "./", "", "C:evil.git", "/c/x.git"].map(String::from).into();
+    written.extend([full.clone(), format!("{full}/"), format!("file://{full}"), format!("file:///{full}"), format!("file://x{full}"), full.replace('/', "\\")]);
+    for a in &written {
         g(&b.dir, &["config", "remote.origin.url", a]);
-        crate::trust::act(&b.path()).expect(a);
+        asks(a);
+        g(&b.dir, &["config", "remote.origin.url", site]);
+        g(&b.dir, &["config", "remote.origin.pushurl", a]);
+        asks(&format!("pushurl {a}"));
+        g(&b.dir, &["config", "--unset", "remote.origin.pushurl"]);
     }
-    g(&b.dir, &["config", "remote.origin.url", &h]);
-    std::fs::remove_dir_all(hub.join("hooks")).unwrap();
-    crate::trust::act(&b.path()).expect("no hooks");
-    std::fs::write(hub.join("commondir"), "../common\n").unwrap();
-    assert!(crate::trust::act(&b.path()).is_err(), "its hooks are elsewhere");
+    for k in ["branch.main.remote", "branch.main.pushRemote", "remote.pushDefault"] {
+        for a in ["evil.git", "./evil/", &full] {
+            g(&b.dir, &["config", k, a]);
+            asks(&format!("{k}={a}"));
+        }
+        g(&b.dir, &["config", k, "origin"]);
+        crate::trust::push(&b.path()).expect(k);
+        g(&b.dir, &["config", "--unset", k]);
+    }
+    // rewritten on the way
+    for base in ["", ".", "./", "file:", "C:"] {
+        for k in ["insteadOf", "pushInsteadOf"] {
+            g(&b.dir, &["config", &format!("url.{base}.{k}"), "https://github.com/"]);
+            assert!(crate::trust::push(&b.path()).is_err() && crate::trust::act(&b.path()).is_err(), "{base:?} {k}");
+            g(&b.dir, &["config", "--unset", &format!("url.{base}.{k}")]);
+        }
+    }
+    g(&b.dir, &["config", "url.git@github.com:.insteadOf", "https://github.com/"]);
+    crate::trust::push(&b.path()).expect("from one site to another");
+    // a remote without an address is a folder of that name
+    g(&b.dir, &["remote", "remove", "origin"]);
+    crate::trust::push(&b.path()).expect("git will say that there is no remote");
+    std::fs::rename(b.dir.join("evil.git"), b.dir.join("origin.git")).unwrap();
+    assert!(crate::trust::push(&b.path()).is_err());
+}
+
+#[test]
+fn a_push_to_itself_asks_about_its_own_receiving_hooks() {
+    let b = Bait::new();
+    g(&b.dir, &["remote", "add", "origin", "https://github.com/o/r.git"]);
+    g(&b.dir, &["config", "branch.main.remote", "."]);
+    crate::trust::push(&b.path()).expect("follows a branch of its own");
+    b.write_hook(&b.dir.join(".git/hooks"), "update");
+    assert!(crate::trust::push(&b.path()).is_err());
+    crate::trust::add(&b.path(), false).unwrap();
+    crate::trust::push(&b.path()).expect("trusted");
+    crate::trust::remove(&crate::platform::slash(&std::fs::canonicalize(&b.dir).unwrap())).unwrap();
 }
 
 #[test]
@@ -924,34 +952,5 @@ fn a_bare_repo_with_worktrees_beside_it_gets_no_question() {
         let r = d.to_string_lossy().to_string();
         crate::trust::act(&r).unwrap_or_else(|e| panic!("{r}: {e} {:?}", crate::trust::findings(&r)));
         crate::trust::fetch(&r).unwrap();
-    }
-}
-
-/// Found on Windows before 0.4.9: each of these pushed into the folder and ran its hook.
-#[cfg(windows)]
-#[test]
-fn windows_spellings_of_a_folder_are_asked_about() {
-    let b = Bait::new();
-    let hub = b.hub();
-    let full = crate::platform::slash(&std::fs::canonicalize(&hub).unwrap()); // C:/…/hub.git
-    let full = full.trim_start_matches("//?/").to_string();
-    b.write_hook(&hub.join("hooks"), "post-receive");
-    g(&b.base(), &["clone", "-q", "--bare", "bait", "bait/evil.git"]);
-    b.write_hook(&b.dir.join("evil.git/hooks"), "post-receive");
-    let (drive, rest) = full.split_once(':').unwrap();
-    let unix = format!("/{}{rest}", drive.to_lowercase());
-    g(&b.dir, &["remote", "add", "origin", "https://github.com/o/r.git"]);
-    crate::trust::act(&b.path()).expect("a site");
-    for a in [
-        full.clone(), format!("file:///{full}"), "evil.git".into(), "./evil".into(), format!("{drive}:evil.git"), format!("file:///{drive}:evil.git"), unix.clone(),
-        format!("file://{unix}"), format!("/proc/cygdrive{unix}"), format!("/{full}"), full.replace('/', "\\"), "../hub.git".into(), "..\\hub.git".into(),
-    ] {
-        g(&b.dir, &["config", "remote.origin.url", &a]);
-        assert!(crate::trust::act(&b.path()).is_err(), "{a}");
-    }
-    std::fs::remove_dir_all(hub.join("hooks")).unwrap();
-    for a in [full.clone(), format!("file:///{full}"), "../hub.git".into()] {
-        g(&b.dir, &["config", "remote.origin.url", &a]);
-        crate::trust::act(&b.path()).unwrap_or_else(|e| panic!("{a}: {e} {:?}", crate::trust::findings(&b.path())));
     }
 }

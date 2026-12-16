@@ -214,7 +214,11 @@ async fn git_action(path: String, action: String, args: Vec<String>) -> GitResul
                 git::check_name(name)?;
             }
         }
-        if action == "fetch" { trust::fetch(&path)? } else { trust::act(&path)? }
+        match action.as_str() {
+            "fetch" => trust::fetch(&path)?,
+            "push" | "pushTo" | "forcePush" => trust::push(&path)?,
+            _ => trust::act(&path)?,
+        }
         platform::wait_for_shell_path(); // for hooks
         match action.as_str() {
             "fetch" => repo::fetch(&path),
@@ -384,7 +388,7 @@ async fn pr_detail(path: String, number: u64) -> GitResult<pulls::PullDetail> {
 #[tauri::command]
 async fn pr_create(path: String, base: String, head: String, title: String, body: String, draft: bool) -> GitResult<pulls::PullSummary> {
     blocking(move || {
-        trust::act(&path)?;
+        trust::push(&path)?; // the branch may have to go there first
         pulls::create(&path, &base, &head, &title, &body, draft)
     }).await
 }

@@ -15,7 +15,7 @@
 - The question whether to trust a repo could be bypassed by a repo that was copied or unpacked with its `.git`
   folder: through its hooks folder, a hook that looked like Git LFS's, its submodules, links inside `.git`, the
   folder it pushes to, an unfinished rebase, and several settings. All of these are asked about now. A plain
-  `git clone` never brings any of them along.
+  `git clone` never brings any of them along. The first push to a folder on this computer, not to a site, asks too.
 - **Show in Finder** on a repo whose folder is named like an app (`x.app`) started it; now it only shows it.
 - The window can't be taken to a website, for example by a link dropped on it.
 - A name and password in a repo's address are left out of messages.

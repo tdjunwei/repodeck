@@ -58,8 +58,8 @@ fn starts_something(key: &str, value: &str, lfs_extended: bool) -> bool {
         "sequence" => last == "editor",
         "interactive" => last == "difffilter",
         "remote" => matches!(last, "uploadpack" | "receivepack" | "vcs" | "proxy"),
-        // an address that stands for a folder on this disk, see `address_on_disk`
-        "url" => !matches!(on_disk(rest.rsplit_once('.').map_or("", |(base, _)| base)), Place::Elsewhere),
+        // rewrites addresses, after we have looked at them
+        "url" => !begins_a_site(rest.rsplit_once('.').map_or("", |(base, _)| base)),
         "gc" => last == "recentobjectshook",
         "tar" => last == "command",
         // what the stock LFS hooks call; newer gits also read alias.<name>.command
@@ -196,6 +196,7 @@ const RECURSE: &str = "submodule.recurse";
 const INCLUDE: &str = "include.path";
 const STEP: &str = "a step of an unfinished rebase";
 const GIT_DIR: &str = "its .git folder is somewhere else";
+const FOLDER: &str = "a push into a folder";
 const TOO_MANY: &str = "more files in .git than can be checked";
 const ALWAYS: &[&str] = &[HOOKS_PATH, LINK, RECURSE, INCLUDE, STEP, GIT_DIR, TOO_MANY];
 
@@ -309,8 +310,10 @@ struct Seen {
     known: Known,
     /// The shared git directory, to recognise a trusted repo's other worktrees.
     common: PathBuf,
-    /// Where its own config lets it push.
-    addresses: Vec<String>,
+    /// Where its own config may send a push, as (key, value).
+    addresses: Vec<(String, String)>,
+    /// The names that stand for a remote with an address.
+    remotes: Vec<String>,
     /// Files that decide the answer, as they were.
     stamps: Vec<(PathBuf, Stamp)>,
     /// Which files count can change without any of them changing: never reuse.
@@ -342,7 +345,7 @@ fn stamp(p: &Path) -> Stamp {
 fn unreadable(repo: &str, why: &str) -> Seen {
     let config = Path::new(repo).join(".git").join("config");
     let found = Found { name: "its config can't be read".into(), value: why.into() };
-    Seen { findings: Findings { programs: vec![found], hooks: vec![] }, known: Known::default(), common: PathBuf::new(), addresses: vec![], stamps: vec![(config.clone(), stamp(&config))], fickle: false, at: Instant::now() }
+    Seen { findings: Findings { programs: vec![found], hooks: vec![] }, known: Known::default(), common: PathBuf::new(), addresses: vec![], remotes: vec![], stamps: vec![(config.clone(), stamp(&config))], fickle: false, at: Instant::now() }
 }
 
 fn inspect(repo: &str) -> GitResult<Seen> {
@@ -412,13 +415,14 @@ fn inspect(repo: &str) -> GitResult<Seen> {
             hooks.push(Found { name: HOOKS_PATH.into(), value: crate::platform::slash(&hooks_dir) });
         }
     }
-    let addresses = own.iter().filter(|(k, _)| is_address(k)).map(|(_, v)| v.clone()).collect();
+    let addresses = own.iter().filter(|(k, _)| is_address(k)).cloned().collect();
+    let remotes = all.iter().filter_map(|s| s.key.strip_prefix("remote.")?.strip_suffix(".url").filter(|_| !s.value.is_empty()).map(String::from)).collect();
     // a repo's own includes, and any that depend on the branch or the remotes
     let fickle = own.iter().any(|(k, _)| k.starts_with("include.") || k.starts_with("includeif."))
         || all.iter().any(|s| s.key.starts_with("includeif.onbranch:") || s.key.starts_with("includeif.hasconfig:"));
     let email_from = all.iter().rev().find(|s| s.key == "user.email").and_then(|s| file_of(s.origin)).map(|f| crate::platform::slash(&f));
     let known = Known { git_dir, untrusted: git::untrusted_in(&own), email_from };
-    Ok(Seen { findings: Findings { programs, hooks }, known, common, addresses, stamps, fickle, at: Instant::now() })
+    Ok(Seen { findings: Findings { programs, hooks }, known, common, addresses, remotes, stamps, fickle, at: Instant::now() })
 }
 
 fn seen(repo: &str) -> GitResult<Seen> {
@@ -555,46 +559,22 @@ fn is_address(key: &str) -> bool {
     key == "remote.pushdefault" || (key.starts_with("remote.") && (key.ends_with(".url") || key.ends_with(".pushurl"))) || (key.starts_with("branch.") && (key.ends_with(".remote") || key.ends_with(".pushremote")))
 }
 
-#[derive(Debug, PartialEq)]
-enum Place<'a> {
-    /// A site.
-    Elsewhere,
-    /// A folder on this disk.
-    Folder(&'a str),
-    /// One on this disk that git works out in a way of its own.
-    Unclear,
+/// Is this surely a site, and not a folder here? There are too many ways to write
+/// a folder to know them all, least of all on Windows; of a site there are few.
+fn is_site(address: &str) -> bool {
+    if let Some((scheme, rest)) = address.split_once("://") {
+        return matches!(scheme, "https" | "http" | "ssh") && !rest.is_empty() && !rest.starts_with('/');
+    }
+    // "git@github.com:o/r"; a single letter would be a drive, and "ext::" a program
+    let Some((host, path)) = address.split_once(':') else { return false };
+    let name = host.rsplit('@').next().unwrap_or_default();
+    host.len() > 1 && !name.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || "._-@".contains(c)) && !path.is_empty() && !path.starts_with(':')
 }
 
-fn on_disk(address: &str) -> Place<'_> {
-    place_of(address, cfg!(windows))
-}
-
-/// Only a spelling that surely means the same to git and to us is a `Folder`.
-/// Windows has many more: "C:x" is in the current folder of C:, and the shell
-/// that git starts there turns "/c/x" into "C:/x".
-fn place_of(address: &str, windows: bool) -> Place<'_> {
-    // "C:/x"; git takes any single character before the colon for a drive
-    let drive = |a: &str| windows && a.chars().nth(1) == Some(':');
-    let plain_drive = |a: &str| a.starts_with(|c: char| c.is_ascii_alphabetic()) && a[1..].starts_with(":/");
-    if let Some(p) = address.strip_prefix("file://") {
-        // git drops a host, and reads %75 as "u"
-        return match p.strip_prefix('/') {
-            Some(rest) if windows && plain_drive(rest) && !p.contains('%') => Place::Folder(rest),
-            Some(_) if !windows && !p.contains('%') => Place::Folder(p),
-            _ => Place::Unclear,
-        };
-    }
-    if drive(address) {
-        return if plain_drive(address) { Place::Folder(address) } else { Place::Unclear };
-    }
-    let before = address.split('/').next().unwrap_or_default();
-    match address {
-        "" | "." => Place::Elsewhere, // "." is this repo
-        a if a.contains("://") || before.contains(':') => Place::Elsewhere,
-        a if a.starts_with('~') => Place::Unclear,
-        a if windows && (a.starts_with(['/', '\\']) || !a.chars().all(|c| c.is_alphanumeric() || "/\\._- ".contains(c))) => Place::Unclear,
-        a => Place::Folder(a),
-    }
+/// Can only a site come of it, whatever is put after it?
+fn begins_a_site(base: &str) -> bool {
+    let after = |scheme: &str| base.strip_prefix(scheme).is_some_and(|rest| rest.contains('/') && !rest.starts_with('/'));
+    after("https://") || after("http://") || after("ssh://") || (base.contains('@') && is_site(&format!("{base}x")))
 }
 
 fn exists(p: &Path) -> bool {
@@ -604,42 +584,29 @@ fn exists(p: &Path) -> bool {
 /// Hooks git runs in the repo that is pushed to.
 const PUSHED_HOOKS: &[&str] = &["pre-receive", "update", "post-receive", "post-update", "proc-receive", "push-to-checkout", "reference-transaction", "pre-auto-gc"];
 
-/// A push into a folder runs that folder's hooks, here and now.
-fn pushed_to(repo: &str, s: &Seen) -> Vec<Found> {
+/// A push into a folder on this disk runs that folder's hooks, here and now. So
+/// only a push to a site needs no question.
+fn pushes_into_a_folder(repo: &str, s: &Seen) -> Vec<Found> {
+    let found = |name: &str, value: &str| Found { name: name.into(), value: value.into() };
     let mut out = vec![];
-    for address in &s.addresses {
-        let base = match on_disk(address) {
-            Place::Elsewhere => continue,
-            Place::Folder(p) => Path::new(repo).join(p),
-            Place::Unclear => {
-                out.push(Found { name: "a push into a folder".into(), value: address.clone() });
-                continue;
-            }
-        };
-        let with_git = PathBuf::from(format!("{}.git", base.to_string_lossy()));
-        let mut there = false;
-        for dir in [base.join(".git"), base, with_git.join(".git"), with_git] {
-            there |= exists(&dir);
-            let found = if dir.is_file() {
-                vec![Found { name: ".git".into(), value: crate::platform::slash(&dir) }] // it leads elsewhere
-            } else if exists(&dir.join("HEAD")) {
-                git_dir_findings(repo, &dir, PUSHED_HOOKS)
-            } else {
-                vec![]
-            };
-            out.extend(found.into_iter().map(|f| Found { name: format!("{address}: {}", f.name), value: f.value }));
+    for (key, value) in &s.addresses {
+        // a branch names a remote; "." is this repo, whose own hooks are below
+        let named = !key.ends_with("url") && (value == "." || s.remotes.contains(value));
+        if !named && !is_site(value) {
+            out.push(found(FOLDER, value));
         }
-        // nothing where we look: on Windows git may well look somewhere else
-        if cfg!(windows) && !there && address.contains(['/', '\\']) {
-            out.push(Found { name: "a push into a folder".into(), value: address.clone() });
-        }
+    }
+    // without an address "origin" is a folder of that name
+    if !s.remotes.iter().any(|r| r == "origin") {
+        out.extend(["origin", "origin.git"].iter().filter(|n| exists(&Path::new(repo).join(n))).map(|n| found(FOLDER, n)));
     }
     // addresses kept the way git did before it had a config
     for old in ["remotes", "branches"] {
         if let Some(f) = std::fs::read_dir(s.common.join(old)).ok().and_then(|mut d| d.find_map(|e| e.ok())) {
-            out.push(Found { name: old.into(), value: crate::platform::slash(&f.path()) });
+            out.push(found(FOLDER, &crate::platform::slash(&f.path())));
         }
     }
+    out.extend(hooks_in(&s.common.join("hooks"), PUSHED_HOOKS));
     out
 }
 
@@ -770,19 +737,26 @@ pub fn is_trusted(repo: &str) -> bool {
 
 /// May this repo be changed (which runs its hooks)?
 pub fn act(repo: &str) -> GitResult<()> {
-    gate(repo, HOOKS, true)
+    gate(repo, HOOKS)
 }
 
 pub fn fetch(repo: &str) -> GitResult<()> {
-    gate(repo, FETCH_HOOKS, false)
+    gate(repo, FETCH_HOOKS)
+}
+
+/// May it push? Asked on top of `act`.
+pub fn push(repo: &str) -> GitResult<()> {
+    act(repo)?;
+    let s = seen(repo)?;
+    if trusted(repo, &s) || pushes_into_a_folder(repo, &s).is_empty() { Ok(()) } else { Err(GitError::Untrusted("act")) }
 }
 
 const DEPTH: usize = 5;
 
-fn gate(repo: &str, hooks: &[&str], pushes: bool) -> GitResult<()> {
+fn gate(repo: &str, hooks: &[&str]) -> GitResult<()> {
     let s = seen(repo)?;
     let quiet = s.findings.programs.is_empty() && !s.findings.hooks.iter().any(|h| runs(h, hooks));
-    if trusted(repo, &s) || (quiet && inside(repo, &s, hooks, DEPTH).is_empty() && !(pushes && !pushed_to(repo, &s).is_empty())) {
+    if trusted(repo, &s) || (quiet && inside(repo, &s, hooks, DEPTH).is_empty()) {
         Ok(())
     } else {
         Err(GitError::Untrusted("act"))
@@ -795,7 +769,7 @@ pub fn findings(repo: &str) -> GitResult<Findings> {
     let mut f = s.findings.clone();
     if f.programs.is_empty() {
         f.hooks.extend(inside(repo, &s, HOOKS, DEPTH));
-        f.hooks.extend(pushed_to(repo, &s));
+        f.hooks.extend(pushes_into_a_folder(repo, &s));
     }
     Ok(f)
 }
@@ -833,20 +807,21 @@ mod tests {
     }
 
     #[test]
-    fn an_address_is_a_folder_only_when_its_meaning_is_certain() {
-        use Place::*;
-        for (a, mac, win) in [
-            ("https://github.com/o/r.git", Elsewhere, Elsewhere), ("git@github.com:o/r.git", Elsewhere, Elsewhere), ("ssh://git@h/o/r", Elsewhere, Elsewhere),
-            ("host:r.git", Elsewhere, Elsewhere), ("origin", Folder("origin"), Folder("origin")), ("../hubs/my repo.git", Folder("../hubs/my repo.git"), Folder("../hubs/my repo.git")),
-            ("C:/d/x.git", Elsewhere, Folder("C:/d/x.git")), ("file:///C:/d/x.git", Folder("/C:/d/x.git"), Folder("C:/d/x.git")),
-            ("C:evil.git", Elsewhere, Unclear), ("c:../x.git", Elsewhere, Unclear), ("C:\\d\\x.git", Elsewhere, Unclear), ("\u{e4}:/x.git", Elsewhere, Unclear), ("1:/x.git", Elsewhere, Unclear),
-            ("file:///C:evil.git", Folder("/C:evil.git"), Unclear), ("file:///c/d/x.git", Folder("/c/d/x.git"), Unclear), ("file://C:/d/x.git", Unclear, Unclear),
-            ("/c/d/x.git", Folder("/c/d/x.git"), Unclear), ("/proc/cygdrive/c/d/x.git", Folder("/proc/cygdrive/c/d/x.git"), Unclear), ("/C:/d/x.git", Folder("/C:/d/x.git"), Unclear),
-            ("//localhost/c$/x.git", Folder("//localhost/c$/x.git"), Unclear), ("\\\\h\\s\\x.git", Folder("\\\\h\\s\\x.git"), Unclear), ("a=/c/x", Folder("a=/c/x"), Unclear),
-            ("file://x/d.git", Unclear, Unclear), ("file:///d%75.git", Unclear, Unclear), ("~/x.git", Unclear, Unclear),
+    fn only_what_is_surely_a_site_is_one() {
+        for a in ["https://github.com/o/r.git", "http://host:3000/o/r", "https://me@dev.azure.com/org/My%20Project/_git/r", "ssh://git@h:22/o/r", "git@github.com:o/r.git", "host:r.git", "github-work:o/r", "git@ssh.dev.azure.com:v3/o/p/r"] {
+            assert!(is_site(a), "{a}");
+        }
+        for a in [
+            "", ".", "./", "..", "evil", "evil/", "./evil/", "evil//", "../x.git", "/x.git", "/x/evil/", "~/x.git", "//h/s/x.git", "\\\\h\\s", "a\\b", "C:evil.git", "c:/x.git", "C:\\x", "\u{e4}:/x", "1:/x", "/c/x.git", "/C:/x",
+            "file:///x.git", "file://h/x.git", "file:///C:x", "FILE:///x", "https:///x", "ssh:///x", "git://h/x", "ext::sh -c x", "ab::x", "fd::7", "a/b:c", "a\\b:c", "x y:z", "evil.git::$INDEX_ALLOCATION", "host:",
         ] {
-            assert_eq!(place_of(a, false), mac, "{a}");
-            assert_eq!(place_of(a, true), win, "{a} on Windows");
+            assert!(!is_site(a), "{a}");
+        }
+        for b in ["https://github.com/", "https://mirror.test/github/", "git@github.com:", "ssh://git@github.com/", "git@h:org/"] {
+            assert!(begins_a_site(b), "{b}");
+        }
+        for b in ["", ".", "./", "C:", "C", "file:", "file://", "https:", "https://", "ext:", "ab", "host:", "/x/", "~", "evil"] {
+            assert!(!begins_a_site(b), "{b}");
         }
     }
 
