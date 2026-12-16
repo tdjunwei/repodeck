@@ -555,6 +555,7 @@ fn is_address(key: &str) -> bool {
     key == "remote.pushdefault" || (key.starts_with("remote.") && (key.ends_with(".url") || key.ends_with(".pushurl"))) || (key.starts_with("branch.") && (key.ends_with(".remote") || key.ends_with(".pushremote")))
 }
 
+#[derive(Debug, PartialEq)]
 enum Place<'a> {
     /// A site.
     Elsewhere,
@@ -565,20 +566,33 @@ enum Place<'a> {
 }
 
 fn on_disk(address: &str) -> Place<'_> {
+    place_of(address, cfg!(windows))
+}
+
+/// Only a spelling that surely means the same to git and to us is a `Folder`.
+/// Windows has many more: "C:x" is in the current folder of C:, and the shell
+/// that git starts there turns "/c/x" into "C:/x".
+fn place_of(address: &str, windows: bool) -> Place<'_> {
+    // "C:/x"; git takes any single character before the colon for a drive
+    let drive = |a: &str| windows && a.chars().nth(1) == Some(':');
+    let plain_drive = |a: &str| a.starts_with(|c: char| c.is_ascii_alphabetic()) && a[1..].starts_with(":/");
     if let Some(p) = address.strip_prefix("file://") {
         // git drops a host, and reads %75 as "u"
-        return match p {
-            p if !p.starts_with('/') || p.contains('%') => Place::Unclear,
-            p if cfg!(windows) => Place::Folder(&p[1..]), // /C:/x
-            p => Place::Folder(p),
+        return match p.strip_prefix('/') {
+            Some(rest) if windows && plain_drive(rest) && !p.contains('%') => Place::Folder(rest),
+            Some(_) if !windows && !p.contains('%') => Place::Folder(p),
+            _ => Place::Unclear,
         };
     }
-    let before = address.split(['/', '\\']).next().unwrap_or_default();
-    let drive = cfg!(windows) && before.len() == 2 && before.ends_with(':');
+    if drive(address) {
+        return if plain_drive(address) { Place::Folder(address) } else { Place::Unclear };
+    }
+    let before = address.split('/').next().unwrap_or_default();
     match address {
         "" | "." => Place::Elsewhere, // "." is this repo
-        a if a.contains("://") || (before.contains(':') && !drive) => Place::Elsewhere,
+        a if a.contains("://") || before.contains(':') => Place::Elsewhere,
         a if a.starts_with('~') => Place::Unclear,
+        a if windows && (a.starts_with(['/', '\\']) || !a.chars().all(|c| c.is_alphanumeric() || "/\\._- ".contains(c))) => Place::Unclear,
         a => Place::Folder(a),
     }
 }
@@ -603,7 +617,9 @@ fn pushed_to(repo: &str, s: &Seen) -> Vec<Found> {
             }
         };
         let with_git = PathBuf::from(format!("{}.git", base.to_string_lossy()));
+        let mut there = false;
         for dir in [base.join(".git"), base, with_git.join(".git"), with_git] {
+            there |= exists(&dir);
             let found = if dir.is_file() {
                 vec![Found { name: ".git".into(), value: crate::platform::slash(&dir) }] // it leads elsewhere
             } else if exists(&dir.join("HEAD")) {
@@ -612,6 +628,10 @@ fn pushed_to(repo: &str, s: &Seen) -> Vec<Found> {
                 vec![]
             };
             out.extend(found.into_iter().map(|f| Found { name: format!("{address}: {}", f.name), value: f.value }));
+        }
+        // nothing where we look: on Windows git may well look somewhere else
+        if cfg!(windows) && !there && address.contains(['/', '\\']) {
+            out.push(Found { name: "a push into a folder".into(), value: address.clone() });
         }
     }
     // addresses kept the way git did before it had a config
@@ -810,6 +830,24 @@ mod tests {
         assert_eq!(own_settings(&settings(raw)), [("core.bare".to_string(), "false".to_string())]);
         // an LFS extension is started by git-lfs's own filter
         assert!(programs_in(&local(&[("filter.lfs.clean", "git-lfs clean -- %f"), ("lfs.extension.x.clean", "evil")])).len() == 2);
+    }
+
+    #[test]
+    fn an_address_is_a_folder_only_when_its_meaning_is_certain() {
+        use Place::*;
+        for (a, mac, win) in [
+            ("https://github.com/o/r.git", Elsewhere, Elsewhere), ("git@github.com:o/r.git", Elsewhere, Elsewhere), ("ssh://git@h/o/r", Elsewhere, Elsewhere),
+            ("host:r.git", Elsewhere, Elsewhere), ("origin", Folder("origin"), Folder("origin")), ("../hubs/my repo.git", Folder("../hubs/my repo.git"), Folder("../hubs/my repo.git")),
+            ("C:/d/x.git", Elsewhere, Folder("C:/d/x.git")), ("file:///C:/d/x.git", Folder("/C:/d/x.git"), Folder("C:/d/x.git")),
+            ("C:evil.git", Elsewhere, Unclear), ("c:../x.git", Elsewhere, Unclear), ("C:\\d\\x.git", Elsewhere, Unclear), ("\u{e4}:/x.git", Elsewhere, Unclear), ("1:/x.git", Elsewhere, Unclear),
+            ("file:///C:evil.git", Folder("/C:evil.git"), Unclear), ("file:///c/d/x.git", Folder("/c/d/x.git"), Unclear), ("file://C:/d/x.git", Unclear, Unclear),
+            ("/c/d/x.git", Folder("/c/d/x.git"), Unclear), ("/proc/cygdrive/c/d/x.git", Folder("/proc/cygdrive/c/d/x.git"), Unclear), ("/C:/d/x.git", Folder("/C:/d/x.git"), Unclear),
+            ("//localhost/c$/x.git", Folder("//localhost/c$/x.git"), Unclear), ("\\\\h\\s\\x.git", Folder("\\\\h\\s\\x.git"), Unclear), ("a=/c/x", Folder("a=/c/x"), Unclear),
+            ("file://x/d.git", Unclear, Unclear), ("file:///d%75.git", Unclear, Unclear), ("~/x.git", Unclear, Unclear),
+        ] {
+            assert_eq!(place_of(a, false), mac, "{a}");
+            assert_eq!(place_of(a, true), win, "{a} on Windows");
+        }
     }
 
     #[test]

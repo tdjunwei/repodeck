@@ -926,3 +926,32 @@ fn a_bare_repo_with_worktrees_beside_it_gets_no_question() {
         crate::trust::fetch(&r).unwrap();
     }
 }
+
+/// Found on Windows before 0.4.9: each of these pushed into the folder and ran its hook.
+#[cfg(windows)]
+#[test]
+fn windows_spellings_of_a_folder_are_asked_about() {
+    let b = Bait::new();
+    let hub = b.hub();
+    let full = crate::platform::slash(&std::fs::canonicalize(&hub).unwrap()); // C:/…/hub.git
+    let full = full.trim_start_matches("//?/").to_string();
+    b.write_hook(&hub.join("hooks"), "post-receive");
+    g(&b.base(), &["clone", "-q", "--bare", "bait", "bait/evil.git"]);
+    b.write_hook(&b.dir.join("evil.git/hooks"), "post-receive");
+    let (drive, rest) = full.split_once(':').unwrap();
+    let unix = format!("/{}{rest}", drive.to_lowercase());
+    g(&b.dir, &["remote", "add", "origin", "https://github.com/o/r.git"]);
+    crate::trust::act(&b.path()).expect("a site");
+    for a in [
+        full.clone(), format!("file:///{full}"), "evil.git".into(), "./evil".into(), format!("{drive}:evil.git"), format!("file:///{drive}:evil.git"), unix.clone(),
+        format!("file://{unix}"), format!("/proc/cygdrive{unix}"), format!("/{full}"), full.replace('/', "\\"), "../hub.git".into(), "..\\hub.git".into(),
+    ] {
+        g(&b.dir, &["config", "remote.origin.url", &a]);
+        assert!(crate::trust::act(&b.path()).is_err(), "{a}");
+    }
+    std::fs::remove_dir_all(hub.join("hooks")).unwrap();
+    for a in [full.clone(), format!("file:///{full}"), "../hub.git".into()] {
+        g(&b.dir, &["config", "remote.origin.url", &a]);
+        crate::trust::act(&b.path()).unwrap_or_else(|e| panic!("{a}: {e} {:?}", crate::trust::findings(&b.path())));
+    }
+}
