@@ -451,10 +451,12 @@
       <span class="muted small">{t("sidebar.totals", totals)}</span>
       <span class="spacer"></span>
       <button class="mini" onclick={() => ui.setAll(allKeys, false)} title={t("sidebar.expandTip")}
-        ><Icon name="expand" /> {t("common.expand")}</button
+        aria-label={t("common.expand")}
+        ><Icon name="expand" /><span class="word">{t("common.expand")}</span></button
       >
       <button class="mini" onclick={() => ui.setAll(allKeys, true)} title={t("sidebar.collapseTip")}
-        ><Icon name="collapse" /> {t("common.collapse")}</button
+        aria-label={t("common.collapse")}
+        ><Icon name="collapse" /><span class="word">{t("common.collapse")}</span></button
       >
     </div>
   </div>
@@ -629,10 +631,20 @@
     background: var(--selected);
   }
   .summary {
+    container-type: inline-size;
     word-break: keep-all;
     display: flex;
     align-items: center;
     gap: 6px;
+  }
+  .word {
+    margin-left: 4px;
+  }
+  /* the counts need the line: the buttons keep their icons, and their tips say what they do */
+  @container (max-width: 360px) {
+    .word {
+      display: none;
+    }
   }
   .spacer {
     flex: 1;
@@ -870,6 +882,8 @@
   .profile select {
     font-weight: 600;
     min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .profile .who {
     overflow: hidden;

@@ -29,7 +29,8 @@
   import InputDialog from "./InputDialog.svelte";
   import { dropOnBranch, dropOnCommit, type ActionSpec, type Ref } from "./dropActions";
   import { groupRefs, type RefGroup } from "./refs";
-  import { ui } from "./ui.svelte";
+  import { DEFAULTS, ui } from "./ui.svelte";
+  import { detailWidth, graphColumns } from "./columns";
   import Splitter from "./Splitter.svelte";
   import Icon from "./Icon.svelte";
   import Avatar from "./Avatar.svelte";
@@ -393,13 +394,16 @@
   // the graph column is as wide as the user dragged it, but never wider than the graph needs
   const graphWidth = $derived(Math.max(1, graph?.width ?? 1) * LANE + 14);
   const graphCol = $derived(Math.max(48, Math.min(ui.layout.graphW, graphWidth + 8)));
-  // the history is never squeezed below this: a narrow window scrolls sideways instead
-  const MSG_MIN = 360;
-  const contentMin = $derived(ui.layout.refsW + graphCol + MSG_MIN + 200);
+  const isSet = (k: keyof typeof DEFAULTS) => ui.layout[k] !== DEFAULTS[k];
+  let wrapW = $state(0);
+  let toolbarW = $state(0);
+  const cols = $derived(
+    graphColumns({ width: ui.layout.refsW, set: isSet("refsW") }, { width: graphCol, set: isSet("graphW") }, wrapW),
+  );
+  const detailW = $derived(detailWidth(ui.layout.detailW, isSet("detailW"), toolbarW - (selectedFile ? 0 : ui.layout.branchesW)));
   let headEl = $state<HTMLDivElement>();
 
   // the toolbar drops button labels when they don't fit (measured, so page zoom can't fool it)
-  let toolbarW = $state(0);
   let actionsW = $state(0);
   let fullActionsW = $state(0);
   $effect(() => {
@@ -1180,7 +1184,7 @@
     {/if}
 
     <!-- graph -->
-    <div class="graph-wrap" class:hidden={!!selectedFile || pullOpen}>
+    <div class="graph-wrap" class:hidden={!!selectedFile || pullOpen} bind:clientWidth={wrapW}>
       {#if findOpen}
         <div class="findbar">
           <span class="f-icon"><Icon name="search" size={13} /></span>
@@ -1209,11 +1213,11 @@
         {/if}
       {/if}
       <div class="graph-head" bind:this={headEl}>
-        <div class="gh-inner" style="min-width:{contentMin}px">
-        <span class="c-refs" style="width:{ui.layout.refsW}px">{t("repo.colRefs")}</span>
-        <Splitter value={ui.layout.refsW} min={80} max={520} onchange={(v) => (ui.layout.refsW = v)} />
-        <span class="c-graph" style="width:{graphCol}px">{t("repo.colGraph")}</span>
-        <Splitter value={graphCol} min={48} max={700} onchange={(v) => (ui.layout.graphW = v)} />
+        <div class="gh-inner" style="min-width:{cols.min}px">
+        <span class="c-refs" style="width:{cols.refs}px">{t("repo.colRefs")}</span>
+        <Splitter value={cols.refs} min={80} max={520} onchange={(v) => (ui.layout.refsW = v)} />
+        <span class="c-graph" style="width:{cols.graph}px">{t("repo.colGraph")}</span>
+        <Splitter value={cols.graph} min={48} max={700} onchange={(v) => (ui.layout.graphW = v)} />
         <span class="c-msg">{t("repo.colMessage")}</span>
         <span class="c-author">{t("repo.author")}</span>
         <span class="c-date">{t("repo.colDate")}</span>
@@ -1238,7 +1242,7 @@
         tabindex="0"
         role="listbox"
       >
-        <div style="height:{totalRows * ROW}px; position:relative; min-width:{contentMin}px">
+        <div style="height:{totalRows * ROW}px; position:relative; min-width:{cols.min}px">
           {#each Array.from({ length: Math.max(0, last - first) }, (_, k) => first + k) as i (i)}
             {@const row = rowAt(i)}
             {#if row === "WIP"}
@@ -1252,8 +1256,8 @@
                 onclick={() => (selected = "WIP")}
                 onkeydown={() => {}}
               >
-                <span class="c-refs" style="width:{ui.layout.refsW}px"></span>
-                <span class="c-graph" style="width:{graphCol}px">
+                <span class="c-refs" style="width:{cols.refs}px"></span>
+                <span class="c-graph" style="width:{cols.graph}px">
                   <svg width={graphWidth} height={ROW}>
                     {#if graph?.rows.length}
                       <path d={seg(graph.rows[0].col, graph.rows[0].col, ROW / 2, ROW)} class="dash" />
@@ -1288,7 +1292,7 @@
                 <span
                   class="c-refs"
                   class:unfolded={expandedRow === c.sha}
-                  style="width:{ui.layout.refsW}px"
+                  style="width:{cols.refs}px"
                   role="presentation"
                   onpointerenter={() => labels.length > 1 && !drag?.active && (expandedRow = c.sha)}
                 >
@@ -1307,7 +1311,7 @@
                 {#if expandedRow === c.sha}
                   <div
                     class="ref-stack"
-                    style="min-width:{ui.layout.refsW}px"
+                    style="min-width:{cols.refs}px"
                     role="presentation"
                     onpointerleave={() => (expandedRow = null)}
                   >
@@ -1316,7 +1320,7 @@
                     {/each}
                   </div>
                 {/if}
-                <span class="c-graph" style="width:{graphCol}px">
+                <span class="c-graph" style="width:{cols.graph}px">
                   <svg width={graphWidth} height={ROW}>
                     {#if !flat}
                     {#each row.up as s, k (k)}
@@ -1359,8 +1363,8 @@
 
     <!-- detail -->
     {#if !pullOpen}
-    <Splitter value={ui.layout.detailW} min={280} max={960} invert onchange={(v) => (ui.layout.detailW = v)} />
-    <aside class="detail" style="width:{ui.layout.detailW}px">
+    <Splitter value={detailW} min={280} max={960} invert onchange={(v) => (ui.layout.detailW = v)} />
+    <aside class="detail" style="width:{detailW}px">
       {#if selected !== "WIP" && wipCount > 0}
         <div class="wip-bar">
           <span>{t("repo.wipBar", { n: wipCount })}</span>
@@ -2061,7 +2065,7 @@
   }
   .c-msg {
     flex: 1;
-    min-width: 200px;
+    min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

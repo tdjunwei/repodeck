@@ -212,12 +212,14 @@
 
 <div class="cp">
   <div class="top">
+    <div class="what">
     <button class="trash" title={t("commit.discardAll")} disabled={!files.length || !!busy} onclick={() => discard(files)}
       ><Icon name="trash" size={15} /></button
     >
-    <span class="summary-line"
+    <span class="summary-line" title={branch ?? undefined}
       >{#if branch}<Rich k="commit.changesOn" args={{ n: files.length, branch }} />{:else}{t("commit.changes", { n: files.length })}{/if}</span
     >
+    </div>
     {#if files.length}<FileViewControls />{/if}
   </div>
 
@@ -362,21 +364,38 @@
   }
   .top {
     display: flex;
+    flex-wrap: wrap; /* a long branch name gets the line to itself */
     align-items: center;
-    gap: 10px;
+    justify-content: flex-end;
+    gap: 8px 10px;
     padding: 8px 12px;
     border-bottom: 1px solid var(--line);
   }
+  .what {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    max-width: 100%;
+  }
   .summary-line {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
     text-align: center;
     font-size: 14px;
-    white-space: nowrap;
+    /* a name that still doesn't fit goes on in a second line */
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    line-height: 1.5;
     overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
   .summary-line :global(strong) {
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
     font-weight: inherit;
     padding: 1px 7px;
     border-radius: 5px;

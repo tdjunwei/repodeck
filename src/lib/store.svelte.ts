@@ -36,6 +36,8 @@ class AppStore {
   home = $state("");
   /** A newer version found by the updater, and what the install is doing. */
   update = $state<{ version: string; notes?: string; handle: Update } | null>(null);
+  /** The new version's notes are on screen. */
+  notesOpen = $state(false);
   updateState = $state<"idle" | "checking" | "downloading" | "error">("idle");
   updateProgress = $state(0);
   updateMessage = $state<(() => string) | null>(null);

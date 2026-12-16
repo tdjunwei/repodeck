@@ -585,6 +585,8 @@ export const ko: Messages = {
   "main.downloading": "다운로드 중… {percent}%",
   "main.install": "설치 후 다시 시작",
   "main.later": "나중에",
+  "main.whatsNew": "변경 내용",
+  "main.notesTitle": "RepoDeck {version} 변경 내용",
 
   "repo.stashTitle": "변경 사항 스태시",
   "repo.stashPlaceholder": "무슨 작업을 하고 있었나요? (선택 사항)",

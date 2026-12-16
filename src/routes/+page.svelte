@@ -11,6 +11,7 @@
   import DivergedDialog from "#lib/DivergedDialog.svelte";
   import TrustQuestion from "#lib/TrustQuestion.svelte";
   import ConfirmDialog from "#lib/ConfirmDialog.svelte";
+  import UpdateNotes from "#lib/UpdateNotes.svelte";
   import { asking } from "#lib/dialog.svelte.ts";
   import Splitter from "#lib/Splitter.svelte";
   import { ui } from "#lib/ui.svelte.ts";
@@ -194,11 +195,24 @@
       {#if app.updateState === "downloading"}<span class="muted">{t("main.downloading", { percent: app.updateProgress })}</span>{/if}
       {#if app.updateState === "error" && app.updateMessage}<div class="err">{app.updateMessage()}</div>{/if}
     </div>
+    {#if app.update.notes}<button onclick={() => (app.notesOpen = true)}>{t("main.whatsNew")}</button>{/if}
     <button class="primary" onclick={() => app.installUpdate()} disabled={app.updateState === "downloading"}>
       {t("main.install")}
     </button>
     <button onclick={() => (app.update = null)} title={t("main.later")}>{t("main.later")}</button>
   </div>
+{/if}
+
+{#if app.notesOpen && app.update?.notes}
+  <UpdateNotes
+    version={app.update.version}
+    notes={app.update.notes}
+    oninstall={() => {
+      app.notesOpen = false;
+      if (app.updateState !== "downloading") void app.installUpdate();
+    }}
+    onclose={() => (app.notesOpen = false)}
+  />
 {/if}
 
 <div class="toasts">

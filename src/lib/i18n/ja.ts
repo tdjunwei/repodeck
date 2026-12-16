@@ -585,6 +585,8 @@ export const ja: Messages = {
   "main.downloading": "ダウンロード中… {percent}%",
   "main.install": "インストールして再起動",
   "main.later": "あとで",
+  "main.whatsNew": "変更点",
+  "main.notesTitle": "RepoDeck {version} の変更点",
 
   "repo.stashTitle": "変更をスタッシュ",
   "repo.stashPlaceholder": "何の作業をしていましたか？（任意）",

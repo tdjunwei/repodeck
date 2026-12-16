@@ -585,6 +585,8 @@ export const zhHant: Messages = {
   "main.downloading": "下載中… {percent}%",
   "main.install": "安裝並重新啟動",
   "main.later": "稍後",
+  "main.whatsNew": "更新內容",
+  "main.notesTitle": "RepoDeck {version} 更新內容",
 
   "repo.stashTitle": "儲藏你的變更",
   "repo.stashPlaceholder": "你正在做什麼？（選填）",

@@ -2,7 +2,14 @@
 
 ## Unreleased
 
+### Added
+- **What's new** next to **Install & restart** shows what a new version changes.
+
 ### Fixed
+- In a window of the usual size or smaller, the commit messages were pushed out of view. The branch and graph
+  columns and the details make room now. A width you set yourself stays.
+- The counts above the repo list fit on one line, and the branch above the changed files is shown in full,
+  or on two lines when it is long.
 - The description of a new pull request, the comment box on a pull request and the patterns in Settings → AI look
   like the other text boxes; they were plain grey ones.
 

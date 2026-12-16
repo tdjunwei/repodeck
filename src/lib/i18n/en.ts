@@ -583,6 +583,8 @@ export const en = {
   "main.downloading": "Downloading… {percent}%",
   "main.install": "Install & restart",
   "main.later": "Later",
+  "main.whatsNew": "What's new",
+  "main.notesTitle": "What's new in RepoDeck {version}",
 
   "repo.stashTitle": "Stash your changes",
   "repo.stashPlaceholder": "What were you working on? (optional)",

@@ -212,7 +212,8 @@
                   {app.updateState === "checking" ? t("common.checking") : t("settings.checkUpdates")}
                 </button>
                 {#if app.update}
-                  <button class="primary" onclick={() => app.installUpdate()}>{t("settings.install", { version: app.update.version })}</button>
+                  {#if app.update.notes}<button onclick={() => (app.notesOpen = true)}>{t("main.whatsNew")}</button>{/if}
+                  <button class="primary" onclick={() => app.installUpdate()} disabled={app.updateState === "downloading"}>{t("settings.install", { version: app.update.version })}</button>
                 {/if}
               </div>
               {#if app.updateMessage}<p class="label">{app.updateMessage()}</p>{/if}
