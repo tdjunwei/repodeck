@@ -240,9 +240,12 @@ class AppStore {
 
   /** The user asks for it, by button, key or menu: every repo's status, and the open one's history too. */
   async refresh() {
+    if (this.refreshing) return; // clicked again before it was done
     await this.refreshAll(true);
     this.version++;
-    this.toast("info", t("main.refreshed"));
+    const text = t("main.refreshed");
+    this.toasts = this.toasts.filter((x) => x.text !== text); // one message, not a pile
+    this.toast("info", text);
   }
 
   async refreshOne(path: string) {
