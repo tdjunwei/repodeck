@@ -2,11 +2,15 @@
 
 ## Unreleased
 
+### Changed
+- The settings window keeps one size and place on every tab, and the tabs glide from one to the next. In
+  **Folders**, **Cancel** and **Save & rescan** stay in view while you scroll.
+
 ### Fixed
 - After a switch, the branch panel marks the right branch at once, and double-clicking the one you just left
   works. The list no longer waits for the name you commit with to be read.
 - On a very busy computer a repo is no longer taken for one that isn't trusted, and a repo whose settings
-  can't be read holds up the list once, not at every refresh.
+  can't be read no longer holds up every refresh in a row.
 - The **Refresh** button also reloads the open repo's history, branches and name, as ⌘R / Ctrl+R does.
 
 ## 0.4.8 — 2026-12-16

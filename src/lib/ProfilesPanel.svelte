@@ -274,7 +274,8 @@
   .panel {
     display: flex;
     gap: 16px;
-    min-height: 420px;
+    flex: 1;
+    min-height: 0;
   }
   .list {
     width: 230px;
@@ -285,7 +286,6 @@
     border-right: 1px solid var(--line);
     padding-right: 12px;
     overflow-y: auto;
-    max-height: 60vh;
   }
   .item,
   .new {
@@ -356,7 +356,6 @@
     flex-direction: column;
     gap: 12px;
     overflow-y: auto;
-    max-height: 60vh;
     padding-right: 4px;
   }
   h3 {

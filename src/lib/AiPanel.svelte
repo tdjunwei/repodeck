@@ -153,9 +153,6 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
-    max-height: 62vh;
-    overflow-y: auto;
-    padding-right: 4px;
   }
   .intro {
     margin: 0;

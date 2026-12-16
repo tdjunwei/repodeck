@@ -93,7 +93,7 @@ export const ko: Messages = {
   "sidebar.openButton": "열기",
   "sidebar.openTip": "이 컴퓨터에 있는 저장소 열기",
   "sidebar.filter": "저장소 필터…",
-  "sidebar.refreshLongTip": "저장소 상태, 프로필, 계정을 다시 읽습니다 ({key}). RepoDeck으로 돌아올 때도 자동으로 실행됩니다.",
+  "sidebar.refreshLongTip": "모든 저장소의 상태, 열린 저장소의 기록과 브랜치, 프로필, 계정을 다시 읽습니다 ({key}). RepoDeck으로 돌아올 때도 자동으로 실행됩니다.",
   "sidebar.refresh": "새로 고침",
   "sidebar.fetchAllLongTip": "모든 저장소에서 git fetch --all 실행",
   "sidebar.fetchAll": "모두 페치",

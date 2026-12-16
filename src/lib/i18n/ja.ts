@@ -93,7 +93,7 @@ export const ja: Messages = {
   "sidebar.openButton": "開く",
   "sidebar.openTip": "このコンピュータにあるリポジトリを開く",
   "sidebar.filter": "リポジトリを絞り込む…",
-  "sidebar.refreshLongTip": "リポジトリの状態、プロファイル、アカウントを読み直します（{key}）。RepoDeck に戻ったときにも自動で行われます。",
+  "sidebar.refreshLongTip": "すべてのリポジトリの状態、開いているリポジトリの履歴とブランチ、プロファイル、アカウントを読み直します（{key}）。RepoDeck に戻ったときにも自動で行われます。",
   "sidebar.refresh": "更新",
   "sidebar.fetchAllLongTip": "すべてのリポジトリで git fetch --all を実行",
   "sidebar.fetchAll": "すべてフェッチ",

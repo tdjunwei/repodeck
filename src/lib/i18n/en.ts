@@ -91,7 +91,7 @@ export const en = {
   "sidebar.openButton": "Open",
   "sidebar.openTip": "Open a repository on this computer",
   "sidebar.filter": "Filter repos…",
-  "sidebar.refreshLongTip": "Re-read repo status, profiles and accounts ({key}). Also happens when you switch back to RepoDeck.",
+  "sidebar.refreshLongTip": "Re-read every repo's status, the open repo's history and branches, profiles and accounts ({key}). Also happens when you switch back to RepoDeck.",
   "sidebar.refresh": "Refresh",
   "sidebar.fetchAllLongTip": "git fetch --all in every repo",
   "sidebar.fetchAll": "Fetch all",

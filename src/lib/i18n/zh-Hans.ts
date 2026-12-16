@@ -93,7 +93,7 @@ export const zhHans: Messages = {
   "sidebar.openButton": "打开",
   "sidebar.openTip": "打开这台电脑上的仓库",
   "sidebar.filter": "筛选仓库…",
-  "sidebar.refreshLongTip": "重新读取仓库状态、身份和账户（{key}）。切换回 RepoDeck 时也会自动执行。",
+  "sidebar.refreshLongTip": "重新读取所有仓库的状态、当前仓库的历史和分支，以及身份和账户（{key}）。切换回 RepoDeck 时也会自动执行。",
   "sidebar.refresh": "刷新",
   "sidebar.fetchAllLongTip": "在每个仓库中执行 git fetch --all",
   "sidebar.fetchAll": "全部抓取",

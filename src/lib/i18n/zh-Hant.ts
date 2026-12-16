@@ -93,7 +93,7 @@ export const zhHant: Messages = {
   "sidebar.openButton": "開啟",
   "sidebar.openTip": "開啟這部電腦上的儲存庫",
   "sidebar.filter": "篩選儲存庫…",
-  "sidebar.refreshLongTip": "重新讀取儲存庫狀態、身分和帳號（{key}）。切換回 RepoDeck 時也會自動執行。",
+  "sidebar.refreshLongTip": "重新讀取所有儲存庫的狀態、目前儲存庫的歷史和分支，以及身分和帳號（{key}）。切換回 RepoDeck 時也會自動執行。",
   "sidebar.refresh": "重新整理",
   "sidebar.fetchAllLongTip": "在每個儲存庫中執行 git fetch --all",
   "sidebar.fetchAll": "全部擷取",
