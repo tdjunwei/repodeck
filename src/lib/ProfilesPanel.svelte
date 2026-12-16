@@ -5,7 +5,7 @@
   import { profileName } from "./names";
   import { toSlash } from "./platform";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { onDestroy, untrack } from "svelte";
+  import { untrack } from "svelte";
   import { api, errorText, type Profile } from "./api";
   import { draftOf, keepTyping, type Draft } from "./profileDraft";
 
@@ -20,8 +20,10 @@
   let draft = $state<Draft | null>(null);
   let base: Draft | null = null; // the form as it was opened or last sent: what differs was typed since
   let saving = $state(false);
-  let closed = false; // another tab, or the settings were closed: what happens now is said in a message
-  onDestroy(() => (closed = true));
+  let panel: HTMLElement;
+  // another tab, or the settings were closed: what happens now is said in a message. A tab that is
+  // gliding away is still there for a moment, but inert.
+  const closed = () => !panel?.isConnected || !!panel.closest("[inert]");
   let error = $state<string | null>(null);
 
   const selected = $derived(app.profiles.find((p) => p.id === selectedId) ?? null);
@@ -76,7 +78,7 @@
     saving = true;
     error = null;
     // another profile can be opened meanwhile: this one's result must not replace that form
-    const stillOpen = () => !closed && !!draft && (draft === form || (sent.id !== null && draft.id === sent.id));
+    const stillOpen = () => !closed() && !!draft && (draft === form || (sent.id !== null && draft.id === sent.id));
     try {
       const saved = await api.saveProfile(sent);
       await app.refreshAll(); // the profiles too
@@ -110,7 +112,7 @@
       const first = app.profiles[0];
       if (first && selectedId === gone) select(first);
     } catch (e) {
-      if (!closed && selectedId === gone) error = errorText(e);
+      if (!closed() && selectedId === gone) error = errorText(e);
       else app.toast("error", errorText(e));
     }
   }
@@ -132,7 +134,7 @@
   }
 </script>
 
-<div class="panel">
+<div class="panel" bind:this={panel}>
   <div class="list">
     {#each app.profiles as p (p.id)}
       <button class="item" class:sel={!isNew && selectedId === p.id} onclick={() => select(p)}>

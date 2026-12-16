@@ -46,7 +46,10 @@
     close();
   }
   function onkeydown(e: KeyboardEvent) {
-    if (e.isComposing) return;
+    if (e.isComposing) {
+      e.stopPropagation(); // Esc drops the characters being composed, it doesn't close the dialog
+      return;
+    }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (!open) start();
@@ -89,7 +92,8 @@
   {#if open}
     <!-- the press must not take the focus, or leaving the field closes the list before the click -->
     <div class="menu" role="presentation" onpointerdown={(e) => e.preventDefault()} onmousedown={(e) => e.preventDefault()}>
-      <ul bind:this={list} id="{id}-list" role="listbox" aria-label={label}>
+      <!-- tabindex: a list that scrolls would be a stop of its own for Tab -->
+      <ul bind:this={list} id="{id}-list" tabindex="-1" role="listbox" aria-label={label}>
         {#each found as o, i (o)}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <li id="{id}-{i}" role="option" aria-selected={o === value} class:active={i === active} onpointermove={() => (active = i)} onclick={() => pick(o)}>

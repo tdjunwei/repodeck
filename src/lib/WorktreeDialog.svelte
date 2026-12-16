@@ -27,19 +27,21 @@
   let busy = $state(false);
   let error = $state<string | null>(null);
 
+  /** A branch as a folder name, letters of any language kept. */
+  const folderOf = (b: string) => b.replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, "-");
   const repoName = $derived(path.split("/").pop() ?? "repo");
   const parent = $derived(path.split("/").slice(0, -1).join("/"));
   const branch = $derived(mode === "new" ? name.trim() : existing);
   // default: next to the repo, <repo>.worktrees/<branch>
   $effect(() => {
     const b = branch;
-    if (!folderEdited) folder = b ? `${parent}/${repoName}.worktrees/${b.replace(/[^\w.-]+/g, "-")}` : "";
+    if (!folderEdited) folder = b ? `${parent}/${repoName}.worktrees/${folderOf(b)}` : "";
   });
 
   async function browse() {
     const p = await open({ directory: true, multiple: false, defaultPath: parent });
     if (typeof p === "string") {
-      folder = `${toSlash(p)}/${(branch || "worktree").replace(/[^\w.-]+/g, "-")}`;
+      folder = `${toSlash(p)}/${folderOf(branch || "worktree")}`;
       folderEdited = true;
     }
   }
