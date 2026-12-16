@@ -62,7 +62,8 @@ The builds are not code-signed yet, so the first start needs one extra step:
   **Open Anyway**. On macOS 14 and older, you can right-click the app and choose **Open** instead.
 - **Windows**: in the SmartScreen window, click **More info** → **Run anyway**.
 
-RepoDeck checks for a new version shortly after it starts and offers **Install & restart**.
+RepoDeck checks for a new version shortly after it starts. **What's new** shows its changes, and
+**Install & restart** installs it.
 
 ## Quick start
 
