@@ -138,6 +138,8 @@ place of the graph, with its checks, files and conversation, and to comment, che
 
 ![A pull request with its checks, files and conversation](docs/media/pull-request.webp)
 
+![A new pull request: typing part of a branch's name lists the ones that match](docs/media/new-pull-request.webp)
+
 ### Agents, stashes, worktrees and tags
 
 These have their own sections in the branch panel:
