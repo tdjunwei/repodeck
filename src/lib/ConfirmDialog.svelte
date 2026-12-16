@@ -78,7 +78,7 @@
   }
   .danger {
     color: white;
-    background: var(--bad);
+    background: var(--fill-bad);
     border-color: transparent;
   }
   button:focus {

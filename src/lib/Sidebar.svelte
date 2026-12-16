@@ -836,7 +836,7 @@
     pointer-events: none;
     padding: 3px 8px;
     border-radius: 5px;
-    background: var(--accent);
+    background: var(--fill);
     color: white;
     font-size: 12px;
   }
@@ -864,7 +864,7 @@
     display: grid;
     place-items: center;
     font-weight: 700;
-    background: var(--accent);
+    background: var(--fill);
     color: white;
   }
   .profile select {
@@ -947,7 +947,7 @@
     height: 34px;
     padding: 0;
     border-radius: 50%;
-    background: var(--accent);
+    background: var(--fill);
     color: white;
     font-weight: 700;
     border: none;
@@ -1161,7 +1161,7 @@
     background: color-mix(in srgb, var(--accent) 70%, #333);
   }
   .pp-item.on .pp-avatar {
-    background: var(--accent);
+    background: var(--fill);
   }
   .pp-text {
     flex: 1;

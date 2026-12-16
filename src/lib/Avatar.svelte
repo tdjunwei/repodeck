@@ -63,7 +63,7 @@
     overflow: hidden;
     display: inline-grid;
     place-items: center;
-    background: hsl(var(--h) 45% 38%);
+    background: hsl(var(--h) 45% 30%);
     box-shadow: 0 0 0 2px var(--ring, transparent);
     box-sizing: border-box;
   }

@@ -8,6 +8,8 @@
 - A pull request opens large, in place of the graph, and its description and comments are laid out: headings,
   lists, tables, code and links. Pictures are shown as links, so nothing is loaded from other sites. `Esc` goes back.
 - Branches for a new pull request or worktree are found by typing part of the name.
+- Colours are easier to read, in the light theme above all: green, red, orange and blue text, grey notes and
+  white text on buttons.
 
 ### Fixed
 - After a switch, the branch panel marks the right branch at once, and double-clicking the one you just left
@@ -17,6 +19,7 @@
 - A new worktree for a branch with a name in Chinese, Japanese or Korean gets a folder with that name, not "-".
 - A comment you are writing stays with its pull request; after opening another one it could be posted there.
   It is also kept when posting fails.
+- Windows: when a profile's file can't be written, the message says what to do there instead of naming a Mac command.
 - The **Refresh** button also reloads the open repo's history, branches and name, as ⌘R / Ctrl+R does.
 - A long folder path in a profile is shown in full; part of it could be cut off in the middle.
 - What you type while a profile is being saved stays, in that profile or in another one you opened meanwhile.

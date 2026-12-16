@@ -6,12 +6,17 @@
   --hover: #1d2330;
   --selected: #23304a;
   --fg: #dde3ee;
-  --muted: #8892a6;
-  --accent: #4f8cff;
+  --muted: #9aa4b8;
+  --accent: #629aff;
+  /* behind text, the same in light and dark: white on the first two, dark on the green */
+  --fill: #2f6fe6;
+  --fill-bad: #cf3636;
+  --fill-good: #3ccf8e;
+  --on-good: #0b1f16;
   --head: #2667e0; /* the checked-out branch, behind white text */
   --good: #3ccf8e;
   --warn: #f5a524;
-  --bad: #ff5d5d;
+  --bad: #ff6f6f;
   --info: #4fa3ff;
   --add-bg: rgba(60, 207, 142, 0.12);
   --del-bg: rgba(255, 93, 93, 0.12);
@@ -31,7 +36,13 @@
     --hover: #eef1f6;
     --selected: #dde7ff;
     --fg: #1d2330;
-    --muted: #6a7384;
+    --muted: #525a6a;
+    /* dark enough to read on white and on the selected row */
+    --accent: #1f5fd0;
+    --good: #12704a;
+    --warn: #8a5200;
+    --bad: #c02626;
+    --info: #1a62b8;
     --add-bg: rgba(40, 167, 69, 0.12);
     --del-bg: rgba(215, 58, 73, 0.1);
     --hunk-bg: rgba(3, 102, 214, 0.08);
@@ -110,8 +121,8 @@ button:disabled {
 }
 
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--fill);
+  border-color: var(--fill);
   color: white;
 }
 

@@ -381,7 +381,7 @@
     display: grid;
     place-items: center;
     font-weight: 700;
-    background: var(--accent);
+    background: var(--fill);
     color: white;
     flex: 0 0 28px;
   }

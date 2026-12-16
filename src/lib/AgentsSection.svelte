@@ -222,8 +222,8 @@
   .live {
     font-size: 10.5px;
     font-weight: 600;
-    color: #fff;
-    background: #36b37e;
+    color: var(--on-good);
+    background: var(--fill-good);
     border-radius: 8px;
     padding: 0 6px;
   }
@@ -304,7 +304,7 @@
     color: #fff;
   }
   .tool.claude {
-    background: #d97757;
+    background: #b5532f;
   }
   .tool.codex {
     background: #4b5563;

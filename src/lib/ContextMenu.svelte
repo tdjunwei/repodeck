@@ -127,7 +127,7 @@
     font-size: 13px;
   }
   .item:hover:not(:disabled) {
-    background: var(--accent);
+    background: var(--fill);
     color: white;
   }
   .item:disabled {
@@ -137,7 +137,7 @@
     color: var(--bad);
   }
   .item.danger:hover:not(:disabled) {
-    background: var(--bad);
+    background: var(--fill-bad);
     color: white;
   }
   .submenu {

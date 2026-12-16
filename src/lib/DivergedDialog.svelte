@@ -249,7 +249,7 @@
     gap: 8px;
   }
   button.danger {
-    background: var(--bad);
+    background: var(--fill-bad);
     border-color: var(--bad);
     color: #1a0606;
   }

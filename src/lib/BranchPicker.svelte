@@ -41,6 +41,7 @@
     close();
   }
   function leave() {
+    if (document.activeElement === input) return; // the whole window lost the focus, not this field
     const exact = typed !== null && options.find((o) => show(o) === typed!.trim());
     if (exact) value = exact;
     close();

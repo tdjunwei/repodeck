@@ -30,9 +30,9 @@ export function markdown(text: string): Block[] {
   return blocks(uncomment(text.replace(/\r\n?/g, "\n")).split("\n"), 0);
 }
 
-/** Only web and mail addresses open; anything else (javascript:, file:, a path) is no link. */
+/** Only https opens, as in capabilities/default.json; anything else (javascript:, file:, a path) is no link. */
 export function safeHref(href: string): string | null {
-  return /^(https?:\/\/|mailto:)[^\s]+$/i.test(href) ? href : null;
+  return /^https:\/\/[^\s]+$/i.test(href) ? href : null;
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})([^`]*)$/;
@@ -270,13 +270,18 @@ export function inline(s: string, depth = 0): Inline[] {
       // a picture is a link too: loading it would tell its site who reads this
       const children: Inline[] = c === "!" ? [{ type: "text", text: label }] : inline(label, depth + 1);
       if (href) add({ type: "link", href, children });
-      else children.forEach(add);
+      else {
+        children.forEach(add);
+        // an address that is worth copying is still shown
+        if (/^(http:\/\/|mailto:)/i.test(link.href) && label !== link.href) text += ` (${link.href})`;
+      }
       i = link.end;
     } else if (c === "<") {
       const rest = s.slice(i, i + REACH);
-      const auto = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i.exec(rest);
+      const auto = /^<((?:https?:\/\/|mailto:)?[^\s<>@]+@[^\s<>]+|https?:\/\/[^\s<>]+)>/i.exec(rest);
       const tag = auto ? null : TAG.exec(rest);
-      if (auto) add({ type: "link", href: auto[1], children: [{ type: "text", text: auto[1] }] });
+      if (auto && safeHref(auto[1])) add({ type: "link", href: auto[1], children: [{ type: "text", text: auto[1] }] });
+      else if (auto) text += auto[1];
       else if (tag) {
         const src = /^<img\b/i.test(tag[0]) ? safeHref(/\ssrc=["']([^"']+)["']/i.exec(tag[0])?.[1] ?? "") : null;
         if (src) add({ type: "link", href: src, children: [{ type: "text", text: /\salt=["']([^"']+)["']/i.exec(tag[0])?.[1] ?? src }] });
@@ -300,7 +305,7 @@ export function inline(s: string, depth = 0): Inline[] {
         add({ type: c === "~" ? "del" : n === 2 ? "strong" : "em", children: inline(s.slice(i + n, end), depth + 1) });
         i = end + n;
       }
-    } else if ((c === "h" || c === "H") && !WORD.test(s[i - 1] ?? "") && /^https?:\/\/[^\s<>]/i.test(s.slice(i, i + 9))) {
+    } else if ((c === "h" || c === "H") && !WORD.test(s[i - 1] ?? "") && /^https:\/\/[^\s<>]/i.test(s.slice(i, i + 9))) {
       let url = trimUrl(/^[^\s<>`]+/.exec(s.slice(i, i + REACH))![0]);
       while (url.endsWith(")") && url.split(")").length > url.split("(").length) url = trimUrl(url.slice(0, -1));
       add({ type: "link", href: url, children: [{ type: "text", text: url }] });

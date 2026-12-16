@@ -3,7 +3,7 @@
   import Rich from "./Rich.svelte";
   import { ask } from "./dialog.svelte";
   import { profileName } from "./names";
-  import { toSlash } from "./platform";
+  import { isWindows, toSlash } from "./platform";
   import { open } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
   import { api, errorText, type Profile } from "./api";
@@ -172,8 +172,8 @@
 
       {#if selected && !selected.writable && !isNew}
         <div class="warn">
-          <Rich k="profiles.cantWrite" args={{ file: selected.displayPath }} />
-          <pre>sudo chown $(whoami) "{selected.id}"</pre>
+          <Rich k={isWindows ? "profiles.cantWriteWindows" : "profiles.cantWrite"} args={{ file: selected.displayPath }} />
+          {#if !isWindows}<pre>sudo chown $(whoami) "{selected.id}"</pre>{/if}
         </div>
       {/if}
 
@@ -320,7 +320,7 @@
     place-items: center;
     font-weight: 700;
     color: white;
-    background: var(--accent);
+    background: var(--fill);
   }
   .meta {
     display: flex;

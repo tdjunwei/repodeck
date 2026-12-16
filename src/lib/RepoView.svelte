@@ -1611,7 +1611,7 @@
     display: grid;
     place-items: center;
     font-weight: 700;
-    background: var(--accent);
+    background: var(--fill);
     color: white;
   }
   .id-name {
@@ -1649,10 +1649,11 @@
     color: white;
   }
   .badge.info {
-    background: var(--info);
+    background: var(--fill);
   }
   .badge.good {
-    background: var(--good);
+    color: var(--on-good);
+    background: var(--fill-good);
   }
   .busy {
     position: absolute;
@@ -1845,7 +1846,7 @@
     padding-left: 25px;
   }
   .branch.head .track {
-    color: rgba(255, 255, 255, 0.85);
+    color: white;
   }
   .here {
     position: relative;
@@ -2428,7 +2429,7 @@
     pointer-events: none;
     padding: 3px 8px;
     border-radius: 5px;
-    background: var(--accent);
+    background: var(--fill);
     color: white;
     font-size: 12px;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);

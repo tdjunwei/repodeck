@@ -74,7 +74,10 @@ describe("markdown in pull requests", () => {
       "p:<a https://a.example/x_(y)|site> <a https://b.example/p?q=1|https://b.example/p?q=1>. (<a https://c.example|https://c.example>) <a https://d.example|https://d.example>",
     ]);
     expect(read("[a](javascript:alert(1)) [b](file:///etc/passwd) [c](../x.md) [d](data:text/html,x)")).toEqual(["p:a b c d"]);
-    expect(["JavaScript:x", " https://a", "vscode://x", "mailto:a@b.example"].map(safeHref)).toEqual([null, null, null, "mailto:a@b.example"]);
+    expect(["JavaScript:x", " https://a", "vscode://x", "http://a.example", "HTTPS://a.example"].map(safeHref)).toEqual([null, null, null, null, "HTTPS://a.example"]);
+    expect(read("[old](http://a.example/x) [mail](mailto:a@b.example) http://c.example <http://d.example> <me@b.example>")).toEqual([
+      "p:old (http://a.example/x) mail (mailto:a@b.example) http://c.example http://d.example me@b.example",
+    ]);
   });
 
   it("never loads a picture, and keeps html as words only", () => {

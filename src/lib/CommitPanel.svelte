@@ -429,12 +429,12 @@
   }
   .stage-all {
     border-color: transparent;
-    background: var(--good);
-    color: #0b1f16;
+    background: var(--fill-good);
+    color: var(--on-good);
     font-weight: 600;
   }
   .stage-all:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--good) 80%, #fff);
+    background: color-mix(in srgb, var(--fill-good) 80%, #fff);
   }
   .stage-all:disabled {
     background: color-mix(in srgb, var(--good) 25%, transparent);
@@ -592,13 +592,13 @@
   }
   /* stage reads as "go" (green), discard as "lose" (red) */
   .act.stage {
-    color: #0b1f16;
-    background: var(--good);
+    color: var(--on-good);
+    background: var(--fill-good);
     border-color: transparent;
     font-weight: 600;
   }
   .act.stage:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--good) 80%, #fff);
+    background: color-mix(in srgb, var(--fill-good) 80%, #fff);
   }
   .act.discard {
     display: inline-flex;
@@ -610,7 +610,7 @@
   }
   .act.discard:hover:not(:disabled) {
     color: #fff;
-    background: var(--bad);
+    background: var(--fill-bad);
     border-color: transparent;
   }
   .empty {

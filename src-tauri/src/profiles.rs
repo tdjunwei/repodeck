@@ -248,6 +248,11 @@ fn set_or_unset(file: &Path, key: &str, value: &str) -> GitResult<()> {
 fn require_writable(file: &Path, home: &Path) -> GitResult<()> {
     if writable(file) {
         Ok(())
+    } else if cfg!(windows) {
+        Err(GitError::Failed(format!(
+            "RepoDeck can't write {}. It is read-only or belongs to another user; in File Explorer, open its Properties, turn off Read-only and try again.",
+            display(file, home)
+        )))
     } else {
         Err(GitError::Failed(format!(
             "RepoDeck can't write {}. It is probably owned by another user; run this in Terminal and try again:\n  sudo chown $(whoami) \"{}\"",
@@ -826,17 +831,22 @@ mod tests {
         assert!(bak.contains("Before") && !bak.contains("includeIf"));
     }
 
-    #[cfg(unix)]
     #[test]
-    fn unwritable_file_error_suggests_chown() {
-        use std::os::unix::fs::PermissionsExt;
+    fn unwritable_file_error_says_what_to_do_on_this_system() {
         let h = home();
         let global = h.join(".gitconfig");
         let dir = h.join("ro").to_string_lossy().to_string().replace('\\', "/");
         let p = save(&global, &h, &input(None, "ro", "r@x", "", vec![dir.clone()])).unwrap();
-        std::fs::set_permissions(&p.id, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let mut readonly = std::fs::metadata(&p.id).unwrap().permissions();
+        readonly.set_readonly(true);
+        std::fs::set_permissions(&p.id, readonly.clone()).unwrap();
         let err = save(&global, &h, &input(Some(p.id.clone()), "ro", "r2@x", "", vec![dir])).unwrap_err();
         let msg = err.to_string();
-        assert!(msg.contains("sudo chown") && msg.contains(".gitconfig-ro"), "{msg}");
+        // so that the folder can be removed on Windows
+        #[allow(clippy::permissions_set_readonly_false)]
+        readonly.set_readonly(false);
+        std::fs::set_permissions(&p.id, readonly).unwrap();
+        assert!(msg.contains(if cfg!(windows) { "Read-only" } else { "sudo chown" }) && msg.contains(".gitconfig-ro"), "{msg}");
+        assert_eq!(msg.contains("chown"), !cfg!(windows), "{msg}");
     }
 }
