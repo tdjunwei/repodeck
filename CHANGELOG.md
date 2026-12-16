@@ -12,6 +12,7 @@
 - On a very busy computer a repo is no longer taken for one that isn't trusted, and a repo whose settings
   can't be read no longer holds up every refresh in a row.
 - The **Refresh** button also reloads the open repo's history, branches and name, as ⌘R / Ctrl+R does.
+- A long folder path in a profile is shown in full; part of it could be cut off in the middle.
 
 ## 0.4.8 — 2026-12-16
 

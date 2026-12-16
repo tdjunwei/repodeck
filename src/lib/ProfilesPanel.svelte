@@ -407,8 +407,11 @@
   .folder code,
   .cond {
     font-size: 12px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .folder button {
+    flex: none;
   }
   .add {
     align-self: flex-start;
