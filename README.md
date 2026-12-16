@@ -85,6 +85,7 @@ own groups. **Clone**, **Init** and **Open** at the top add more repos. **Fetch 
 
 Some repos bring programs of their own: hooks, or settings that name a program. RepoDeck lists what it found and
 asks whether you **trust** the repo before anything of it runs. Don't trust a folder you got from someone you don't know.
+The first push to a folder on this computer, not to a site, asks too, because hooks in that folder would run.
 You can trust one repo or everything in its folder, and take it back in Settings → Folders.
 
 ![The question whether to trust a repo, with the programs its settings name](docs/media/trust.webp)
