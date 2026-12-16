@@ -22,7 +22,7 @@
 
 <p align="center">
   <img src="docs/media/repodeck-demo.gif" alt="RepoDeck demo: open a repo, read a diff, commit, rebase by dragging a branch, choose how to push when the remote differs, view a pull request, open a profile, decide whether to trust a repo" width="100%">
-  <br><sub><a href="docs/media/repodeck-demo.mp4?raw=true">Download the full-quality video</a> (59 seconds, 3.7 MB). The repos and people shown are made up.</sub>
+  <br><sub><a href="docs/media/repodeck-demo.mp4?raw=true">Download the full-quality video</a> (59 seconds, 3.8 MB). The repos and people shown are made up.</sub>
 </p>
 
 - **Every repo in one list**, with its branch, changes, and commits ahead or behind.
