@@ -32,21 +32,30 @@ fn normalize_host(h: &str) -> Option<String> {
 
 /// The per-host usernames set in one config file, sorted by host.
 pub(crate) fn accounts_in(file: &Path) -> GitResult<Vec<Account>> {
-    let f = file.to_string_lossy();
-    let (code, out) = git::run_plain(&["config", "--file", &f, "-z", "--get-regexp", r"^credential\.https://.*\.username$"])?;
-    if code != 0 {
-        return Ok(vec![]);
-    }
-    let mut list: Vec<Account> = out
-        .split('\0')
-        .filter_map(|r| {
-            let (key, value) = r.split_once('\n')?;
+    Ok(accounts_of(&entries(file, r"^credential\.https://.*\.username$")?))
+}
+
+fn accounts_of(entries: &[(String, String)]) -> Vec<Account> {
+    let mut list: Vec<Account> = entries
+        .iter()
+        .filter_map(|(key, value)| {
             let host = key.strip_prefix("credential.https://")?.strip_suffix(".username")?;
             Some(Account { host: host.to_string(), username: value.to_string() })
         })
         .collect();
     list.sort_by(|a, b| a.host.cmp(&b.host));
-    Ok(list)
+    list
+}
+
+/// (key, value) of every entry whose key matches, in file order. One git for
+/// all of them: starting git is what takes the time, on Windows above all.
+fn entries(file: &Path, pattern: &str) -> GitResult<Vec<(String, String)>> {
+    let f = file.to_string_lossy();
+    let (code, out) = git::run_plain(&["config", "--file", &f, "-z", "--get-regexp", pattern])?;
+    if code != 0 {
+        return Ok(vec![]);
+    }
+    Ok(out.split('\0').filter_map(|r| r.split_once('\n')).map(|(k, v)| (k.to_string(), v.to_string())).collect())
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -122,30 +131,26 @@ pub(crate) fn writable(file: &Path) -> bool {
 
 /// (condition, path value) for every includeIf in the global config, in file order.
 pub(crate) fn includes(global: &Path) -> GitResult<Vec<(String, String)>> {
-    let g = global.to_string_lossy();
-    let (code, out) = git::run_plain(&["config", "--file", &g, "-z", "--get-regexp", r"^includeif\..*\.path$"])?;
-    if code != 0 {
-        return Ok(vec![]);
-    }
-    Ok(out
-        .split('\0')
-        .filter(|r| !r.is_empty())
-        .filter_map(|r| {
-            let (key, value) = r.split_once('\n')?;
+    Ok(entries(global, r"^includeif\..*\.path$")?
+        .into_iter()
+        .filter_map(|(key, value)| {
             let cond = key.strip_prefix("includeif.")?.strip_suffix(".path")?;
-            Some((cond.to_string(), value.to_string()))
+            Some((cond.to_string(), value))
         })
         .collect())
 }
 
 fn read(file: &Path, home: &Path, is_default: bool) -> GitResult<Profile> {
+    let all = entries(file, r"^(user\.(name|email)|credential\.https://.*\.username)$")?;
+    // the last one counts, as for git
+    let get = |key: &str| all.iter().rfind(|(k, _)| k == key).map(|(_, v)| v.trim().to_string()).filter(|v| !v.is_empty());
     Ok(Profile {
         id: slash(file),
         display_path: display(file, home),
         label: if is_default { "Default".into() } else { label_of(file) },
-        user_name: file_get(file, "user.name")?,
-        user_email: file_get(file, "user.email")?,
-        accounts: accounts_in(file)?,
+        user_name: get("user.name"),
+        user_email: get("user.email"),
+        accounts: accounts_of(&all),
         folders: vec![],
         other_conditions: vec![],
         writable: writable(file),
@@ -155,8 +160,14 @@ fn read(file: &Path, home: &Path, is_default: bool) -> GitResult<Profile> {
 
 pub fn list(global: &Path, home: &Path) -> GitResult<Vec<Profile>> {
     let mut out = vec![read(global, home, true)?];
+    out.extend(included(global, home, includes(global)?)?);
+    Ok(out)
+}
+
+/// The profiles these includeIf entries point at, sorted by label.
+fn included(global: &Path, home: &Path, includes: Vec<(String, String)>) -> GitResult<Vec<Profile>> {
     let mut extra: Vec<Profile> = vec![];
-    for (cond, value) in includes(global)? {
+    for (cond, value) in includes {
         let file = expand(&value, home, global);
         let id = slash(&file);
         let idx = match extra.iter().position(|p| p.id == id) {
@@ -176,8 +187,7 @@ pub fn list(global: &Path, home: &Path) -> GitResult<Vec<Profile>> {
         }
     }
     extra.sort_by_key(|p| p.label.to_lowercase());
-    out.extend(extra);
-    Ok(out)
+    Ok(extra)
 }
 
 // ---------------------------------------------------------------- writing
@@ -276,9 +286,10 @@ fn include_key(folder: &str) -> String {
 }
 
 fn find(global: &Path, home: &Path, id: &str) -> GitResult<Profile> {
-    list(global, home)?
-        .into_iter()
-        .find(|p| p.id == id)
+    let mut own = includes(global)?;
+    own.retain(|(_, value)| slash(&expand(value, home, global)) == id);
+    included(global, home, own)?
+        .pop()
         .ok_or_else(|| GitError::Failed(format!("profile {id} not found")))
 }
 
@@ -297,7 +308,7 @@ fn overlaps(a: &str, b: &str) -> bool {
 }
 
 /// Everything that can be checked without writing: a failed check changes nothing.
-fn validate(global: &Path, home: &Path, own_id: Option<&str>, folders: &[String]) -> GitResult<()> {
+fn validate(global: &Path, home: &Path, own_id: Option<&str>, folders: &[String], includes: &[(String, String)]) -> GitResult<()> {
     if folders.is_empty() {
         return Err(GitError::Failed("Add at least one folder for this profile.".into()));
     }
@@ -306,18 +317,20 @@ fn validate(global: &Path, home: &Path, own_id: Option<&str>, folders: &[String]
             "{f} contains wildcard characters ([ ] * ? \\). git would read it as a pattern, so the profile might not apply there. Rename the folder or edit ~/.gitconfig by hand."
         )));
     }
-    for other in list(global, home)? {
-        if other.is_default || Some(other.id.as_str()) == own_id {
+    for (cond, value) in includes {
+        let other = expand(value, home, global);
+        let Some(g) = cond.strip_prefix("gitdir:") else { continue };
+        if Some(slash(&other).as_str()) == own_id {
             continue;
         }
-        for g in &other.folders {
-            let g_abs = expand_folder(g, home);
-            if let Some(f) = folders.iter().find(|f| overlaps(&expand_folder(f, home), &g_abs)) {
-                return Err(GitError::Failed(format!(
-                    "{f} overlaps {g}, which belongs to profile \"{}\". git uses whichever rule comes last, so RepoDeck doesn't allow overlapping folders.",
-                    other.label
-                )));
-            }
+        let g = if cfg!(windows) { g.replace('\\', "/") } else { g.to_string() };
+        let g = g.trim_end_matches('/');
+        let g_abs = expand_folder(g, home);
+        if let Some(f) = folders.iter().find(|f| overlaps(&expand_folder(f, home), &g_abs)) {
+            return Err(GitError::Failed(format!(
+                "{f} overlaps {g}, which belongs to profile \"{}\". git uses whichever rule comes last, so RepoDeck doesn't allow overlapping folders.",
+                label_of(&other)
+            )));
         }
     }
     Ok(())
@@ -333,7 +346,8 @@ pub fn save(global: &Path, home: &Path, input: &ProfileInput) -> GitResult<Profi
     }
 
     let folders = normalize_folders(&input.folders);
-    validate(global, home, input.id.as_deref(), &folders)?;
+    let before = includes(global)?;
+    validate(global, home, input.id.as_deref(), &folders, &before)?;
 
     // (raw condition, raw value, folder) of this profile's existing gitdir: entries
     let (file, value, current) = match &input.id {
@@ -350,7 +364,7 @@ pub fn save(global: &Path, home: &Path, input: &ProfileInput) -> GitResult<Profi
         }
         Some(id) => {
             let file = PathBuf::from(id);
-            let current: Vec<(String, String, String)> = includes(global)?
+            let current: Vec<(String, String, String)> = before
                 .into_iter()
                 .filter(|(_, v)| expand(v, home, global) == file)
                 .filter_map(|(c, v)| {
@@ -544,6 +558,20 @@ mod tests {
         );
         assert_eq!(p.folders, vec![work.to_string_lossy().to_string().replace('\\', "/")]);
         assert!(p.writable);
+    }
+
+    #[test]
+    fn reads_values_the_way_git_does() {
+        let h = home();
+        let f = h.join(".gitconfig-x");
+        std::fs::write(&f, "[user]\n\tname = first\n\temail\n[User]\n\tName = \"  last \"\n[credential \"https://b.example\"]\n\tusername = bob\n[credential \"https://a.example\"]\n\tusername = ann\n\thelper = !secret\n").unwrap();
+        let p = read(&f, &h, false).unwrap();
+        assert_eq!((p.user_name.as_deref(), p.user_email), (Some("last"), None));
+        assert_eq!(p.user_name, file_get(&f, "user.name").unwrap());
+        assert_eq!(p.accounts, accounts_in(&f).unwrap());
+        assert_eq!(p.accounts.iter().map(|a| a.host.as_str()).collect::<Vec<_>>(), ["a.example", "b.example"]);
+        let none = read(&h.join("missing"), &h, false).unwrap();
+        assert_eq!((none.user_name, none.user_email, none.accounts.len()), (None, None, 0));
     }
 
     #[test]

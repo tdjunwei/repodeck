@@ -6,7 +6,8 @@
   import { toSlash } from "./platform";
   import { open } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
-  import { api, errorText, type Account, type Profile } from "./api";
+  import { api, errorText, type Profile } from "./api";
+  import { draftOf, keepTyping, type Draft } from "./profileDraft";
 
   const COMMON_HOSTS = ["github.com", "gitlab.com", "bitbucket.org", "dev.azure.com"];
   import { app } from "./store.svelte";
@@ -15,17 +16,9 @@
 
   let { initialId, origin }: { initialId?: string; origin?: string } = $props();
 
-  interface Draft {
-    id: string | null;
-    label: string;
-    userName: string;
-    userEmail: string;
-    accounts: Account[];
-    folders: string[];
-  }
-
   let selectedId = $state<string | null>(untrack(() => initialId ?? app.profiles[0]?.id ?? null));
   let draft = $state<Draft | null>(null);
+  let base: Draft | null = null; // the form as it was opened or last sent: what differs was typed since
   let saving = $state(false);
   let error = $state<string | null>(null);
 
@@ -42,14 +35,8 @@
   }
 
   function load(p: Profile) {
-    draft = {
-      id: p.id,
-      label: p.label,
-      userName: p.userName ?? "",
-      userEmail: p.userEmail ?? "",
-      accounts: p.accounts.map((a) => ({ ...a })),
-      folders: [...p.folders],
-    };
+    draft = draftOf(p);
+    base = draftOf(p);
     error = null;
   }
 
@@ -81,18 +68,26 @@
 
   async function save() {
     if (!draft) return;
+    const sent = $state.snapshot(draft);
+    const form = draft;
+    base = sent;
     saving = true;
     error = null;
+    // another profile can be opened meanwhile: this one's result must not replace that form
+    const stillOpen = () => !!draft && (draft === form || (sent.id !== null && draft.id === sent.id));
     try {
-      const saved = await api.saveProfile($state.snapshot(draft));
-      await app.loadProfiles();
-      await app.refreshAll();
+      const saved = await api.saveProfile(sent);
+      await app.refreshAll(); // the profiles too
       app.version++;
-      selectedId = saved.id;
-      load(saved);
+      if (stillOpen()) {
+        draft = keepTyping($state.snapshot(draft!), base!, saved);
+        base = draftOf(saved);
+        selectedId = saved.id;
+      }
       app.toast("success", saved.userEmail ? t("profiles.saved", { name: saved.label, email: saved.userEmail }) : t("profiles.savedNoEmail", { name: saved.label }));
     } catch (e) {
-      error = errorText(e);
+      if (stillOpen()) error = errorText(e);
+      else app.toast("error", errorText(e));
     } finally {
       saving = false;
     }
@@ -105,13 +100,13 @@
       { kind: "warning" },
     );
     if (!ok) return;
+    const gone = selected.id;
     try {
-      await api.deleteProfile(selected.id);
-      await app.loadProfiles();
-      await app.refreshAll();
+      await api.deleteProfile(gone);
+      await app.refreshAll(); // the profiles too
       app.version++;
       const first = app.profiles[0];
-      if (first) select(first);
+      if (first && selectedId === gone) select(first);
     } catch (e) {
       error = errorText(e);
     }
@@ -119,7 +114,9 @@
 
   // connecting writes the push account into the profile file: pick that up
   async function accountsChanged() {
+    const id = selectedId;
     await app.loadProfiles();
+    if (selectedId !== id) return;
     const p = app.profiles.find((x) => x.id === selectedId);
     if (p && draft) draft.accounts = p.accounts.map((a) => ({ ...a }));
   }
