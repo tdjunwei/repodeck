@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- The description of a new pull request, the comment box on a pull request and the patterns in Settings → AI look
+  like the other text boxes; they were plain grey ones.
+
 ## 0.4.9 — 2026-12-16
 
 ### Changed

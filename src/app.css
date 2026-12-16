@@ -126,7 +126,8 @@ button.primary {
   color: white;
 }
 
-input {
+input,
+textarea {
   font: inherit;
   color: inherit;
   background: var(--bg);
@@ -136,7 +137,8 @@ input {
   outline: none;
 }
 
-input:focus {
+input:focus,
+textarea:focus {
   border-color: var(--accent);
 }
 
