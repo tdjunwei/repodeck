@@ -15,6 +15,8 @@
 - On a very busy computer a repo is no longer taken for one that isn't trusted, and a repo whose settings
   can't be read no longer holds up every refresh in a row.
 - A new worktree for a branch with a name in Chinese, Japanese or Korean gets a folder with that name, not "-".
+- A comment you are writing stays with its pull request; after opening another one it could be posted there.
+  It is also kept when posting fails.
 - The **Refresh** button also reloads the open repo's history, branches and name, as ⌘R / Ctrl+R does.
 - A long folder path in a profile is shown in full; part of it could be cut off in the middle.
 - What you type while a profile is being saved stays, in that profile or in another one you opened meanwhile.

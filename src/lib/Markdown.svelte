@@ -6,16 +6,21 @@
   let { text }: { text: string } = $props();
   const tree = $derived(markdown(text));
 
-  function follow(e: MouseEvent, href: string) {
-    e.preventDefault(); // in the browser, never in the app's window
-    openUrl(href).catch(() => {});
-  }
+  // Links open in the browser. They carry no address of their own, or the system's right-click menu and
+  // dragging could take the app's window there.
+  const follow = (href: string) => void openUrl(href).catch(() => {});
 </script>
 
 {#snippet words(list: Inline[])}
   {#each list as n, i (i)}{#if n.type === "text"}{n.text}{:else if n.type === "code"}<code>{n.text}</code
-      >{:else if n.type === "br"}<br />{:else if n.type === "link"}<a href={n.href} title={n.href} onclick={(e) => follow(e, n.href)} onauxclick={(e) => follow(e, n.href)}
-        >{@render words(n.children)}</a
+      >{:else if n.type === "br"}<br />{:else if n.type === "link"}<span
+        class="link"
+        role="link"
+        tabindex="0"
+        title={n.href}
+        onclick={() => follow(n.href)}
+        onauxclick={(e) => e.button === 1 && follow(n.href)}
+        onkeydown={(e) => e.key === "Enter" && follow(n.href)}>{@render words(n.children)}</span
       >{:else}<svelte:element this={n.type}>{@render words(n.children)}</svelte:element>{/if}{/each}
 {/snippet}
 
@@ -139,11 +144,11 @@
     border-top: 1px solid var(--line);
     margin: 18px 0;
   }
-  a {
+  .link {
     color: var(--accent);
-    text-decoration: none;
+    cursor: pointer;
   }
-  a:hover {
+  .link:hover {
     text-decoration: underline;
   }
   .wide {
@@ -156,6 +161,7 @@
   th,
   td {
     border: 1px solid var(--line);
+    min-width: 5em; /* beside a wide column, Chinese would go one character a line */
     padding: 5px 10px;
     text-align: left;
     vertical-align: top;

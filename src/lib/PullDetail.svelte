@@ -25,7 +25,9 @@
   let error = $state<unknown>(null); // as it came, so it follows the language
   let busy = $state<string | null>(null);
   let method = $state("merge");
-  let reply = $state("");
+  // what is being written belongs to its pull request: another one opened meanwhile has its own
+  let replies = $state<Record<number, string>>({});
+  const reply = $derived(replies[number] ?? "");
   let review = $state<(AiReview & { number: number }) | null>(null);
 
   async function aiReview() {
@@ -75,8 +77,10 @@
       app.toast("success", done);
       onchanged();
       await load();
+      return true;
     } catch (e) {
       app.toast("error", errorText(e));
+      return false;
     } finally {
       busy = null;
     }
@@ -117,9 +121,10 @@
   }
 
   async function send() {
+    const n = number;
     const text = reply;
-    await act("comment", () => api.prComment(path, number, text), t("pull.commentPosted"));
-    reply = "";
+    const sent = await act("comment", () => api.prComment(path, n, text), t("pull.commentPosted"));
+    if (sent && replies[n] === text) replies[n] = "";
   }
 
   const passed = $derived(pr?.checks.filter((c) => c.conclusion === "success" || c.conclusion === "skipped" || c.conclusion === "neutral").length ?? 0);
@@ -228,7 +233,7 @@
       {:else}
         <div class="muted small">{t("pull.noComments")}</div>
       {/each}
-      <textarea bind:value={reply} rows="3" placeholder={t("pull.leaveComment")}></textarea>
+      <textarea bind:value={() => reply, (v) => (replies[number] = v)} rows="3" placeholder={t("pull.leaveComment")}></textarea>
       <div class="actions">
         <span class="spacer"></span>
         <button onclick={send} disabled={!!busy || !reply.trim()}>{busy === "comment" ? t("pull.posting") : t("pull.comment")}</button>
@@ -239,7 +244,7 @@
       <div class="label">{t("common.files")} · {pr.files.length}</div>
       {#each pr.files as f (f.filename)}
         <div class="file" title={f.filename}>
-          <span class="st st-{f.status}">{f.status.slice(0, 1).toUpperCase()}</span>
+          <span class="st st-{f.status}">{f.status === "removed" ? "D" : f.status.slice(0, 1).toUpperCase()}</span>
           <span class="fname">{f.filename.split("/").pop()} <span class="muted">{f.filename.split("/").slice(0, -1).join("/")}</span></span>
           <span class="good small">+{f.additions}</span><span class="bad small">−{f.deletions}</span>
         </div>
@@ -323,6 +328,8 @@
     background: color-mix(in srgb, var(--bad) 25%, transparent);
   }
   code {
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-family: var(--mono);
     font-size: 11.5px;
   }
