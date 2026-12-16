@@ -828,3 +828,101 @@ fn honest_repos_get_no_question() {
     g(&b.base(), &["clone", "-q", "bait", "copy"]);
     no_question(&b.base().join("copy"), "a clone of a folder");
 }
+
+// ---- the third look
+
+#[test]
+fn an_unfinished_rebase_cant_bring_a_program() {
+    for (file, step, asks) in [
+        ("rebase-merge/git-rebase-todo", "exec EVIL", true), ("rebase-merge/git-rebase-todo", "pick 1234 x\n  x EVIL", true),
+        ("rebase-merge/git-rebase-todo", "x\tEVIL", true), ("sequencer/todo", "exec EVIL", true),
+        ("rebase-merge/git-rebase-todo", "pick 1234 exec something\nfixup -C 12 y\n# exec no\nupdate-ref refs/heads/a", false), ("sequencer/todo", "revert 12 x", false),
+    ] {
+        let b = Bait::new();
+        crate::trust::act(&b.path()).expect("remembered as fine");
+        let f = b.dir.join(".git").join(file);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, step.replace("EVIL", &b.evil())).unwrap();
+        assert_eq!(crate::trust::act(&b.path()).is_err(), asks, "{step}");
+    }
+}
+
+#[test]
+fn a_git_folder_that_a_branch_can_write_to_is_asked_about() {
+    let b = Bait::new();
+    g(&b.dir, &["commit", "-qam", "x"]);
+    std::fs::rename(b.dir.join(".git"), b.dir.join("gd")).unwrap();
+    std::fs::write(b.dir.join(".git"), "gitdir: gd\n").unwrap();
+    assert!(crate::trust::act(&b.path()).is_err() && crate::trust::fetch(&b.path()).is_err(), ".git is a file");
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(b.dir.join(".git")).unwrap();
+        std::os::unix::fs::symlink("gd", b.dir.join(".git")).unwrap();
+        assert!(crate::trust::act(&b.path()).is_err(), ".git is a link");
+    }
+    // the shared part only
+    let b = Bait::new();
+    let git = b.dir.join(".git");
+    std::fs::create_dir_all(b.dir.join("shared")).unwrap();
+    for f in ["objects", "refs", "config"] {
+        std::fs::rename(git.join(f), b.dir.join("shared").join(f)).unwrap();
+    }
+    std::fs::write(git.join("commondir"), "../shared\n").unwrap();
+    assert!(crate::trust::act(&b.path()).is_err(), "commondir");
+}
+
+#[test]
+fn a_folder_that_borrows_another_repo_is_asked_about() {
+    let b = Bait::new();
+    let door = b.base().join("door");
+    std::fs::create_dir_all(&door).unwrap();
+    std::fs::write(door.join(".git"), format!("gitdir: {}\n", crate::platform::slash(&b.dir.join(".git")))).unwrap();
+    let d = door.to_string_lossy().to_string();
+    crate::trust::view(&d).expect("looking is fine");
+    assert!(crate::trust::act(&d).is_err() && crate::trust::fetch(&d).is_err());
+    crate::trust::act(&b.path()).expect("the repo itself");
+    // also when that repo is trusted
+    crate::trust::add(&b.path(), false).unwrap();
+    assert!(crate::trust::act(&d).is_err());
+    crate::trust::remove(&crate::platform::slash(&std::fs::canonicalize(&b.dir).unwrap())).unwrap();
+}
+
+#[test]
+fn a_config_that_includes_a_file_is_asked_about_before_a_change() {
+    for (k, v) in [("include.path", "../inc"), ("includeIf.onbranch:x.path", "more")] {
+        let b = Bait::new();
+        g(&b.dir, &["config", k, v]);
+        crate::trust::view(&b.path()).expect("nothing there yet");
+        assert!(crate::trust::act(&b.path()).is_err() && crate::trust::fetch(&b.path()).is_err(), "{k}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn what_is_remembered_doesnt_hide_a_link() {
+    for f in ["FETCH_HEAD", "hooks", "rebase-merge/done", "worktrees/a/HEAD"] {
+        let b = Bait::new();
+        std::fs::remove_dir_all(b.dir.join(".git/hooks")).unwrap();
+        crate::trust::act(&b.path()).expect("fine so far");
+        let link = b.dir.join(".git").join(f);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink("/nonexistent/x", link).unwrap();
+        assert!(crate::trust::act(&b.path()).is_err(), "{f}");
+    }
+}
+
+#[test]
+fn a_bare_repo_with_worktrees_beside_it_gets_no_question() {
+    let b = Bait::new();
+    g(&b.dir, &["commit", "-qam", "x"]);
+    let proj = b.base().join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    g(&b.base(), &["clone", "-q", "--bare", "bait", "proj/.bare"]);
+    std::fs::write(proj.join(".git"), "gitdir: ./.bare\n").unwrap();
+    g(&proj, &["worktree", "add", "-q", "main"]);
+    for d in [proj.clone(), proj.join("main")] {
+        let r = d.to_string_lossy().to_string();
+        crate::trust::act(&r).unwrap_or_else(|e| panic!("{r}: {e} {:?}", crate::trust::findings(&r)));
+        crate::trust::fetch(&r).unwrap();
+    }
+}

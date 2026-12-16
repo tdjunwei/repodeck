@@ -193,27 +193,81 @@ fn is_link(p: &Path) -> bool {
 const HOOKS_PATH: &str = "core.hooksPath";
 const LINK: &str = "a link inside .git";
 const RECURSE: &str = "submodule.recurse";
+const INCLUDE: &str = "include.path";
+const STEP: &str = "a step of an unfinished rebase";
+const GIT_DIR: &str = "its .git folder is somewhere else";
+const TOO_MANY: &str = "more files in .git than can be checked";
+const ALWAYS: &[&str] = &[HOOKS_PATH, LINK, RECURSE, INCLUDE, STEP, GIT_DIR, TOO_MANY];
 
 /// git writes into its own folder all the time. Where a file there is a link,
 /// it writes what the link leads to: a fetch could rewrite the user's files.
+/// Looked at before every change, not remembered: it costs next to nothing.
 fn links_in(dir: &Path) -> Vec<Found> {
-    let mut left = 50_000;
-    // (folder, does it hold folders that count too)
-    let mut folders = vec![(dir.to_path_buf(), false), (dir.join("logs"), true), (dir.join("refs"), true), (dir.join("objects"), false), (dir.join("info"), false)];
-    while let Some((folder, deep)) = folders.pop() {
+    let found = |name: &str, p: &Path| vec![Found { name: name.into(), value: crate::platform::slash(p) }];
+    let mut left = 500_000;
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
         for e in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
             left -= 1;
-            let Ok(kind) = e.file_type() else { continue };
-            // hooks have a check of their own, which also looks at where the user keeps theirs
-            if (kind.is_symlink() && !(folder == dir && e.file_name() == "hooks")) || left == 0 {
-                return vec![Found { name: LINK.into(), value: crate::platform::slash(&e.path()) }];
+            if left == 0 {
+                return found(TOO_MANY, dir);
             }
-            if deep && kind.is_dir() {
-                folders.push((e.path(), true));
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_symlink() {
+                return found(LINK, &e.path());
+            }
+            let top = folder == dir;
+            // hooks and submodules have checks of their own; of the many files of
+            // objects and LFS the folders are enough
+            let skipped = top && (e.file_name() == "hooks" || e.file_name() == "modules");
+            let many = folder.parent() == Some(dir) && folder.file_name().is_some_and(|n| n == "objects" || n == "lfs");
+            if kind.is_dir() && !skipped && !many {
+                folders.push(e.path());
             }
         }
     }
     vec![]
+}
+
+/// Steps of a rebase or cherry-pick that stopped halfway, where "Continue"
+/// would go on: a step can be a program. RepoDeck never writes such a step.
+const UNFINISHED: &[&str] = &["rebase-merge/git-rebase-todo", "sequencer/todo"];
+
+fn programs_to_continue(git_dir: &Path) -> Vec<Found> {
+    let harmless = |l: &str| {
+        let step = l.split_ascii_whitespace().next().unwrap_or("#");
+        step.starts_with('#')
+            || ["pick", "p", "revert", "reword", "r", "edit", "e", "squash", "s", "fixup", "f", "drop", "d", "label", "l", "reset", "t", "merge", "m", "update-ref", "u", "break", "b", "noop"].contains(&step)
+    };
+    UNFINISHED
+        .iter()
+        .filter_map(|f| {
+            let text = String::from_utf8_lossy(&std::fs::read(git_dir.join(f)).ok()?).into_owned();
+            let step = text.lines().find(|l| !harmless(l))?;
+            Some(Found { name: STEP.into(), value: step.trim().chars().take(200).collect() })
+        })
+        .collect()
+}
+
+/// Is the git folder where a branch could put files into it, or somebody else's?
+/// git protects only what is called ".git".
+fn odd_git_dir(repo: &Path, git_dir: &Path, common: &Path, own: &[(String, String)]) -> Option<Found> {
+    let dot = repo.join(".git");
+    let kind = std::fs::symlink_metadata(&dot).ok()?; // none: a folder inside a repo
+    let last = |key: &str| own.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.to_lowercase());
+    // an ordinary one; or a bare repo with its worktrees beside it, which has no files of its own
+    if kind.is_dir() && same(&dot, git_dir) && same(git_dir, common) || last("core.bare").is_some_and(|v| v == "true") {
+        return None;
+    }
+    let here = real(repo);
+    let found = |value: &Path| Some(Found { name: GIT_DIR.into(), value: crate::platform::slash(value) });
+    if real(git_dir).starts_with(&here) && !kind.is_dir() || real(common).starts_with(&here) && !same(common, &dot) {
+        return found(git_dir);
+    }
+    // a worktree's entry leads back here; a submodule says so in core.worktree, which `inspect` compares
+    let main = common.parent().unwrap_or(common);
+    let is_worktree = !same(git_dir, common) && belongs_to(repo, git_dir, common, main);
+    if is_worktree || last("core.worktree").is_some() { None } else { found(git_dir) }
 }
 
 /// Do these settings send git into submodules? Without them it stays out (see git.rs).
@@ -229,7 +283,8 @@ fn usual_hooks(dir: &Path, common: &Path) -> bool {
         return false;
     }
     let settled = std::fs::canonicalize(dir).ok().or_else(|| Some(std::fs::canonicalize(dir.parent()?).ok()?.join(dir.file_name()?)));
-    settled == Some(real(common).join("hooks"))
+    let any_case = cfg!(any(windows, target_os = "macos"));
+    settled.is_some_and(|s| s.parent() == Some(&real(common)) && s.file_name().is_some_and(|n| n == "hooks" || any_case && n.eq_ignore_ascii_case("hooks")))
 }
 
 // ---------------------------------------------------------------- looking, carefully
@@ -307,6 +362,8 @@ fn inspect(repo: &str) -> GitResult<Seen> {
     // stamped before they are read, so a change in between is noticed next time
     let mut files = vec![git_dir.join("config.worktree"), common.join("config"), common.join("config.worktree"), hooks_dir.clone()];
     files.extend(HOOKS.iter().map(|h| hooks_dir.join(h)));
+    files.extend(UNFINISHED.iter().map(|f| git_dir.join(f)));
+    files.push(git_dir.join("commondir"));
     let dot_git = Path::new(repo).join(".git");
     // a folder's time moves with every git command; what's in it is covered above
     if !dot_git.is_dir() {
@@ -340,10 +397,10 @@ fn inspect(repo: &str) -> GitResult<Seen> {
         let full = s.value.starts_with(['/', '~', '%']) || Path::new(s.value).is_absolute();
         s.scope != "local" && s.scope != "worktree" && full
     });
-    let mut hooks = links_in(&git_dir);
-    if hooks.is_empty() && !same(&git_dir, &common) {
-        hooks = links_in(&common);
-    }
+    let mut hooks = programs_to_continue(&git_dir);
+    hooks.extend(odd_git_dir(Path::new(repo), &git_dir, &common, &own));
+    // what it includes can change, or appear, in the middle of a command
+    hooks.extend(own.iter().find(|(k, _)| k.starts_with("include.") || k.starts_with("includeif.")).map(|(_, v)| Found { name: INCLUDE.into(), value: v.clone() }));
     // a user who wants submodules followed everywhere is asked for the repos that have some
     let follow = |s: &&Setting| recurses(s.key, s.value);
     if let Some(r) = all.iter().find(|s| follow(s) && (s.scope == "local" || s.scope == "worktree")).or_else(|| all.iter().find(follow).filter(|_| common.join("modules").exists() || Path::new(repo).join(".gitmodules").exists())) {
@@ -599,10 +656,13 @@ fn git_dir_findings(repo: &str, dir: &Path, hooks: &[&str]) -> Vec<Found> {
     out
 }
 
-/// Submodules: git goes into them for a fetch, and to see whether they changed.
-/// Each has a config and hooks of its own.
+/// What lies inside its .git, and its submodules: git goes into them for a fetch,
+/// and to see whether they changed. Each has a config and hooks of its own.
 fn inside(repo: &str, s: &Seen, hooks: &[&str], depth: usize) -> Vec<Found> {
-    let mut out = vec![];
+    let mut out = links_in(&s.common); // a worktree's own part is in there too
+    if out.is_empty() && !real(&s.known.git_dir).starts_with(real(&s.common)) {
+        out = links_in(&s.known.git_dir);
+    }
     let mut known = vec![real(&s.known.git_dir)];
     if has_submodules(s) {
         let ask = |args: &[&str]| git::run_bare(repo, args, PATIENCE);
@@ -668,7 +728,7 @@ fn has_submodules(s: &Seen) -> bool {
 
 /// Is this one of the hooks asked about? A hooks folder elsewhere may hold any.
 fn runs(found: &Found, hooks: &[&str]) -> bool {
-    [HOOKS_PATH, LINK, RECURSE].contains(&found.name.as_str()) || hooks.contains(&found.name.as_str())
+    ALWAYS.contains(&found.name.as_str()) || hooks.contains(&found.name.as_str())
 }
 
 /// May git look into this repo? Checked before every git command.
