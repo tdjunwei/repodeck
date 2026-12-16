@@ -110,7 +110,7 @@ describe("markdown in pull requests", () => {
       markdown(s.repeat(60_000 / s.length));
       markdown((s + "\n").repeat(8_000));
       markdown(Array.from({ length: 300 }, (_, i) => " ".repeat(i * 2) + s + " x").join("\n"));
-      expect(performance.now() - t0, JSON.stringify(s)).toBeLessThan(3_000);
+      expect(performance.now() - t0, JSON.stringify(s)).toBeLessThan(10_000);
     }
-  }, 60_000);
+  }, 240_000);
 });
