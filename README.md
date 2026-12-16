@@ -132,7 +132,8 @@ changes, and **AI review** checks them for problems.
 ### Pull requests
 
 The branch panel lists the repo's open pull requests (merge requests on GitLab). Click one to see its checks,
-files and conversation, and to comment, check it out, merge or close it. The **+** button creates a new one.
+files and conversation, and to comment, check it out, merge or close it. The **+** button creates a new one;
+type part of a branch's name to find it.
 
 ![A pull request with its checks, files and conversation](docs/media/pull-request.webp)
 

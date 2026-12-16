@@ -5,6 +5,7 @@
   import { untrack } from "svelte";
   import { api, errorText } from "./api";
   import { toSlash } from "./platform";
+  import BranchPicker from "./BranchPicker.svelte";
 
   let {
     path,
@@ -70,14 +71,14 @@
     {#if mode === "new"}
       <div class="row">
         <label class="field grow"><span>{t("newTree.branchName")}</span><input bind:value={name} placeholder="feature/my-task" /></label>
-        <label class="field"><span>{t("newTree.from")}</span>
-          <select bind:value={base}>{#each bases as b (b)}<option value={b}>{baseLabel(b)}</option>{/each}</select></label
-        >
+        <div class="field grow"><span>{t("newTree.from")}</span>
+          <BranchPicker bind:value={base} options={bases} show={baseLabel} label={t("newTree.from")} />
+        </div>
       </div>
     {:else}
-      <label class="field"><span>{t("newTree.branch")}</span>
-        <select bind:value={existing}>{#each branches as b (b)}<option value={b}>{b}</option>{/each}</select></label
-      >
+      <div class="field"><span>{t("newTree.branch")}</span>
+        <BranchPicker bind:value={existing} options={branches} label={t("newTree.branch")} />
+      </div>
     {/if}
     <label class="field">
       <span>{t("newTree.folder")}</span>

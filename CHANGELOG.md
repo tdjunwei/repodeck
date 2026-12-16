@@ -5,6 +5,7 @@
 ### Changed
 - The settings window keeps one size and place on every tab, and the tabs glide from one to the next. In
   **Folders**, **Cancel** and **Save & rescan** stay in view while you scroll.
+- Branches for a new pull request or worktree are found by typing part of the name.
 
 ### Fixed
 - After a switch, the branch panel marks the right branch at once, and double-clicking the one you just left
@@ -14,7 +15,7 @@
 - The **Refresh** button also reloads the open repo's history, branches and name, as ⌘R / Ctrl+R does.
 - A long folder path in a profile is shown in full; part of it could be cut off in the middle.
 - What you type while a profile is being saved stays, in that profile or in another one you opened meanwhile.
-  Saving is also faster, most of all on Windows.
+  Saving is also faster, most of all on Windows. When it fails after you left the profile, a message says so.
 
 ## 0.4.8 — 2026-12-16
 

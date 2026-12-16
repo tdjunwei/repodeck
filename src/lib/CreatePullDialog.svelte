@@ -8,6 +8,7 @@
   import { app } from "./store.svelte";
   import { untrack } from "svelte";
   import { sentNote } from "./aiFormat";
+  import BranchPicker from "./BranchPicker.svelte";
 
   let {
     path,
@@ -86,15 +87,15 @@
   <div class="dialog">
     <h2>{t("newPull.title", { noun: nounOf(site) })}</h2>
     <div class="row">
-      <label class="field">
+      <div class="field">
         <span>{t("newPull.merge")}</span>
-        <select bind:value={head}>{#each branches as b (b)}<option value={b}>{b}</option>{/each}</select>
-      </label>
+        <BranchPicker bind:value={head} options={branches} label={t("newPull.merge")} />
+      </div>
       <span class="arrow">→</span>
-      <label class="field">
+      <div class="field">
         <span>{t("newPull.into")}</span>
-        <select bind:value={base}>{#each branches as b (b)}<option value={b}>{b}</option>{/each}</select>
-      </label>
+        <BranchPicker bind:value={base} options={branches} label={t("newPull.into")} />
+      </div>
     </div>
     <div class="ai">
       <button onclick={aiWrite} disabled={aiBusy || busy || head === base}>{aiBusy ? t("newPull.writing") : t("newPull.aiWrite")}</button>
