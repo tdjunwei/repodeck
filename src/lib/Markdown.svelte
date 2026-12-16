@@ -3,8 +3,8 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { markdown, type Block, type Inline } from "./markdown";
 
-  let { text }: { text: string } = $props();
-  const tree = $derived(markdown(text));
+  let { text, share = 1 }: { text: string; share?: number } = $props();
+  const tree = $derived(markdown(text, share));
 
   // Links open in the browser. They carry no address of their own, or the system's right-click menu and
   // dragging could take the app's window there.

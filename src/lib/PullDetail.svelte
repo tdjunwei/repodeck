@@ -227,7 +227,7 @@
               {#if c.state}<span class="rstate {c.state.toLowerCase()}">{stateLabel[c.state] ?? c.state}</span>{/if}
               <span class="muted">{dateTime(c.at)}</span>
             </div>
-            {#if c.body.trim()}<Markdown text={c.body} />{/if}
+            {#if c.body.trim()}<Markdown text={c.body} share={pr.conversation.length} />{/if}
           </div>
         </div>
       {:else}

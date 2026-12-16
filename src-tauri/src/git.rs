@@ -29,7 +29,14 @@ pub type GitResult<T> = Result<T, GitError>;
 /// A git command in a repo the user trusts, or one with nothing to distrust.
 pub fn command(repo: &str, args: &[&str]) -> GitResult<Command> {
     crate::trust::view(repo)?;
-    Ok(unchecked(repo, args))
+    if crate::trust::is_trusted(repo) {
+        return Ok(unchecked(repo, args));
+    }
+    // a repo inside this one has a config and hooks of its own, and may appear with
+    // the very commits that are being fetched: stay out of all of them
+    let mut all = vec!["-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false", "-c", "push.recurseSubmodules=no"];
+    all.extend_from_slice(args);
+    Ok(unchecked(repo, &all))
 }
 
 fn unchecked(repo: &str, args: &[&str]) -> Command {
@@ -91,6 +98,8 @@ fn base_command() -> Command {
     // RepoDeck looks into every repo it finds, and these two let a repo's own
     // config start a program just by being looked at
     cmd.args(["-c", "core.fsmonitor=false", "-c", "log.showSignature=false"]);
+    // nor is a repo inside another one looked into: its filters would start
+    cmd.args(["-c", "diff.ignoreSubmodules=dirty"]);
     cmd
 }
 
@@ -234,7 +243,20 @@ fn describe_failure(args: &[&str], out: &Output) -> GitError {
     let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
     let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let msg = if !stderr.is_empty() { stderr } else { stdout };
-    GitError::Failed(format!("git {} failed: {}", typed(args).join(" "), msg))
+    GitError::Failed(without_logins(&format!("git {} failed: {}", typed(args).join(" "), msg)))
+}
+
+/// Addresses without the name and password some have in them: what git says
+/// ends up in screenshots and bug reports.
+pub(crate) fn without_logins(text: &str) -> String {
+    let mut parts = text.split("://");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for p in parts {
+        let host_ends = p.find(|c: char| c == '/' || c.is_whitespace() || matches!(c, '\'' | '"')).unwrap_or(p.len());
+        out.push_str("://");
+        out.push_str(p[..host_ends].rfind('@').map_or(p, |at| &p[at + 1..]));
+    }
+    out
 }
 
 /// Run git and return stdout; a non-zero exit becomes an error carrying stderr.
@@ -254,7 +276,7 @@ pub fn run_verbose(repo: &str, args: &[&str]) -> GitResult<String> {
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     if out.status.success() {
-        Ok(text.trim().to_string())
+        Ok(without_logins(text.trim()))
     } else {
         Err(describe_failure(args, &out))
     }

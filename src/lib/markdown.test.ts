@@ -92,6 +92,18 @@ describe("markdown in pull requests", () => {
     expect(read("```\n<!-- kept -->\n```")).toEqual(["code:<!-- kept -->"]);
   });
 
+  it("doesn't blow a small text up into millions of cells", () => {
+    const table = (wide: number, rows: number) => `|${"a|".repeat(wide)}\n|${"-|".repeat(wide)}\n${"|\n".repeat(rows)}\nafter`;
+    expect(markdown(table(4000, 4000)).map((b) => b.type)).toEqual(["code", "para"]);
+    expect(markdown(table(10, 100)).map((b) => b.type)).toEqual(["table", "para"]);
+    expect(markdown("x\n".repeat(150_000)).map((b) => b.type)).toEqual(["code"]);
+    // many small ones count together, and so do many comments
+    const tables = markdown(`${table(70, 60)}\n\n`.repeat(150)).filter((b) => b.type === "table");
+    expect(tables.length).toBe(1);
+    expect(markdown(table(10, 100), 20).map((b) => b.type)).toEqual(["code", "para"]);
+    expect(markdown(table(3, 8), 500).map((b) => b.type)).toEqual(["table", "para"]);
+  });
+
   it("finishes on odd text", () => {
     for (const s of ["[", "*", "`a", "_a ", "**a", "<", "> ", "- ", "| ", "(", "![", "~~a ", "&", "https://a.b(", "\\", "#", "1. ", "<!--", "  - "]) {
       const t0 = performance.now();

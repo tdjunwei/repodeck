@@ -25,8 +25,16 @@ export type Block =
 
 const DEPTH = 12; // nesting deeper than this is shown as text
 const REACH = 4000; // how far a closing mark is looked for, so odd text can't take forever
+// More than anyone writes by hand. Every row is drawn as wide as the head, so a short text can ask for millions.
+const CELLS = 5000;
+const LENGTH = 200_000;
 
-export function markdown(text: string): Block[] {
+let cellsLeft = CELLS; // for the text being read
+
+/** `share`: how many texts are shown together, as the comments of one pull request. */
+export function markdown(text: string, share = 1): Block[] {
+  cellsLeft = Math.max(200, Math.floor(CELLS / share));
+  if (text.length > LENGTH) return [{ type: "code", text }];
   return blocks(uncomment(text.replace(/\r\n?/g, "\n")).split("\n"), 0);
 }
 
@@ -136,8 +144,16 @@ function blocks(source: string[], depth: number): Block[] {
     const align = line.includes("|") && i + 1 < lines.length ? alignOf(lines[i + 1]) : null;
     const head = align && cells(line);
     if (align && head && head.length === align.length) {
+      let end = i + 2;
+      while (end < lines.length && lines[end].includes("|")) end++;
+      cellsLeft -= (end - i) * align.length;
+      if (cellsLeft < 0) {
+        out.push({ type: "code", text: lines.slice(i, end).join("\n") });
+        i = end;
+        continue;
+      }
       const rows: Inline[][][] = [];
-      for (i += 2; i < lines.length && lines[i].includes("|"); i++) {
+      for (i += 2; i < end; i++) {
         const row = cells(lines[i]);
         rows.push(align.map((_, k) => inline(row[k] ?? "")));
       }

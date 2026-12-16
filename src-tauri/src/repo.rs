@@ -313,28 +313,37 @@ pub fn current_branch(repo: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// `git switch`, quietly: otherwise it lists local changes afterwards, and goes
+/// into a repo inside this one for that, whose filters would start.
+pub fn switch(repo: &str, args: &[&str], to: &str) -> GitResult<String> {
+    let mut all = vec!["switch", "--quiet"];
+    all.extend_from_slice(args);
+    let said = git::run_verbose(repo, &all)?;
+    Ok(format!("{said}\nSwitched to {to}").trim().to_string())
+}
+
 /// Check out a branch. For "origin/x" switch to local "x", creating a
 /// tracking branch when it does not exist yet.
 pub fn checkout(repo: &str, name: &str, remote: bool) -> GitResult<String> {
     if remote {
         let local = name.split_once('/').map(|(_, b)| b).unwrap_or(name);
         if local_exists(repo, local) {
-            git::run_verbose(repo, &["switch", local])
+            switch(repo, &[local], local)
         } else {
-            git::run_verbose(repo, &["switch", "--track", name])
+            switch(repo, &["--track", name], local)
         }
     } else {
-        git::run_verbose(repo, &["switch", name])
+        switch(repo, &[name], name)
     }
 }
 
 pub fn checkout_commit(repo: &str, sha: &str) -> GitResult<String> {
-    git::run_verbose(repo, &["switch", "--detach", sha])
+    switch(repo, &["--detach", sha], &sha[..sha.len().min(7)])
 }
 
 pub fn create_branch(repo: &str, name: &str, at: &str, checkout: bool) -> GitResult<String> {
     if checkout {
-        git::run_verbose(repo, &["switch", "-c", name, at])
+        switch(repo, &["-c", name, at], name)
     } else {
         git::run_verbose(repo, &["branch", name, at])
     }

@@ -150,6 +150,10 @@ pub fn add_worktree(repo: &str, path: &str, branch: &str, new_branch: bool, base
 
 /// Remove a working tree; without `force` git refuses when it has uncommitted work.
 pub fn remove_worktree(repo: &str, path: &str, force: bool) -> GitResult<String> {
+    // git looks for changes in it first, with a config that only that worktree has
+    if let Err(e @ GitError::Untrusted(_)) = crate::trust::act(path) {
+        return Err(e);
+    }
     let mut args = vec!["worktree", "remove"];
     if force {
         args.push("--force");

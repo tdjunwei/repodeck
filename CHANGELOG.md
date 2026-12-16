@@ -11,6 +11,15 @@
 - Colours are easier to read, in the light theme above all: green, red, orange and blue text, grey notes and
   white text on buttons.
 
+### Security
+- The question whether to trust a repo could be bypassed by a repo that was copied or unpacked with its `.git`
+  folder: through its hooks folder, a hook that looked like Git LFS's, its submodules, links inside `.git`, the
+  folder it pushes to, and several settings. All of these are asked about now. A plain `git clone` never brings
+  any of them along.
+- **Show in Finder** on a repo whose folder is named like an app (`x.app`) started it; now it only shows it.
+- The window can't be taken to a website, for example by a link dropped on it.
+- A name and password in a repo's address are left out of messages.
+
 ### Fixed
 - After a switch, the branch panel marks the right branch at once, and double-clicking the one you just left
   works. The list no longer waits for the name you commit with to be read.

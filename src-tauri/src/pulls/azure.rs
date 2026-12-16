@@ -217,6 +217,7 @@ pub fn detail(c: &Ctx, number: u64) -> GitResult<PullDetail> {
 
 /// Azure has no unified diff API: fetch both sides and let git compute it.
 pub fn diff(c: &Ctx, repo: &str, number: u64) -> GitResult<String> {
+    crate::trust::fetch(repo)?; // the only review that has git do something
     let p = get_pr(c, number)?;
     let (src, dst) = (st(&p, "/lastMergeSourceCommit/commitId"), st(&p, "/lastMergeTargetCommit/commitId"));
     if src.is_empty() || dst.is_empty() {

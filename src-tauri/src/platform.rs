@@ -234,6 +234,13 @@ pub fn open_in(app: &str, path: &str) -> std::io::Result<bool> {
     }
 }
 
+/// Would macOS take this folder for an app or another kind of document?
+#[cfg(not(windows))]
+fn may_be_bundle(path: &std::path::Path) -> bool {
+    let inner = path.file_name().map(|n| n.to_string_lossy().trim_start_matches('.').contains('.')).unwrap_or(true);
+    inner || path.join("Contents").exists()
+}
+
 /// Open a folder in VS Code, a terminal, or the file manager.
 #[cfg(not(windows))]
 pub fn open_in(app: &str, path: &str) -> std::io::Result<bool> {
@@ -243,7 +250,9 @@ pub fn open_in(app: &str, path: &str) -> std::io::Result<bool> {
         match app {
             "vscode" => cmd.args(["-a", "Visual Studio Code", path]),
             "terminal" => cmd.args(["-a", "Terminal", path]),
-            _ => cmd.arg(path),
+            // macOS starts a folder that is an app; that one is only shown
+            _ if may_be_bundle(std::path::Path::new(path)) => cmd.args(["-R", path]),
+            _ => cmd.args(["-a", "Finder", path]),
         };
     } else {
         cmd = Command::new(match app {
@@ -436,6 +445,23 @@ mod tests {
             for d in std::env::split_paths(&orig) {
                 assert!(dirs.contains(&d));
             }
+        }
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod bundle_tests {
+    #[test]
+    fn a_folder_that_could_be_an_app_is_only_shown() {
+        use super::may_be_bundle;
+        let base = crate::profiles::testutil::home();
+        std::fs::create_dir_all(base.join("plain/Contents")).unwrap();
+        std::fs::create_dir_all(base.join("repo")).unwrap();
+        for d in ["notes.app", "x.pkg", "site.example", "plain"] {
+            assert!(may_be_bundle(&base.join(d)), "{d}");
+        }
+        for d in ["repo", ".dotfiles"] {
+            assert!(!may_be_bundle(&base.join(d)), "{d}");
         }
     }
 }

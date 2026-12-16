@@ -455,10 +455,10 @@ fn checkout_from(repo: &str, number: u64, head: &str, same_repo: bool, pull_ref:
     git::run_network(repo, "origin", &["fetch", "origin", &format!("+{source}:{kept}")])?;
     if rev(&format!("refs/heads/{local}")).is_none() {
         let track = if same_repo { "--track" } else { "--no-track" };
-        git::run_verbose(repo, &["switch", "-c", &local, track, &kept])?;
+        crate::repo::switch(repo, &["-c", &local, track, &kept], &local)?;
         return Ok(local);
     }
-    git::run_verbose(repo, &["switch", &local])?;
+    crate::repo::switch(repo, &[&local], &local)?;
     let (mine, new) = (rev("HEAD"), rev(&kept));
     let contains = |a: &str, b: &str| git::succeeds(repo, &["merge-base", "--is-ancestor", b, a]);
     if contains("HEAD", &kept) {

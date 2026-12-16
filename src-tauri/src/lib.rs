@@ -751,11 +751,38 @@ fn menu_language(app: AppHandle, language: String) -> GitResult<()> {
     Ok(())
 }
 
+/// The window shows the app and nothing else: a link dropped on it, or opened
+/// from the system's menu, must not put a website in its place.
+fn stay_home<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("stay-home").on_navigation(|_, url| is_home(url.scheme(), url.host_str())).build()
+}
+
+fn is_home(scheme: &str, host: Option<&str>) -> bool {
+    match scheme {
+        "tauri" => host == Some("localhost"), // macOS
+        "http" | "https" => host == Some("tauri.localhost") || (cfg!(dev) && host == Some("localhost")), // Windows
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    #[test]
+    fn the_window_never_leaves_the_app() {
+        use super::is_home;
+        assert!(is_home("tauri", Some("localhost")) && is_home("http", Some("tauri.localhost")) && is_home("https", Some("tauri.localhost")));
+        for (s, h) in [("https", Some("evil.test")), ("https", Some("tauri.localhost.evil.test")), ("file", None), ("data", None), ("tauri", Some("evil"))] {
+            assert!(!is_home(s, h), "{s} {h:?}");
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     platform::learn_shell_path();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(stay_home())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())

@@ -40,6 +40,7 @@ fn starts_something(key: &str, value: &str, lfs_extended: bool) -> bool {
     let (section, rest) = key.split_once('.').unwrap_or((key, ""));
     let last = rest.rsplit('.').next().unwrap_or("");
     let is_bool = matches!(value.to_lowercase().as_str(), "" | "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0");
+    let is_yes = matches!(value.to_lowercase().as_str(), "true" | "yes" | "on" | "1");
     match section {
         "core" => match last {
             "fsmonitor" => !is_bool,
@@ -56,13 +57,26 @@ fn starts_something(key: &str, value: &str, lfs_extended: bool) -> bool {
         "pager" => !is_bool,
         "sequence" => last == "editor",
         "interactive" => last == "difffilter",
-        "remote" => matches!(last, "uploadpack" | "receivepack" | "vcs"),
+        "remote" => matches!(last, "uploadpack" | "receivepack" | "vcs" | "proxy"),
+        // an address that stands for a folder on this disk, see `address_on_disk`
+        "url" => !matches!(on_disk(rest.rsplit_once('.').map_or("", |(base, _)| base)), Place::Elsewhere),
+        "gc" => last == "recentobjectshook",
+        "tar" => last == "command",
+        // what the stock LFS hooks call; newer gits also read alias.<name>.command
+        "alias" => rest.eq_ignore_ascii_case("lfs") || rest.to_ascii_lowercase().starts_with("lfs."),
         "uploadpack" => last == "packobjectshook",
         "protocol" => value != "never",
         "lfs" => rest.starts_with("extension.") || rest.starts_with("customtransfer.") || last == "standalonetransferagent",
         "submodule" => last == "update" && value.trim_start().starts_with('!'),
-        // not programs, but they let someone else read the tokens git sends
-        "http" => matches!(last, "sslcainfo" | "sslcapath" | "proxysslcainfo") || (last == "sslverify" && matches!(value.to_lowercase().as_str(), "false" | "no" | "off" | "0")),
+        "http" => match last {
+            // not programs, but they let someone else read the tokens git sends
+            "sslcainfo" | "sslcapath" | "proxysslcainfo" => true,
+            "proxy" => !value.is_empty(),
+            "sslverify" => !is_yes, // git takes "", "00" and "0x0" for no as well
+            // with these a server writes a file of the repo's choosing
+            "cookiefile" | "savecookies" => true,
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -80,7 +94,7 @@ fn settings(raw: &str) -> Vec<Setting<'_>> {
     let t: Vec<&str> = raw.split('\0').collect();
     t.chunks_exact(3)
         .map(|c| {
-            let (key, value) = c[2].split_once('\n').unwrap_or((c[2], ""));
+            let (key, value) = c[2].split_once('\n').unwrap_or((c[2], "true")); // a key without "=" is a yes
             Setting { scope: c[0], origin: c[1], key, value }
         })
         .collect()
@@ -107,19 +121,53 @@ const FETCH_HOOKS: &[&str] = &["reference-transaction", "pre-auto-gc", "post-ind
 
 /// git-lfs puts these into every repo that uses it.
 fn is_lfs_hook(text: &str, name: &str) -> bool {
+    let mut lines = text.lines().map(|l| l.trim_matches([' ', '\t', '\r']));
+    if lines.next() != Some("#!/bin/sh") {
+        return false; // the first line names the program that reads the rest
+    }
     let mut calls = false;
-    text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).all(|l| {
-        let call = l == format!("git lfs {name} \"$@\"");
+    lines.filter(|l| !l.is_empty() && !l.starts_with('#')).all(|l| {
+        let call = l == format!("git lfs {name} \"$@\"") || (name == "pre-push" && l == "git lfs push --stdin $*");
         calls |= call;
-        call || (l.starts_with("command -v git-lfs >/dev/null 2>&1 || {") && !l.contains("$(") && !l.contains('`') && l.ends_with("exit 2; }"))
+        let guard = l.strip_prefix("command -v git-lfs >/dev/null 2>&1 || { ").and_then(|l| l.strip_suffix("; exit 2; }").or_else(|| l.strip_suffix("; exit 0; }")));
+        call || guard.is_some_and(only_says_something)
     }) && calls
 }
 
-fn hooks_in(dir: &Path) -> Vec<Found> {
-    HOOKS
+/// `echo` or `printf` of plain words and quoted text to stderr, and nothing else.
+fn only_says_something(command: &str) -> bool {
+    let Some(rest) = command.strip_prefix("echo ").or_else(|| command.strip_prefix("printf ")) else { return false };
+    let rest = rest.replacen(">&2", "", 1);
+    let mut quoted = false;
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => quoted = !quoted,
+            '$' | '`' => return false,
+            '\\' if quoted => {
+                chars.next();
+            }
+            _ if quoted => {}
+            c if c.is_ascii_alphanumeric() || " -_.,%".contains(c) => {}
+            _ => return false,
+        }
+    }
+    !quoted
+}
+
+/// Hooks in this folder that git would run, of those names.
+fn hooks_in(dir: &Path, names: &[&str]) -> Vec<Found> {
+    names
         .iter()
-        .filter_map(|name| {
-            let f = dir.join(name);
+        .flat_map(|name| {
+            let exe = cfg!(windows).then(|| (*name, dir.join(format!("{name}.exe"))));
+            [Some((*name, dir.join(name))), exe].into_iter().flatten()
+        })
+        .filter_map(|(name, f)| {
+            // what a link leads to can change, or appear, with the next branch
+            if is_link(&f) {
+                return Some(Found { name: name.to_string(), value: crate::platform::slash(&f) });
+            }
             let m = std::fs::metadata(&f).ok()?;
             #[cfg(unix)]
             {
@@ -135,6 +183,53 @@ fn hooks_in(dir: &Path) -> Vec<Found> {
             Some(Found { name: name.to_string(), value: crate::platform::slash(&f) })
         })
         .collect()
+}
+
+fn is_link(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// Findings that matter whatever is being done.
+const HOOKS_PATH: &str = "core.hooksPath";
+const LINK: &str = "a link inside .git";
+const RECURSE: &str = "submodule.recurse";
+
+/// git writes into its own folder all the time. Where a file there is a link,
+/// it writes what the link leads to: a fetch could rewrite the user's files.
+fn links_in(dir: &Path) -> Vec<Found> {
+    let mut left = 50_000;
+    // (folder, does it hold folders that count too)
+    let mut folders = vec![(dir.to_path_buf(), false), (dir.join("logs"), true), (dir.join("refs"), true), (dir.join("objects"), false), (dir.join("info"), false)];
+    while let Some((folder, deep)) = folders.pop() {
+        for e in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            left -= 1;
+            let Ok(kind) = e.file_type() else { continue };
+            // hooks have a check of their own, which also looks at where the user keeps theirs
+            if (kind.is_symlink() && !(folder == dir && e.file_name() == "hooks")) || left == 0 {
+                return vec![Found { name: LINK.into(), value: crate::platform::slash(&e.path()) }];
+            }
+            if deep && kind.is_dir() {
+                folders.push((e.path(), true));
+            }
+        }
+    }
+    vec![]
+}
+
+/// Do these settings send git into submodules? Without them it stays out (see git.rs).
+fn recurses(key: &str, value: &str) -> bool {
+    matches!(key, "submodule.recurse" | "fetch.recursesubmodules" | "push.recursesubmodules") && !matches!(value.to_lowercase().as_str(), "" | "false" | "no" | "off" | "0" | "on-demand")
+        || key == "push.recursesubmodules" && value.eq_ignore_ascii_case("on-demand")
+}
+
+/// Is this the hooks folder every repo has? Any other may lie in the working
+/// tree, where a hook appears with the next branch.
+fn usual_hooks(dir: &Path, common: &Path) -> bool {
+    if is_link(dir) {
+        return false;
+    }
+    let settled = std::fs::canonicalize(dir).ok().or_else(|| Some(std::fs::canonicalize(dir.parent()?).ok()?.join(dir.file_name()?)));
+    settled == Some(real(common).join("hooks"))
 }
 
 // ---------------------------------------------------------------- looking, carefully
@@ -159,6 +254,8 @@ struct Seen {
     known: Known,
     /// The shared git directory, to recognise a trusted repo's other worktrees.
     common: PathBuf,
+    /// Where its own config lets it push.
+    addresses: Vec<String>,
     /// Files that decide the answer, as they were.
     stamps: Vec<(PathBuf, Stamp)>,
     /// Which files count can change without any of them changing: never reuse.
@@ -190,7 +287,7 @@ fn stamp(p: &Path) -> Stamp {
 fn unreadable(repo: &str, why: &str) -> Seen {
     let config = Path::new(repo).join(".git").join("config");
     let found = Found { name: "its config can't be read".into(), value: why.into() };
-    Seen { findings: Findings { programs: vec![found], hooks: vec![] }, known: Known::default(), common: PathBuf::new(), stamps: vec![(config.clone(), stamp(&config))], fickle: false, at: Instant::now() }
+    Seen { findings: Findings { programs: vec![found], hooks: vec![] }, known: Known::default(), common: PathBuf::new(), addresses: vec![], stamps: vec![(config.clone(), stamp(&config))], fickle: false, at: Instant::now() }
 }
 
 fn inspect(repo: &str) -> GitResult<Seen> {
@@ -202,8 +299,11 @@ fn inspect(repo: &str) -> GitResult<Seen> {
         let p = Path::new(l.unwrap_or_default());
         if p.is_absolute() { p.to_path_buf() } else { Path::new(repo).join(p) }
     };
-    let mut lines = dirs.lines();
-    let (git_dir, common, hooks_dir) = (abs(lines.next()), abs(lines.next()), abs(lines.next()));
+    let lines: Vec<&str> = dirs.strip_suffix('\n').unwrap_or(&dirs).split('\n').map(|l| if cfg!(windows) { l.trim_end_matches('\r') } else { l }).collect();
+    if lines.len() != 3 {
+        return Ok(unreadable(repo, "a path in it has a line break"));
+    }
+    let (git_dir, common, hooks_dir) = (abs(Some(lines[0])), abs(Some(lines[1])), abs(Some(lines[2])));
     // stamped before they are read, so a change in between is noticed next time
     let mut files = vec![git_dir.join("config.worktree"), common.join("config"), common.join("config.worktree"), hooks_dir.clone()];
     files.extend(HOOKS.iter().map(|h| hooks_dir.join(h)));
@@ -235,15 +335,33 @@ fn inspect(repo: &str) -> GitResult<Seen> {
             programs.push(Found { name: "core.worktree".into(), value: to.clone() });
         }
     }
-    let own_hooks_path = own.iter().any(|(k, _)| k == "core.hookspath");
-    let users_hooks_path = all.iter().any(|s| s.key == "core.hookspath") && !own_hooks_path;
-    let hooks = if users_hooks_path { vec![] } else { hooks_in(&hooks_dir) };
+    // a folder of the user's own, for all repos; one that isn't a full path lies in each repo
+    let users_hooks = all.iter().rev().find(|s| s.key == "core.hookspath").is_some_and(|s| {
+        let full = s.value.starts_with(['/', '~', '%']) || Path::new(s.value).is_absolute();
+        s.scope != "local" && s.scope != "worktree" && full
+    });
+    let mut hooks = links_in(&git_dir);
+    if hooks.is_empty() && !same(&git_dir, &common) {
+        hooks = links_in(&common);
+    }
+    // a user who wants submodules followed everywhere is asked for the repos that have some
+    let follow = |s: &&Setting| recurses(s.key, s.value);
+    if let Some(r) = all.iter().find(|s| follow(s) && (s.scope == "local" || s.scope == "worktree")).or_else(|| all.iter().find(follow).filter(|_| common.join("modules").exists() || Path::new(repo).join(".gitmodules").exists())) {
+        hooks.push(Found { name: RECURSE.into(), value: format!("{}={}", r.key, r.value) });
+    }
+    if !users_hooks {
+        hooks.extend(hooks_in(&hooks_dir, HOOKS));
+        if !usual_hooks(&hooks_dir, &common) {
+            hooks.push(Found { name: HOOKS_PATH.into(), value: crate::platform::slash(&hooks_dir) });
+        }
+    }
+    let addresses = own.iter().filter(|(k, _)| is_address(k)).map(|(_, v)| v.clone()).collect();
     // a repo's own includes, and any that depend on the branch or the remotes
     let fickle = own.iter().any(|(k, _)| k.starts_with("include.") || k.starts_with("includeif."))
         || all.iter().any(|s| s.key.starts_with("includeif.onbranch:") || s.key.starts_with("includeif.hasconfig:"));
     let email_from = all.iter().rev().find(|s| s.key == "user.email").and_then(|s| file_of(s.origin)).map(|f| crate::platform::slash(&f));
     let known = Known { git_dir, untrusted: git::untrusted_in(&own), email_from };
-    Ok(Seen { findings: Findings { programs, hooks }, known, common, stamps, fickle, at: Instant::now() })
+    Ok(Seen { findings: Findings { programs, hooks }, known, common, addresses, stamps, fickle, at: Instant::now() })
 }
 
 fn seen(repo: &str) -> GitResult<Seen> {
@@ -347,8 +465,210 @@ pub fn remove(path: &str) -> GitResult<Trusted> {
 
 fn trusted(repo: &str, s: &Seen) -> bool {
     let t = list();
+    if t.covers(Path::new(repo)) {
+        return true;
+    }
     // another worktree of a trusted repo shares its config and hooks
-    t.covers(Path::new(repo)) || s.common.file_name().is_some_and(|n| n == ".git") && s.common.parent().is_some_and(|main| t.covers(main))
+    let Some(main) = s.common.parent().filter(|_| s.common.file_name().is_some_and(|n| n == ".git")) else { return false };
+    t.covers(main) && belongs_to(Path::new(repo), &s.known.git_dir, &s.common, main)
+}
+
+/// Any folder can say that it is a worktree of some repo. A real one is known
+/// there: its entry in the repo's .git leads back to the folder.
+fn belongs_to(dir: &Path, git_dir: &Path, common: &Path, main: &Path) -> bool {
+    let root = if same(git_dir, common) {
+        main.to_path_buf()
+    } else {
+        if git_dir.parent().map(real) != Some(real(common).join("worktrees")) {
+            return false;
+        }
+        let Ok(back) = std::fs::read_to_string(git_dir.join("gitdir")) else { return false };
+        match git_dir.join(back.trim_end_matches(['\n', '\r'])).parent() {
+            Some(p) => p.to_path_buf(),
+            None => return false,
+        }
+    };
+    real(dir).starts_with(real(&root))
+}
+
+// ---------------------------------------------------------------- repos inside, and repos it pushes to
+
+/// Keys whose value can be where a push goes.
+fn is_address(key: &str) -> bool {
+    key == "remote.pushdefault" || (key.starts_with("remote.") && (key.ends_with(".url") || key.ends_with(".pushurl"))) || (key.starts_with("branch.") && (key.ends_with(".remote") || key.ends_with(".pushremote")))
+}
+
+enum Place<'a> {
+    /// A site.
+    Elsewhere,
+    /// A folder on this disk.
+    Folder(&'a str),
+    /// One on this disk that git works out in a way of its own.
+    Unclear,
+}
+
+fn on_disk(address: &str) -> Place<'_> {
+    if let Some(p) = address.strip_prefix("file://") {
+        // git drops a host, and reads %75 as "u"
+        return match p {
+            p if !p.starts_with('/') || p.contains('%') => Place::Unclear,
+            p if cfg!(windows) => Place::Folder(&p[1..]), // /C:/x
+            p => Place::Folder(p),
+        };
+    }
+    let before = address.split(['/', '\\']).next().unwrap_or_default();
+    let drive = cfg!(windows) && before.len() == 2 && before.ends_with(':');
+    match address {
+        "" | "." => Place::Elsewhere, // "." is this repo
+        a if a.contains("://") || (before.contains(':') && !drive) => Place::Elsewhere,
+        a if a.starts_with('~') => Place::Unclear,
+        a => Place::Folder(a),
+    }
+}
+
+fn exists(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok() // git takes a HEAD that is a link to nothing
+}
+
+/// Hooks git runs in the repo that is pushed to.
+const PUSHED_HOOKS: &[&str] = &["pre-receive", "update", "post-receive", "post-update", "proc-receive", "push-to-checkout", "reference-transaction", "pre-auto-gc"];
+
+/// A push into a folder runs that folder's hooks, here and now.
+fn pushed_to(repo: &str, s: &Seen) -> Vec<Found> {
+    let mut out = vec![];
+    for address in &s.addresses {
+        let base = match on_disk(address) {
+            Place::Elsewhere => continue,
+            Place::Folder(p) => Path::new(repo).join(p),
+            Place::Unclear => {
+                out.push(Found { name: "a push into a folder".into(), value: address.clone() });
+                continue;
+            }
+        };
+        let with_git = PathBuf::from(format!("{}.git", base.to_string_lossy()));
+        for dir in [base.join(".git"), base, with_git.join(".git"), with_git] {
+            let found = if dir.is_file() {
+                vec![Found { name: ".git".into(), value: crate::platform::slash(&dir) }] // it leads elsewhere
+            } else if exists(&dir.join("HEAD")) {
+                git_dir_findings(repo, &dir, PUSHED_HOOKS)
+            } else {
+                vec![]
+            };
+            out.extend(found.into_iter().map(|f| Found { name: format!("{address}: {}", f.name), value: f.value }));
+        }
+    }
+    // addresses kept the way git did before it had a config
+    for old in ["remotes", "branches"] {
+        if let Some(f) = std::fs::read_dir(s.common.join(old)).ok().and_then(|mut d| d.find_map(|e| e.ok())) {
+            out.push(Found { name: old.into(), value: crate::platform::slash(&f.path()) });
+        }
+    }
+    out
+}
+
+/// What a git directory brings that isn't a repo of its own here: its files are
+/// read without asking git to enter it.
+fn git_dir_findings(repo: &str, dir: &Path, hooks: &[&str]) -> Vec<Found> {
+    let mut own = vec![];
+    for f in ["config", "config.worktree"] {
+        let file = dir.join(f);
+        if !file.exists() {
+            continue;
+        }
+        let name = file.to_string_lossy();
+        match git::run_bare(repo, &["config", "--file", &name, "-z", "--list"], PATIENCE) {
+            Ok(Some(raw)) => own.extend(raw.split('\0').filter(|r| !r.is_empty()).map(|r| {
+                let (k, v) = r.split_once('\n').unwrap_or((r, "true"));
+                (k.to_string(), v.to_string())
+            })),
+            _ => return vec![Found { name: "its config can't be read".into(), value: crate::platform::slash(&file) }],
+        }
+    }
+    let mut out = programs_in(&own);
+    // an include isn't followed here, so it has to be asked about
+    out.extend(own.iter().filter(|(k, _)| k == "core.hookspath" || k.starts_with("include.") || k.starts_with("includeif.")).map(|(k, v)| Found { name: k.clone(), value: v.clone() }));
+    if exists(&dir.join("commondir")) {
+        out.push(Found { name: "commondir".into(), value: crate::platform::slash(dir) }); // its config and hooks are elsewhere
+    }
+    out.extend(links_in(dir));
+    let folder = dir.join("hooks");
+    if is_link(&folder) {
+        out.push(Found { name: HOOKS_PATH.into(), value: crate::platform::slash(&folder) });
+    }
+    out.extend(hooks_in(&folder, hooks));
+    out
+}
+
+/// Submodules: git goes into them for a fetch, and to see whether they changed.
+/// Each has a config and hooks of its own.
+fn inside(repo: &str, s: &Seen, hooks: &[&str], depth: usize) -> Vec<Found> {
+    let mut out = vec![];
+    let mut known = vec![real(&s.known.git_dir)];
+    if has_submodules(s) {
+        let ask = |args: &[&str]| git::run_bare(repo, args, PATIENCE);
+        let (Ok(Some(top)), Ok(Some(files))) = (ask(&["rev-parse", "--show-toplevel"]), ask(&["ls-files", "--stage", "-z", "--full-name", ":/"])) else {
+            return vec![Found { name: "its list of files can't be read".into(), value: crate::platform::slash(&s.known.git_dir.join("index")) }];
+        };
+        let top = Path::new(top.strip_suffix('\n').unwrap_or(&top));
+        for path in files.split('\0').filter(|l| l.starts_with("16")).filter_map(|l| l.split_once('\t')).map(|(_, p)| p) {
+            let dir = top.join(path);
+            if std::fs::symlink_metadata(dir.join(".git")).is_err() {
+                continue; // not downloaded
+            }
+            let name = dir.to_string_lossy();
+            let named = |f: Found| Found { name: format!("{path}: {}", f.name), value: f.value };
+            let Ok(n) = seen(&name) else {
+                out.push(named(Found { name: "its config can't be read".into(), value: String::new() }));
+                continue;
+            };
+            let git_dir = real(&n.known.git_dir);
+            if known.contains(&git_dir) {
+                continue;
+            }
+            known.push(git_dir);
+            out.extend(n.findings.programs.iter().chain(n.findings.hooks.iter().filter(|h| runs(h, hooks))).cloned().map(named));
+            if depth == 0 {
+                out.push(named(Found { name: "repos inside repos, too deep to check".into(), value: String::new() }));
+            } else {
+                out.extend(inside(&name, &n, hooks, depth - 1).into_iter().map(named));
+            }
+        }
+    }
+    // the ones git keeps for other branches
+    let mut left = 2000;
+    let mut folders = vec![s.common.join("modules")];
+    while let Some(dir) = folders.pop() {
+        let entries: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        for e in entries {
+            left -= 1;
+            if left == 0 {
+                out.push(Found { name: "more submodules than can be checked".into(), value: crate::platform::slash(&dir) });
+                return out;
+            }
+            if !exists(&e.join("HEAD")) {
+                folders.push(e); // "libs/one" is kept as a folder in a folder
+                continue;
+            }
+            folders.push(e.join("modules"));
+            if !known.contains(&real(&e)) {
+                let name = crate::platform::slash(e.strip_prefix(s.common.join("modules")).unwrap_or(&e));
+                out.extend(git_dir_findings(repo, &e, hooks).into_iter().map(|f| Found { name: format!("{name}: {}", f.name), value: f.value }));
+            }
+        }
+    }
+    out
+}
+
+/// Does the index name a submodule? Its mode is written out in the file, so the
+/// common answer, no, costs no git. git ignores the mode's last bits.
+fn has_submodules(s: &Seen) -> bool {
+    let shared = std::fs::read_dir(&s.known.git_dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("sharedindex.")));
+    std::iter::once(s.known.git_dir.join("index")).chain(shared).any(|f| std::fs::read(f).is_ok_and(|b| b.windows(3).any(|w| w[0] == 0 && w[1] == 0 && w[2] & 0xF0 == 0xE0)))
+}
+
+/// Is this one of the hooks asked about? A hooks folder elsewhere may hold any.
+fn runs(found: &Found, hooks: &[&str]) -> bool {
+    [HOOKS_PATH, LINK, RECURSE].contains(&found.name.as_str()) || hooks.contains(&found.name.as_str())
 }
 
 /// May git look into this repo? Checked before every git command.
@@ -363,24 +683,41 @@ pub fn known(repo: &str) -> GitResult<Known> {
     if s.findings.programs.is_empty() || trusted(repo, &s) { Ok(s.known) } else { Err(GitError::Untrusted("view")) }
 }
 
+/// Did the user say yes to this repo?
+pub fn is_trusted(repo: &str) -> bool {
+    seen(repo).is_ok_and(|s| trusted(repo, &s))
+}
+
 /// May this repo be changed (which runs its hooks)?
 pub fn act(repo: &str) -> GitResult<()> {
-    gate(repo, HOOKS)
+    gate(repo, HOOKS, true)
 }
 
 pub fn fetch(repo: &str) -> GitResult<()> {
-    gate(repo, FETCH_HOOKS)
+    gate(repo, FETCH_HOOKS, false)
 }
 
-fn gate(repo: &str, hooks: &[&str]) -> GitResult<()> {
+const DEPTH: usize = 5;
+
+fn gate(repo: &str, hooks: &[&str], pushes: bool) -> GitResult<()> {
     let s = seen(repo)?;
-    let quiet = !s.findings.hooks.iter().any(|h| hooks.contains(&h.name.as_str()));
-    if (s.findings.programs.is_empty() && quiet) || trusted(repo, &s) { Ok(()) } else { Err(GitError::Untrusted("act")) }
+    let quiet = s.findings.programs.is_empty() && !s.findings.hooks.iter().any(|h| runs(h, hooks));
+    if trusted(repo, &s) || (quiet && inside(repo, &s, hooks, DEPTH).is_empty() && !(pushes && !pushed_to(repo, &s).is_empty())) {
+        Ok(())
+    } else {
+        Err(GitError::Untrusted("act"))
+    }
 }
 
 /// What the page shows when it asks.
 pub fn findings(repo: &str) -> GitResult<Findings> {
-    Ok(seen(repo)?.findings)
+    let s = seen(repo)?;
+    let mut f = s.findings.clone();
+    if f.programs.is_empty() {
+        f.hooks.extend(inside(repo, &s, HOOKS, DEPTH));
+        f.hooks.extend(pushed_to(repo, &s));
+    }
+    Ok(f)
 }
 
 #[cfg(test)]
