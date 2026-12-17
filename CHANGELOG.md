@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.11 — 2026-12-17
 
 ### Changed
 - Dragging a branch onto another one merges the dragged branch into the one it is dropped on, as in GitKraken;
