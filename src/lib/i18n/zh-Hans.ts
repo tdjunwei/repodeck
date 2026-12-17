@@ -727,6 +727,7 @@ export const zhHans: Messages = {
   "drop.pull": "创建从 {head} 到 {base} 的 {noun}",
   "drop.pushPull": "推送 {head} 并创建到 {base} 的 {noun}",
   "drop.switches": "会检出 {name}",
+  "drop.resetButton": "重置",
   "drop.checkoutFirst": "请先检出 {name}",
   "drop.fastForward": "将 {name} 快进到 {other}",
   "drop.merge": "将 {other} 合并到 {name}",
@@ -767,6 +768,8 @@ export const zhHans: Messages = {
   "store.fetchFailed": "全部抓取：{n} 个仓库失败",
   "store.fetched": "已抓取所有仓库",
 
+  "backend.switchBlocked": "请先提交或储藏你的改动：检出 {branch} 会覆盖它们。\n{error}",
+  "backend.notFastForward": "{branch} 无法快进到 {to}：两边都有对方没有的提交。请改用合并或变基。\n{error}",
   "backend.cancelled": "登录已取消。",
   "backend.codeExpired": "代码已过期，请重新开始。",
   "backend.unexpectedServer": "服务器返回了意外的响应。",

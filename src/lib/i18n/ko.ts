@@ -727,6 +727,7 @@ export const ko: Messages = {
   "drop.pull": "{head}에서 {base}(으)로 {noun} 만들기",
   "drop.pushPull": "{head}을(를) 푸시하고 {base}(으)로 {noun} 만들기",
   "drop.switches": "{name} 체크아웃됨",
+  "drop.resetButton": "리셋",
   "drop.checkoutFirst": "먼저 {name} 체크아웃 필요",
   "drop.fastForward": "{name}을(를) {other}(으)로 fast-forward",
   "drop.merge": "{other}을(를) {name}에 병합",
@@ -767,6 +768,8 @@ export const ko: Messages = {
   "store.fetchFailed": "모두 페치: 저장소 {n}개 실패",
   "store.fetched": "모든 저장소를 페치했습니다",
 
+  "backend.switchBlocked": "먼저 변경 사항을 커밋하거나 스태시하세요. {branch}을(를) 체크아웃하면 덮어씁니다.\n{error}",
+  "backend.notFastForward": "{branch}을(를) {to}(으)로 fast-forward할 수 없습니다. 양쪽에 서로 없는 커밋이 있습니다. 병합이나 리베이스를 사용하세요.\n{error}",
   "backend.cancelled": "로그인이 취소되었습니다.",
   "backend.codeExpired": "코드가 만료되었습니다. 다시 시작하세요.",
   "backend.unexpectedServer": "서버에서 예기치 않은 응답을 받았습니다.",

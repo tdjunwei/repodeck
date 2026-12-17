@@ -666,7 +666,7 @@
   }
 
   async function runSpec(s: ActionSpec) {
-    if (s.confirm && !(await ask(s.confirm, { kind: "warning" }))) return;
+    if (s.confirm && !(await ask(s.confirm, { kind: "warning", okLabel: s.confirmButton }))) return;
     const op = s.op!;
     if (op.kind === "checkout") {
       await app.run(path, t("action.checkout", { name: op.name }), "checkout", [op.name, "local"]);

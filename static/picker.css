@@ -1,0 +1,18 @@
+/* The scroll bar of a dropdown's list on Windows (see app.css): slim and without arrows. Kept out of
+   the build, whose CSS minifier does not take these selectors. scrollbar-width or scrollbar-color on
+   the list would switch these rules off. */
+:where(:root.windows) ::picker(select)::-webkit-scrollbar {
+  width: 10px;
+}
+:where(:root.windows) ::picker(select)::-webkit-scrollbar-button {
+  display: none;
+}
+:where(:root.windows) ::picker(select)::-webkit-scrollbar-track {
+  background: transparent;
+}
+:where(:root.windows) ::picker(select)::-webkit-scrollbar-thumb {
+  background: var(--muted);
+  background-clip: padding-box;
+  border: 3px solid transparent;
+  border-radius: 5px;
+}

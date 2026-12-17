@@ -397,7 +397,12 @@ pub fn fast_forward(repo: &str, branch: &str, to: &str) -> GitResult<String> {
     } else {
         // Updates a branch that is not checked out; refuses anything but a fast-forward.
         let spec = format!("{to}:refs/heads/{branch}");
-        git::run_verbose(repo, &["fetch", ".", &spec])
+        git::run_verbose(repo, &["fetch", ".", &spec]).map_err(|e| match e {
+            GitError::Failed(m) if m.contains("non-fast-forward") => GitError::Failed(format!(
+                "{branch} can't be fast-forwarded to {to}: both have commits the other lacks. Merge or rebase instead.\n{m}"
+            )),
+            e => e,
+        })
     }
 }
 
@@ -412,7 +417,12 @@ pub fn merge(repo: &str, into: &str, from: &str) -> GitResult<String> {
         return Ok("Already up to date.".into());
     }
     let commit = git::run(repo, &["rev-parse", "HEAD"])?.trim().to_string();
-    let switched = switch(repo, &["--no-guess", into], into)?;
+    let switched = switch(repo, &["--no-guess", into], into).map_err(|e| match e {
+        GitError::Failed(m) if m.contains("would be overwritten") => GitError::Failed(format!(
+            "Commit or stash your changes first: checking out {into} would overwrite them.\n{m}"
+        )),
+        e => e,
+    })?;
     match git::run_verbose(repo, &["merge", "--no-edit", from]) {
         Ok(said) => Ok(format!("{switched}\n{said}")),
         Err(e) => {
@@ -750,7 +760,8 @@ mod tests {
         std::fs::remove_file(std::path::Path::new(&r).join("f.txt")).unwrap();
         g(&["switch", "-q", "feature"]);
         w("f.txt", "changed\n");
-        assert!(merge(&r, "main", "feature").is_err());
+        let e = merge(&r, "main", "feature").unwrap_err().to_string();
+        assert!(e.starts_with("Commit or stash your changes first: checking out main"), "{e}");
         assert_eq!(current_branch(&r).as_deref(), Some("feature"));
         assert_eq!(std::fs::read_to_string(std::path::Path::new(&r).join("f.txt")).unwrap(), "changed\n");
     }
@@ -776,7 +787,8 @@ mod tests {
         fast_forward(&r, "main", "next").unwrap();
         assert_eq!(g(&["rev-parse", "main"]), g(&["rev-parse", "next"]));
         assert_eq!(current_branch(&r).as_deref(), Some("next"));
-        assert!(fast_forward(&r, "main", "feature").is_err(), "only forward");
+        let e = fast_forward(&r, "main", "feature").unwrap_err().to_string();
+        assert!(e.starts_with("main can't be fast-forwarded to feature:"), "{e}");
     }
 
     #[test]

@@ -7,10 +7,12 @@
   it was the other way round. **Fast-forward** moves the one it is dropped on too. It needn't be checked out
   first: **Merge** checks it out, and goes back when git refuses to start. **Reset** is in a submenu.
 - The menu says when a branch that was never pushed is pushed for its pull request.
+- When git refuses a merge or fast-forward started by dragging, the message first says why in plain words. Pushing
+  to another branch asks with **Push** and **Cancel**, a hard reset with **Reset** and **Cancel**.
 
 ### Fixed
 - Windows: in dropdown lists the names line up in every language, the chosen one stays marked, and long lists
-  have a slim scroll bar.
+  have a slim scroll bar without arrows.
 - A width you set for the branch panel is kept in a narrow window too.
 
 ## 0.4.10 — 2026-12-17

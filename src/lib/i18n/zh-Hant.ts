@@ -727,6 +727,7 @@ export const zhHant: Messages = {
   "drop.pull": "建立從 {head} 到 {base} 的 {noun}",
   "drop.pushPull": "推送 {head} 並建立到 {base} 的 {noun}",
   "drop.switches": "會簽出 {name}",
+  "drop.resetButton": "重設",
   "drop.checkoutFirst": "請先簽出 {name}",
   "drop.fastForward": "將 {name} 快轉到 {other}",
   "drop.merge": "將 {other} 合併到 {name}",
@@ -767,6 +768,8 @@ export const zhHant: Messages = {
   "store.fetchFailed": "全部擷取：{n} 個儲存庫失敗",
   "store.fetched": "已擷取所有儲存庫",
 
+  "backend.switchBlocked": "請先提交或儲藏你的變更：簽出 {branch} 會覆寫它們。\n{error}",
+  "backend.notFastForward": "{branch} 無法快轉到 {to}：兩邊都有對方沒有的提交。請改用合併或重定基底。\n{error}",
   "backend.cancelled": "登入已取消。",
   "backend.codeExpired": "代碼已過期，請重新開始。",
   "backend.unexpectedServer": "伺服器傳回了非預期的回應。",

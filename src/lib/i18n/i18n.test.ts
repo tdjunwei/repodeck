@@ -82,6 +82,18 @@ describe("filling in messages", () => {
     ]);
   });
 
+  it("says plainly why a drag action failed, in the app's language", () => {
+    const git = "git switch --quiet --no-guess main failed: error: Your local changes ... Aborting";
+    useLanguage("zh-Hans");
+    expect(backendText(`Commit or stash your changes first: checking out main would overwrite them.\n${git}`)).toBe(
+      "请先提交或储藏你的改动：检出 main 会覆盖它们。\ngit switch --quiet --no-guess main 失败：error: Your local changes ... Aborting",
+    );
+    expect(backendText("feature/a can't be fast-forwarded to main: both have commits the other lacks. Merge or rebase instead.\nx")).toBe(
+      "feature/a 无法快进到 main：两边都有对方没有的提交。请改用合并或变基。\nx",
+    );
+    useLanguage("en");
+  });
+
   it("changes language at once", () => {
     const label = () => dropOnBranch({ name: "dev", remote: false, sha: "a", upstream: null }, { name: "main", remote: false, sha: "b", upstream: null }, { head: "dev" })[1].label;
     expect(label()).toBe("Merge dev into main");

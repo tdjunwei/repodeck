@@ -28,6 +28,8 @@ export interface ActionSpec {
   danger?: boolean;
   /** Ask before running, with this question. */
   confirm?: string;
+  /** The button that goes ahead, when it is asked. */
+  confirmButton?: string;
   /** Disabled with this explanation. */
   blockedBy?: string;
   /** Said next to it, for example that another branch gets checked out. */
@@ -61,6 +63,7 @@ function resetItems(subject: Ref, sha: string, blocked: string | undefined): Act
       op: { kind: "git", action: "reset", args: [subject.name, sha, "hard"] },
       danger: true,
       confirm: t("drop.askHard", { name: subject.name, sha: short }),
+      confirmButton: t("drop.resetButton"),
       blockedBy: blocked,
     },
   ];
@@ -112,6 +115,7 @@ export function dropOnBranch(src: Ref, dst: Ref, ctx: Ctx): ActionSpec[] {
       op: { kind: "git", action: "pushTo", args: [moved.name, otherRemote] },
       danger: true,
       confirm: t("drop.askPush", { name: moved.name, remote: otherRemote }),
+      confirmButton: t("action.push"),
     });
   }
 

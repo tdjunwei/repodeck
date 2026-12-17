@@ -727,6 +727,7 @@ export const ja: Messages = {
   "drop.pull": "{head} から {base} への {noun} を作成",
   "drop.pushPull": "{head} をプッシュして {base} への {noun} を作成",
   "drop.switches": "{name} をチェックアウトします",
+  "drop.resetButton": "リセット",
   "drop.checkoutFirst": "先に {name} をチェックアウトしてください",
   "drop.fastForward": "{name} を {other} まで fast-forward",
   "drop.merge": "{other} を {name} にマージ",
@@ -767,6 +768,8 @@ export const ja: Messages = {
   "store.fetchFailed": "すべてフェッチ: {n} 件のリポジトリで失敗しました",
   "store.fetched": "すべてのリポジトリをフェッチしました",
 
+  "backend.switchBlocked": "先に変更をコミットするかスタッシュしてください。{branch} をチェックアウトすると上書きされます。\n{error}",
+  "backend.notFastForward": "{branch} を {to} まで fast-forward できません。どちらにも相手にないコミットがあります。マージかリベースを使ってください。\n{error}",
   "backend.cancelled": "サインインがキャンセルされました。",
   "backend.codeExpired": "コードの有効期限が切れました。最初からやり直してください。",
   "backend.unexpectedServer": "サーバーから予期しない応答がありました。",

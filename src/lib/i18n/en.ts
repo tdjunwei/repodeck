@@ -725,6 +725,7 @@ export const en = {
   "drop.pull": "Start a {noun} to {base} from {head}",
   "drop.pushPull": "Push {head} and start a {noun} to {base}",
   "drop.switches": "checks out {name}",
+  "drop.resetButton": "Reset",
   "drop.checkoutFirst": "checkout {name} first",
   "drop.fastForward": "Fast-forward {name} to {other}",
   "drop.merge": "Merge {other} into {name}",
@@ -765,6 +766,8 @@ export const en = {
   "store.fetchFailed": "Fetch all: {n} {n|repo|repos} failed",
   "store.fetched": "Fetched all repos",
 
+  "backend.switchBlocked": "Commit or stash your changes first: checking out {branch} would overwrite them.\n{error}",
+  "backend.notFastForward": "{branch} can't be fast-forwarded to {to}: both have commits the other lacks. Merge or rebase instead.\n{error}",
   "backend.cancelled": "Sign-in was cancelled.",
   "backend.codeExpired": "The code expired. Start again.",
   "backend.unexpectedServer": "Unexpected answer from the server.",
