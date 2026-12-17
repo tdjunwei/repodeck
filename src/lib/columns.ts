@@ -12,8 +12,16 @@ export const MSG_MIN = 160;
 const REFS_LEAST = 118;
 const GRAPH_LEAST = 60;
 const DETAIL_LEAST = 300;
+const BRANCHES_LEAST = 176;
 /** What the graph needs before the details get their full width. */
 const GRAPH_PANE = 520;
+
+/** `total` is the whole width of the open repo. The branch panel gives way last, when the rest is at its least. */
+export function branchesWidth(width: number, set: boolean, total: number): number {
+  if (set || total <= 0) return width;
+  const others = DETAIL_LEAST + REFS_LEAST + GRAPH_LEAST + MSG_MIN + 12; // 12: the splitters between them
+  return Math.round(Math.max(Math.min(width, BRANCHES_LEAST), Math.min(width, total - others)));
+}
 
 /** `rest` is what the graph and the details share. */
 export function detailWidth(width: number, set: boolean, rest: number): number {

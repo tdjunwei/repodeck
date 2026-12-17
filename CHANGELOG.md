@@ -7,9 +7,10 @@
 
 ### Fixed
 - In a window of the usual size or smaller, the commit messages were pushed out of view. The branch and graph
-  columns and the details make room now. A width you set yourself stays.
+  columns, the details and the branch panel make room now. A width you set yourself stays.
 - The counts above the repo list fit on one line, and the branch above the changed files is shown in full,
-  or on two lines when it is long.
+  or on up to three lines when it is long. The number of changed files no longer runs into **Path** / **Tree**.
+- Windows: dropdown lists look like the rest of the app, in light and dark, not like plain grey boxes.
 - The description of a new pull request, the comment box on a pull request and the patterns in Settings → AI look
   like the other text boxes; they were plain grey ones.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detailWidth, graphColumns } from "./columns";
+import { branchesWidth, detailWidth, graphColumns } from "./columns";
 
 const first = (width: number) => ({ width, set: false });
 const own = (width: number) => ({ width, set: true });
@@ -33,6 +33,14 @@ describe("columns of the open repo", () => {
     expect(detailWidth(380, false, 750)).toBe(300);
     expect(detailWidth(380, false, 860)).toBe(340);
     expect(detailWidth(380, false, 0)).toBe(380); // not measured yet
+  });
+
+  it("takes from the branch panel last", () => {
+    expect(branchesWidth(256, false, 1000)).toBe(256);
+    expect(branchesWidth(256, false, 826)).toBe(176);
+    expect(branchesWidth(256, false, 870)).toBe(220);
+    expect(branchesWidth(256, true, 800)).toBe(256);
+    expect(branchesWidth(256, false, 0)).toBe(256);
   });
 
   it("never makes a small graph wider", () => {

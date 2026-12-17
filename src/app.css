@@ -22,6 +22,7 @@
   --del-bg: rgba(255, 93, 93, 0.12);
   --hunk-bg: rgba(79, 163, 255, 0.1);
   --warn-bg: rgba(245, 165, 36, 0.14);
+  --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%239aa4b8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E"); /* of a dropdown on Windows, in --muted */
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
   --mono: "SF Mono", Menlo, Consolas, monospace;
   color-scheme: dark;
@@ -37,6 +38,7 @@
     --selected: #dde7ff;
     --fg: #1d2330;
     --muted: #525a6a;
+    --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23525a6a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E");
     /* dark enough to read on white and on the selected row */
     --accent: #1f5fd0;
     --good: #12704a;
@@ -144,4 +146,82 @@ textarea:focus {
 
 input[type="checkbox"] {
   padding: 0;
+}
+
+/* macOS draws dropdowns as its own menus. On Windows they look like the app's menus instead; a WebView2
+   too old for this keeps its plain list. Without weight, so a component's own size still counts. */
+@supports (appearance: base-select) {
+  :where(:root.windows) :where(select),
+  :where(:root.windows) ::picker(select) {
+    appearance: base-select;
+  }
+  :where(:root.windows select) {
+    font: inherit;
+    color: inherit;
+    display: inline-block;
+    min-height: 0;
+    min-width: 0;
+    padding: 5px 24px 5px 8px;
+    background: var(--arrow) right 8px center no-repeat var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    outline: none;
+    white-space: nowrap;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  :where(:root.windows select:not(:disabled)):hover {
+    border-color: var(--muted);
+  }
+  :where(:root.windows select):focus-visible,
+  :where(:root.windows select):open {
+    border-color: var(--accent);
+  }
+  :where(:root.windows select):disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  :where(:root.windows) select::picker-icon {
+    display: none;
+  }
+  /* a long text ends in "…" where the dropdown has a button inside */
+  :where(:root.windows) select > button {
+    all: unset;
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  :where(:root.windows) ::picker(select) {
+    min-width: anchor-size(width);
+    max-width: 420px;
+    max-height: min(360px, 60vh);
+    margin: 4px 0;
+    padding: 5px;
+    color: var(--fg);
+    background: var(--menu-bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+    backdrop-filter: blur(20px);
+    font-size: 13px;
+    font-weight: 400;
+  }
+  :where(:root.windows) option {
+    min-height: 0;
+    padding: 6px 10px 6px 8px;
+    overflow: hidden;
+    gap: 7px;
+    border-radius: 6px;
+    outline: none;
+    cursor: default;
+  }
+  :where(:root.windows) option:hover,
+  :where(:root.windows) option:focus {
+    color: white;
+    background: var(--fill);
+  }
+  :where(:root.windows) option::checkmark {
+    font-size: 12px;
+  }
 }

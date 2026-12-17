@@ -431,10 +431,14 @@
   select {
     font: inherit;
     color: inherit;
-    background: var(--bg);
+    background-color: var(--bg);
     border: 1px solid var(--line);
     border-radius: 6px;
     padding: 6px 8px;
+  }
+  /* room for the arrow drawn there */
+  :global(:root.windows) select {
+    padding-right: 24px;
   }
 
   .pad {

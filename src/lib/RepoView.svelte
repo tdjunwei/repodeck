@@ -30,7 +30,7 @@
   import { dropOnBranch, dropOnCommit, type ActionSpec, type Ref } from "./dropActions";
   import { groupRefs, type RefGroup } from "./refs";
   import { DEFAULTS, ui } from "./ui.svelte";
-  import { detailWidth, graphColumns } from "./columns";
+  import { branchesWidth, detailWidth, graphColumns } from "./columns";
   import Splitter from "./Splitter.svelte";
   import Icon from "./Icon.svelte";
   import Avatar from "./Avatar.svelte";
@@ -400,7 +400,8 @@
   const cols = $derived(
     graphColumns({ width: ui.layout.refsW, set: isSet("refsW") }, { width: graphCol, set: isSet("graphW") }, wrapW),
   );
-  const detailW = $derived(detailWidth(ui.layout.detailW, isSet("detailW"), toolbarW - (selectedFile ? 0 : ui.layout.branchesW)));
+  const branchesW = $derived(branchesWidth(ui.layout.branchesW, isSet("branchesW"), toolbarW));
+  const detailW = $derived(detailWidth(ui.layout.detailW, isSet("detailW"), toolbarW - (selectedFile ? 0 : branchesW)));
   let headEl = $state<HTMLDivElement>();
 
   // the toolbar drops button labels when they don't fit (measured, so page zoom can't fool it)
@@ -1051,7 +1052,7 @@
   <div class="body">
     <!-- branches -->
     {#if !selectedFile}
-      <nav class="branches" style="width:{ui.layout.branchesW}px">
+      <nav class="branches" style="width:{branchesW}px">
         <div class="b-tools">
           <input class="b-filter" placeholder={t("repo.filterBranches")} bind:value={branchFilter} />
           {#if branchFilter.trim()}
@@ -1156,7 +1157,7 @@
           {/if}
         </div>
       </nav>
-      <Splitter value={ui.layout.branchesW} min={140} max={520} onchange={(v) => (ui.layout.branchesW = v)} />
+      <Splitter value={branchesW} min={140} max={520} onchange={(v) => (ui.layout.branchesW = v)} />
     {/if}
 
     <!-- diff of the selected file takes the centre; the graph stays mounted underneath -->
@@ -2227,8 +2228,7 @@
     flex-wrap: wrap;
   }
   .fh-title {
-    flex: 1;
-    min-width: 0;
+    flex: 1 0 auto;
     font-size: 11px;
     color: var(--muted);
     text-transform: uppercase;

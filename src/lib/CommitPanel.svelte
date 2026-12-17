@@ -384,11 +384,11 @@
     min-width: 0;
     text-align: center;
     font-size: 14px;
-    /* a name that still doesn't fit goes on in a second line */
+    /* a name that still doesn't fit goes on in a second and third line */
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
     line-height: 1.5;
     overflow: hidden;
     overflow-wrap: anywhere;

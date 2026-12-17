@@ -6,7 +6,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { app } from "./store.svelte";
   import { ui } from "./ui.svelte";
-  import { shortcut } from "./platform";
+  import { isWindows, shortcut } from "./platform";
   import { changeCount, api, errorText, isUntrusted, type RepoStatus } from "./api";
   import { shortName, buildGroups, orderBy, type GroupMode, type RepoGroup } from "./grouping";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
@@ -280,6 +280,8 @@
     } else if (target?.startsWith("custom:")) app.moveRepoToGroup(d.id, target.slice(7));
   }
 
+  const profileLine = (p: typeof app.currentProfile) => (p ? profileName(p) + (p.userEmail ? ` · ${p.userEmail}` : "") : "");
+
   // the narrow bar's profile menu
   let profilePop = $state(false);
   let avatarEl = $state<HTMLButtonElement>();
@@ -412,8 +414,9 @@
         value={app.currentProfile?.id ?? ""}
         onchange={(e) => app.switchProfile((e.currentTarget as HTMLSelectElement).value)}
       >
+        {#if isWindows}<button type="button">{profileLine(app.currentProfile)}</button>{/if}
         {#each app.profiles as pr (pr.id)}
-          <option value={pr.id}>{profileName(pr)}{pr.userEmail ? ` · ${pr.userEmail}` : ""}</option>
+          <option value={pr.id}>{profileLine(pr)}</option>
         {/each}
       </select>
       <span class="who muted small">

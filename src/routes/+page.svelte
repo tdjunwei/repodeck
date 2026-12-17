@@ -16,7 +16,7 @@
   import Splitter from "#lib/Splitter.svelte";
   import { ui } from "#lib/ui.svelte.ts";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { toSlash } from "#lib/platform.ts";
+  import { isWindows, toSlash } from "#lib/platform.ts";
   import { listen } from "@tauri-apps/api/event";
 
   async function chooseFirstFolder() {
@@ -26,6 +26,15 @@
     app.settings.roots = list;
     await app.saveSettings();
     await app.rescan();
+  }
+
+  // for the styles that differ there
+  document.documentElement.classList.toggle("windows", isWindows);
+
+  // Esc in an open dropdown closes the list only, not the window it is in. (On macOS the system's menu has the key.)
+  const styledLists = isWindows && CSS.supports("selector(select:open)");
+  function onKeyFirst(e: KeyboardEvent) {
+    if (styledLists && e.key === "Escape" && document.querySelector("select:open")) e.stopPropagation();
   }
 
   let lastFocusRefresh = 0;
@@ -124,7 +133,7 @@
   }
 </script>
 
-<svelte:window onfocus={onFocus} onkeydown={onKey} bind:innerWidth={ui.width} />
+<svelte:window onfocus={onFocus} onkeydowncapture={onKeyFirst} onkeydown={onKey} bind:innerWidth={ui.width} />
 
 <main>
   {#if !app.diffOpen}

@@ -54,4 +54,8 @@
     padding: 2px 4px;
     max-width: 120px;
   }
+  /* room for the arrow drawn there */
+  :global(:root.windows) select {
+    padding: 2px 22px 2px 7px;
+  }
 </style>

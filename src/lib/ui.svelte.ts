@@ -45,7 +45,7 @@ class UiState {
   /** The user opened the list while the window is too narrow for it. */
   openWhileNarrow = $state(false);
   /** Below this the repo list shows as the narrow bar unless opened on purpose. */
-  readonly narrowAt = 1080;
+  readonly narrowAt = 1100;
 
   get narrow() {
     return this.width < this.narrowAt;
