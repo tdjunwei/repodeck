@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- When a remote branch is dragged onto a local one, the pull request in the menu goes from the dragged branch
+  into the one it is dropped on, like the merge; it went the other way.
+
 ## 0.4.11 — 2026-12-17
 
 ### Changed

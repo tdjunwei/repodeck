@@ -123,14 +123,17 @@ export function dropOnBranch(src: Ref, dst: Ref, ctx: Ctx): ActionSpec[] {
   const [title, ...modes] = resetItems(moved, other.sha, blocked);
   items.push({ label: title.header, blockedBy: blocked, children: modes });
 
-  const movedRemote = remoteOf(moved) ?? `origin/${moved.name}`;
-  if (otherRemote && otherRemote !== movedRemote) {
+  // The pull request goes the way of the drag: the dragged branch into the one it is dropped on,
+  // even when it is the local branch that changes above.
+  const base = remoteOf(dst);
+  const head = remoteOf(src) ?? `origin/${src.name}`;
+  if (base && base !== head) {
     items.push(sep, {
       // a branch that was never pushed is pushed when the pull request is created
-      label: remoteOf(moved)
-        ? t("drop.pull", { noun, base: otherRemote, head: movedRemote })
-        : t("drop.pushPull", { noun, base: otherRemote, head: moved.name }),
-      op: { kind: "pr", base: otherRemote, head: movedRemote },
+      label: remoteOf(src)
+        ? t("drop.pull", { noun, base, head })
+        : t("drop.pushPull", { noun, base, head: src.name }),
+      op: { kind: "pr", base, head },
     });
   }
   return items;

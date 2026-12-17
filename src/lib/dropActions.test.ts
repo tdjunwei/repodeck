@@ -55,6 +55,23 @@ describe("dropOnBranch", () => {
     expect(labels(items).some((l) => l?.startsWith("Push"))).toBe(false);
   });
 
+  it("starts the pull request the way of the drag when a remote branch is dragged onto a local one", () => {
+    const pr = dropOnBranch(originStaging, dev, { head: "development" }).at(-1)!;
+    expect(pr.label).toBe("Start a pull request to origin/development from origin/staging");
+    expect(pr.op).toEqual({ kind: "pr", base: "origin/development", head: "origin/staging" });
+    // its own local branch: nothing to ask for
+    const own = dropOnBranch(originStaging, staging, { head: "staging" });
+    expect(own.some((i) => i.op?.kind === "pr")).toBe(false);
+    // a local branch that was never pushed has nowhere to take a pull request
+    const unpushed = dropOnBranch(originStaging, { ...dev, upstream: null }, { head: "development" });
+    expect(unpushed.some((i) => i.op?.kind === "pr")).toBe(false);
+  });
+
+  it("starts the pull request into the remote branch a local one is dropped on", () => {
+    const pr = dropOnBranch(dev, originStaging, { head: "development" }).at(-1)!;
+    expect(pr.op).toEqual({ kind: "pr", base: "origin/staging", head: "origin/development" });
+  });
+
   it("changes the local branch when it is dropped on a remote branch, which can only be pushed to", () => {
     const items = dropOnBranch(dev, originStaging, { head: "development" });
     expect(find(items, "Merge").op).toEqual({ kind: "git", action: "merge", args: ["development", "origin/staging"] });
