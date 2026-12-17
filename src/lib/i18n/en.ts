@@ -723,6 +723,8 @@ export const en = {
   "drop.hard": "Hard — discard all changes",
   "drop.askHard": "Hard reset {name} to {sha}? Uncommitted changes and commits after it on this branch will be lost.",
   "drop.pull": "Start a {noun} to {base} from {head}",
+  "drop.pushPull": "Push {head} and start a {noun} to {base}",
+  "drop.switches": "checks out {name}",
   "drop.checkoutFirst": "checkout {name} first",
   "drop.fastForward": "Fast-forward {name} to {other}",
   "drop.merge": "Merge {other} into {name}",

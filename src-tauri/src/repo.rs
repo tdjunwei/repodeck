@@ -401,16 +401,39 @@ pub fn fast_forward(repo: &str, branch: &str, to: &str) -> GitResult<String> {
     }
 }
 
-/// Merge `from` into `into` (which must be checked out).
+/// Merge `from` into `into`, which gets checked out for it and stays so. When git
+/// refuses to start the merge, the branch from before is checked out again.
 pub fn merge(repo: &str, into: &str, from: &str) -> GitResult<String> {
-    require_head(repo, into)?;
-    git::run_verbose(repo, &["merge", "--no-edit", from])
+    let before = current_branch(repo);
+    if before.as_deref() == Some(into) {
+        return git::run_verbose(repo, &["merge", "--no-edit", from]);
+    }
+    if git::succeeds(repo, &["merge-base", "--is-ancestor", from, into]) {
+        return Ok("Already up to date.".into());
+    }
+    let commit = git::run(repo, &["rev-parse", "HEAD"])?.trim().to_string();
+    let switched = switch(repo, &["--no-guess", into], into)?;
+    match git::run_verbose(repo, &["merge", "--no-edit", from]) {
+        Ok(said) => Ok(format!("{switched}\n{said}")),
+        Err(e) => {
+            // with conflicts there is a merge to go on with
+            if !git::succeeds(repo, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]) {
+                let _ = match before {
+                    Some(b) => switch(repo, &["--no-guess", &b], &b),
+                    None => checkout_commit(repo, &commit),
+                };
+            }
+            Err(e)
+        }
+    }
 }
 
-/// Rebase `branch` (checked out) onto `onto`.
+/// Rebase `branch` onto `onto`. git checks it out itself, after its own checks.
 pub fn rebase(repo: &str, branch: &str, onto: &str) -> GitResult<String> {
-    require_head(repo, branch)?;
-    git::run_verbose(repo, &["rebase", onto])
+    if !local_exists(repo, branch) {
+        require_head(repo, branch)?; // git would take any commit here
+    }
+    git::run_verbose(repo, &["rebase", onto, branch])
 }
 
 /// Push local `branch` to `remote_ref` ("origin/staging").
@@ -664,6 +687,96 @@ mod tests {
         assert_eq!((branch_remote(&r, false), branch_remote(&r, true)), ("a".to_string(), "a".to_string()));
         g(&["config", "remote.pushDefault", "c"]);
         assert_eq!((branch_remote(&r, false), branch_remote(&r, true)), ("a".to_string(), "c".to_string()));
+    }
+
+    /// main and feature, each with its own commit; feature is checked out.
+    fn two_branches(conflict: bool) -> (String, impl Fn(&[&str]) -> String, impl Fn(&str, &str)) {
+        let (r, g) = git_repo();
+        let dir = std::path::PathBuf::from(&r);
+        let w = move |f: &str, t: &str| std::fs::write(dir.join(f), t).unwrap();
+        w("shared.txt", "start\n");
+        g(&["add", "."]);
+        g(&["commit", "-q", "-m", "shared"]);
+        g(&["switch", "-q", "-c", "feature"]);
+        w(if conflict { "shared.txt" } else { "f.txt" }, "feature\n");
+        g(&["add", "."]);
+        g(&["commit", "-q", "-m", "feature work"]);
+        g(&["switch", "-q", "main"]);
+        w(if conflict { "shared.txt" } else { "m.txt" }, "main\n");
+        g(&["add", "."]);
+        g(&["commit", "-q", "-m", "main work"]);
+        g(&["switch", "-q", "feature"]);
+        (r, g, w)
+    }
+
+    #[test]
+    fn merging_into_another_branch_checks_it_out() {
+        let (r, g, _) = two_branches(false);
+        let feature = g(&["rev-parse", "feature"]);
+        merge(&r, "main", "feature").unwrap();
+        assert_eq!(current_branch(&r).as_deref(), Some("main"));
+        assert_eq!(g(&["rev-parse", "main^2"]), feature);
+        assert_eq!(g(&["rev-parse", "feature"]), feature, "the dragged branch stays as it was");
+        // nothing left to merge: stays where it is
+        g(&["switch", "-q", "feature"]);
+        assert!(merge(&r, "main", "feature").unwrap().contains("up to date"));
+        assert_eq!(current_branch(&r).as_deref(), Some("feature"));
+        assert!(merge(&r, "missing", "feature").is_err());
+    }
+
+    #[test]
+    fn a_merge_into_another_branch_with_conflicts_can_be_aborted() {
+        let (r, g, _) = two_branches(true);
+        let main = g(&["rev-parse", "main"]);
+        assert!(merge(&r, "main", "feature").is_err());
+        assert_eq!(current_branch(&r).as_deref(), Some("main"));
+        g(&["rev-parse", "--verify", "MERGE_HEAD"]);
+        abort_operation(&r, "merge").unwrap();
+        assert_eq!(g(&["rev-parse", "main"]), main);
+    }
+
+    #[test]
+    fn a_merge_that_cannot_start_leaves_everything_as_it_was() {
+        // an untracked file where feature brings one: the switch works, the merge is refused
+        let (r, g, w) = two_branches(false);
+        g(&["switch", "-q", "-c", "third", "main"]);
+        w("f.txt", "mine\n");
+        let main = g(&["rev-parse", "main"]);
+        assert!(merge(&r, "main", "feature").is_err());
+        assert_eq!(current_branch(&r).as_deref(), Some("third"));
+        assert_eq!(g(&["rev-parse", "main"]), main);
+        assert_eq!(std::fs::read_to_string(std::path::Path::new(&r).join("f.txt")).unwrap(), "mine\n");
+        // a changed file in the way of the switch itself
+        std::fs::remove_file(std::path::Path::new(&r).join("f.txt")).unwrap();
+        g(&["switch", "-q", "feature"]);
+        w("f.txt", "changed\n");
+        assert!(merge(&r, "main", "feature").is_err());
+        assert_eq!(current_branch(&r).as_deref(), Some("feature"));
+        assert_eq!(std::fs::read_to_string(std::path::Path::new(&r).join("f.txt")).unwrap(), "changed\n");
+    }
+
+    #[test]
+    fn rebasing_another_branch_checks_it_out() {
+        let (r, g, w) = two_branches(false);
+        g(&["switch", "-q", "main"]);
+        rebase(&r, "feature", "main").unwrap();
+        assert_eq!(current_branch(&r).as_deref(), Some("feature"));
+        assert_eq!(g(&["rev-parse", "feature^"]), g(&["rev-parse", "main"]));
+        g(&["switch", "-q", "main"]);
+        w("m.txt", "changed\n");
+        assert!(rebase(&r, "feature", "main").is_err(), "changes are not lost");
+        assert_eq!(current_branch(&r).as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn another_branch_is_fast_forwarded_where_it_is() {
+        let (r, g, _) = two_branches(false);
+        g(&["switch", "-q", "-c", "next", "main"]);
+        g(&["commit", "-q", "--allow-empty", "-m", "ahead"]);
+        fast_forward(&r, "main", "next").unwrap();
+        assert_eq!(g(&["rev-parse", "main"]), g(&["rev-parse", "next"]));
+        assert_eq!(current_branch(&r).as_deref(), Some("next"));
+        assert!(fast_forward(&r, "main", "feature").is_err(), "only forward");
     }
 
     #[test]

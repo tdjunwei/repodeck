@@ -206,6 +206,8 @@ input[type="checkbox"] {
     backdrop-filter: blur(20px);
     font-size: 13px;
     font-weight: 400;
+    scrollbar-width: thin;
+    scrollbar-color: var(--muted) transparent;
   }
   :where(:root.windows) option {
     min-height: 0;
@@ -216,12 +218,27 @@ input[type="checkbox"] {
     outline: none;
     cursor: default;
   }
+  :where(:root.windows) option:checked {
+    background: var(--selected);
+  }
   :where(:root.windows) option:hover,
   :where(:root.windows) option:focus {
     color: white;
     background: var(--fill);
   }
+  /* one row stands out: the one under the mouse */
+  :where(:root.windows) select:has(option:hover) option:focus:not(:hover) {
+    color: inherit;
+    background: none;
+  }
+  :where(:root.windows) select:has(option:hover) option:checked:not(:hover) {
+    background: var(--selected);
+  }
   :where(:root.windows) option::checkmark {
+    /* the same width whatever font the language brings */
+    flex: none;
+    width: 14px;
+    font-family: "Segoe UI Symbol", sans-serif;
     font-size: 12px;
   }
 }

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Dragging a branch onto another one merges the dragged branch into the one it is dropped on, as in GitKraken;
+  it was the other way round. **Fast-forward** moves the one it is dropped on too. It needn't be checked out
+  first: **Merge** checks it out, and goes back when git refuses to start. **Reset** is in a submenu.
+- The menu says when a branch that was never pushed is pushed for its pull request.
+
+### Fixed
+- Windows: in dropdown lists the names line up in every language, the chosen one stays marked, and long lists
+  have a slim scroll bar.
+- A width you set for the branch panel is kept in a narrow window too.
+
 ## 0.4.10 — 2026-12-17
 
 ### Added

@@ -725,6 +725,8 @@ export const ko: Messages = {
   "drop.hard": "Hard — 모든 변경 사항 버리기",
   "drop.askHard": "{name}을(를) {sha}(으)로 하드 리셋할까요? 커밋하지 않은 변경 사항과 이 브랜치의 그 이후 커밋이 사라집니다.",
   "drop.pull": "{head}에서 {base}(으)로 {noun} 만들기",
+  "drop.pushPull": "{head}을(를) 푸시하고 {base}(으)로 {noun} 만들기",
+  "drop.switches": "{name} 체크아웃됨",
   "drop.checkoutFirst": "먼저 {name} 체크아웃 필요",
   "drop.fastForward": "{name}을(를) {other}(으)로 fast-forward",
   "drop.merge": "{other}을(를) {name}에 병합",

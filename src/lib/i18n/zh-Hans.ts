@@ -725,6 +725,8 @@ export const zhHans: Messages = {
   "drop.hard": "Hard — 丢弃所有改动",
   "drop.askHard": "要将 {name} 硬重置到 {sha} 吗？未提交的改动和这个分支上在它之后的提交都会丢失。",
   "drop.pull": "创建从 {head} 到 {base} 的 {noun}",
+  "drop.pushPull": "推送 {head} 并创建到 {base} 的 {noun}",
+  "drop.switches": "会检出 {name}",
   "drop.checkoutFirst": "请先检出 {name}",
   "drop.fastForward": "将 {name} 快进到 {other}",
   "drop.merge": "将 {other} 合并到 {name}",

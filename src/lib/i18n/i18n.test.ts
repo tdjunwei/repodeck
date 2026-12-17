@@ -84,11 +84,11 @@ describe("filling in messages", () => {
 
   it("changes language at once", () => {
     const label = () => dropOnBranch({ name: "dev", remote: false, sha: "a", upstream: null }, { name: "main", remote: false, sha: "b", upstream: null }, { head: "dev" })[1].label;
-    expect(label()).toBe("Merge main into dev");
+    expect(label()).toBe("Merge dev into main");
     useLanguage("zh-Hans");
-    expect(label()).toBe("将 main 合并到 dev");
+    expect(label()).toBe("将 dev 合并到 main");
     useLanguage("ja");
-    expect(label()).toBe("main を dev にマージ");
+    expect(label()).toBe("dev を main にマージ");
     expect(t("common.cancel")).toBe("キャンセル");
   });
 });

@@ -395,6 +395,8 @@
   const graphWidth = $derived(Math.max(1, graph?.width ?? 1) * LANE + 14);
   const graphCol = $derived(Math.max(48, Math.min(ui.layout.graphW, graphWidth + 8)));
   const isSet = (k: keyof typeof DEFAULTS) => ui.layout[k] !== DEFAULTS[k];
+  /** Below its least room a pane with its first width gives way before one the user set. */
+  const shrink = (k: keyof typeof DEFAULTS) => (isSet(k) ? 1 : 1000);
   let wrapW = $state(0);
   let toolbarW = $state(0);
   const cols = $derived(
@@ -657,7 +659,8 @@
       label: s.label,
       danger: s.danger,
       disabled: !!s.blockedBy,
-      hint: s.blockedBy,
+      hint: s.blockedBy ?? s.hint,
+      children: s.children?.map(toMenuItem),
       run: () => runSpec(s),
     };
   }
@@ -1052,7 +1055,7 @@
   <div class="body">
     <!-- branches -->
     {#if !selectedFile}
-      <nav class="branches" style="width:{branchesW}px">
+      <nav class="branches" style="width:{branchesW}px; flex-shrink:{shrink("branchesW")}">
         <div class="b-tools">
           <input class="b-filter" placeholder={t("repo.filterBranches")} bind:value={branchFilter} />
           {#if branchFilter.trim()}
@@ -1365,7 +1368,7 @@
     <!-- detail -->
     {#if !pullOpen}
     <Splitter value={detailW} min={280} max={960} invert onchange={(v) => (ui.layout.detailW = v)} />
-    <aside class="detail" style="width:{detailW}px">
+    <aside class="detail" style="width:{detailW}px; flex-shrink:{shrink("detailW")}">
       {#if selected !== "WIP" && wipCount > 0}
         <div class="wip-bar">
           <span>{t("repo.wipBar", { n: wipCount })}</span>

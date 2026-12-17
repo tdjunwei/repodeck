@@ -725,6 +725,8 @@ export const zhHant: Messages = {
   "drop.hard": "Hard — 捨棄所有變更",
   "drop.askHard": "要將 {name} 硬重設到 {sha} 嗎？未提交的變更和這個分支上在它之後的提交都會遺失。",
   "drop.pull": "建立從 {head} 到 {base} 的 {noun}",
+  "drop.pushPull": "推送 {head} 並建立到 {base} 的 {noun}",
+  "drop.switches": "會簽出 {name}",
   "drop.checkoutFirst": "請先簽出 {name}",
   "drop.fastForward": "將 {name} 快轉到 {other}",
   "drop.merge": "將 {other} 合併到 {name}",

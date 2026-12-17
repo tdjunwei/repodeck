@@ -725,6 +725,8 @@ export const ja: Messages = {
   "drop.hard": "Hard — すべての変更を破棄",
   "drop.askHard": "{name} を {sha} にハードリセットしますか？ コミットしていない変更と、このブランチのそれ以降のコミットが失われます。",
   "drop.pull": "{head} から {base} への {noun} を作成",
+  "drop.pushPull": "{head} をプッシュして {base} への {noun} を作成",
+  "drop.switches": "{name} をチェックアウトします",
   "drop.checkoutFirst": "先に {name} をチェックアウトしてください",
   "drop.fastForward": "{name} を {other} まで fast-forward",
   "drop.merge": "{other} を {name} にマージ",

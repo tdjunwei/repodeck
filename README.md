@@ -104,8 +104,8 @@ Hover a commit to read its full message.
 ### Work with branches
 
 Double-click a branch to check it out. Drag one branch onto another to see what you can do with the two.
-For example, check out `feature` and drag it onto `main` to merge `main` into `feature`, rebase `feature`
-onto `main`, or start a pull request from `feature` to `main`.
+For example, drag `feature` onto `main` to merge `feature` into `main` (this checks out `main`), rebase
+`feature` onto `main`, or start a pull request from `feature` to `main`.
 
 ![The menu shown after dropping a feature branch on main](docs/media/drag-menu.webp)
 

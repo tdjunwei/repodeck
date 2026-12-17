@@ -7,40 +7,59 @@ const originStaging: Ref = { name: "origin/staging", remote: true, sha: "o".repe
 const originDev: Ref = { name: "origin/development", remote: true, sha: "p".repeat(40), upstream: null };
 
 const labels = (items: ReturnType<typeof dropOnBranch>) => items.filter((i) => i.label).map((i) => i.label);
+const find = (items: ReturnType<typeof dropOnBranch>, start: string) => items.find((i) => i.label?.startsWith(start))!;
 
 describe("dropOnBranch", () => {
-  it("offers the GitKraken set when dragging the checked-out branch onto another local branch", () => {
+  it("offers the GitKraken set: the dragged branch goes into the one it is dropped on", () => {
     const items = dropOnBranch(dev, staging, { head: "development" });
     expect(labels(items)).toEqual([
-      "Fast-forward development to staging",
-      "Merge staging into development",
+      "Fast-forward staging to development",
+      "Merge development into staging",
       "Rebase development onto staging",
       "Push development to origin/staging",
-      "Soft — keep all changes staged",
-      "Mixed — keep changes in the working tree",
-      "Hard — discard all changes",
+      "Reset development to sssssss",
       "Start a pull request to origin/staging from origin/development",
     ]);
     expect(items.every((i) => !i.blockedBy)).toBe(true);
-    const merge = items.find((i) => i.label?.startsWith("Merge"))!;
-    expect(merge.op).toEqual({ kind: "git", action: "merge", args: ["development", "staging"] });
-    const push = items.find((i) => i.label?.startsWith("Push"))!;
+    expect(find(items, "Fast-forward").op).toEqual({ kind: "git", action: "fastForward", args: ["staging", "development"] });
+    const merge = find(items, "Merge");
+    expect(merge.op).toEqual({ kind: "git", action: "merge", args: ["staging", "development"] });
+    expect(merge.hint).toBe("checks out staging");
+    expect(find(items, "Rebase").op).toEqual({ kind: "git", action: "rebase", args: ["development", "staging"] });
+    expect(find(items, "Rebase").hint).toBeUndefined();
+    const push = find(items, "Push");
     expect(push.op).toEqual({ kind: "git", action: "pushTo", args: ["development", "origin/staging"] });
     expect(push.confirm).toBeTruthy();
   });
 
-  it("blocks merge/rebase/reset and offers checkout when the dragged branch is not checked out", () => {
+  it("merges into the checked-out branch as it is, and only blocks a reset of another", () => {
     const items = dropOnBranch(dev, staging, { head: "staging" });
-    expect(items[0].label).toBe("Checkout development");
-    expect(items.find((i) => i.label?.startsWith("Merge"))!.blockedBy).toBe("checkout development first");
-    expect(items.find((i) => i.label?.startsWith("Fast-forward"))!.blockedBy).toBeUndefined();
+    expect(find(items, "Merge").hint).toBeUndefined();
+    expect(find(items, "Rebase").hint).toBe("checks out development");
+    expect(items.filter((i) => i.blockedBy).map((i) => i.label)).toEqual(["Reset development to sssssss"]);
+    expect(find(items, "Reset").children!.every((i) => i.blockedBy === "checkout development first")).toBe(true);
   });
 
-  it("treats the local branch as the one being changed when a remote branch is dragged onto it", () => {
+  it("says that a branch without a remote is pushed for its pull request", () => {
+    const items = dropOnBranch({ ...dev, name: "fix/cart", upstream: null }, staging, { head: "fix/cart" });
+    const pr = items.at(-1)!;
+    expect(pr.label).toBe("Push fix/cart and start a pull request to origin/staging");
+    expect(pr.op).toEqual({ kind: "pr", base: "origin/staging", head: "origin/fix/cart" });
+  });
+
+  it("changes the local branch when a remote branch is dragged onto it", () => {
     const items = dropOnBranch(originStaging, dev, { head: "development" });
     expect(labels(items)).toContain("Merge origin/staging into development");
     expect(labels(items)).toContain("Fast-forward development to origin/staging");
+    expect(labels(items)).toContain("Rebase development onto origin/staging");
     expect(labels(items).some((l) => l?.startsWith("Push"))).toBe(false);
+  });
+
+  it("changes the local branch when it is dropped on a remote branch, which can only be pushed to", () => {
+    const items = dropOnBranch(dev, originStaging, { head: "development" });
+    expect(find(items, "Merge").op).toEqual({ kind: "git", action: "merge", args: ["development", "origin/staging"] });
+    expect(find(items, "Fast-forward").op).toEqual({ kind: "git", action: "fastForward", args: ["development", "origin/staging"] });
+    expect(find(items, "Push").op).toEqual({ kind: "git", action: "pushTo", args: ["development", "origin/staging"] });
   });
 
   it("only offers a pull request between two remote branches", () => {
@@ -54,7 +73,7 @@ describe("dropOnBranch", () => {
   });
 
   it("hard reset asks for confirmation", () => {
-    const hard = dropOnBranch(dev, staging, { head: "development" }).find((i) => i.label?.startsWith("Hard"))!;
+    const hard = find(find(dropOnBranch(dev, staging, { head: "development" }), "Reset").children!, "Hard");
     expect(hard.danger).toBe(true);
     expect(hard.confirm).toContain("Hard reset development");
     expect(hard.op).toEqual({ kind: "git", action: "reset", args: ["development", staging.sha, "hard"] });

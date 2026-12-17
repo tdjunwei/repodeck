@@ -30,6 +30,10 @@ export interface ActionSpec {
   confirm?: string;
   /** Disabled with this explanation. */
   blockedBy?: string;
+  /** Said next to it, for example that another branch gets checked out. */
+  hint?: string;
+  /** Opens a submenu instead of running. */
+  children?: ActionSpec[];
 }
 
 const sep: ActionSpec = { separator: true };
@@ -67,58 +71,62 @@ function checkoutFirst(subject: Ref, ctx: Ctx): ActionSpec[] {
   return [{ label: t("action.checkout", { name: subject.name }), op: { kind: "checkout", name: subject.name } }, sep];
 }
 
+/** `src` was dragged onto `dst`: fast-forward and merge change `dst`, the rest changes `src`. */
 export function dropOnBranch(src: Ref, dst: Ref, ctx: Ctx): ActionSpec[] {
-  if (src.name === dst.name) return [];
+  if (src.name === dst.name && src.remote === dst.remote) return [];
+  const noun = ctx.noun ?? t("noun.pullRequest");
 
   if (src.remote && dst.remote) {
-    return [
-      {
-        label: t("drop.pull", { noun: ctx.noun ?? t("noun.pullRequest"), base: dst.name, head: src.name }),
-        op: { kind: "pr", base: dst.name, head: src.name },
-      },
-    ];
+    return [{ label: t("drop.pull", { noun, base: dst.name, head: src.name }), op: { kind: "pr", base: dst.name, head: src.name } }];
   }
 
-  // The local branch is the one that gets changed.
-  const subject = src.remote ? dst : src;
+  // A remote branch can't be changed here, so then it is the local one that changes.
+  const into = dst.remote ? src : dst;
+  const from = dst.remote ? dst : src;
+  const moved = src.remote ? dst : src;
   const other = src.remote ? src : dst;
-  const needsHead = ctx.head === subject.name ? undefined : t("drop.checkoutFirst", { name: subject.name });
+  const switches = (name: string) => (ctx.head === name ? undefined : t("drop.switches", { name }));
 
-  const items: ActionSpec[] = [...checkoutFirst(subject, ctx)];
-  items.push(
+  const items: ActionSpec[] = [
     {
-      label: t("drop.fastForward", { name: subject.name, other: other.name }),
-      op: { kind: "git", action: "fastForward", args: [subject.name, other.name] },
+      label: t("drop.fastForward", { name: into.name, other: from.name }),
+      op: { kind: "git", action: "fastForward", args: [into.name, from.name] },
     },
     {
-      label: t("drop.merge", { name: subject.name, other: other.name }),
-      op: { kind: "git", action: "merge", args: [subject.name, other.name] },
-      blockedBy: needsHead,
+      label: t("drop.merge", { name: into.name, other: from.name }),
+      op: { kind: "git", action: "merge", args: [into.name, from.name] },
+      hint: switches(into.name),
     },
     {
-      label: t("drop.rebase", { name: subject.name, other: other.name }),
-      op: { kind: "git", action: "rebase", args: [subject.name, other.name] },
-      blockedBy: needsHead,
+      label: t("drop.rebase", { name: moved.name, other: other.name }),
+      op: { kind: "git", action: "rebase", args: [moved.name, other.name] },
+      hint: switches(moved.name),
     },
-  );
+    sep,
+  ];
 
   const otherRemote = remoteOf(other);
-  if (subject === src && otherRemote) {
-    items.push(sep, {
-      label: t("drop.push", { name: subject.name, remote: otherRemote }),
-      op: { kind: "git", action: "pushTo", args: [subject.name, otherRemote] },
+  if (moved === src && otherRemote) {
+    items.push({
+      label: t("drop.push", { name: moved.name, remote: otherRemote }),
+      op: { kind: "git", action: "pushTo", args: [moved.name, otherRemote] },
       danger: true,
-      confirm: t("drop.askPush", { name: subject.name, remote: otherRemote }),
+      confirm: t("drop.askPush", { name: moved.name, remote: otherRemote }),
     });
   }
 
-  items.push(sep, ...resetItems(subject, other.sha, needsHead));
+  const blocked = ctx.head === moved.name ? undefined : t("drop.checkoutFirst", { name: moved.name });
+  const [title, ...modes] = resetItems(moved, other.sha, blocked);
+  items.push({ label: title.header, blockedBy: blocked, children: modes });
 
-  const subjectRemote = remoteOf(subject) ?? `origin/${subject.name}`;
-  if (otherRemote && otherRemote !== subjectRemote) {
+  const movedRemote = remoteOf(moved) ?? `origin/${moved.name}`;
+  if (otherRemote && otherRemote !== movedRemote) {
     items.push(sep, {
-      label: t("drop.pull", { noun: ctx.noun ?? t("noun.pullRequest"), base: otherRemote, head: subjectRemote }),
-      op: { kind: "pr", base: otherRemote, head: subjectRemote },
+      // a branch that was never pushed is pushed when the pull request is created
+      label: remoteOf(moved)
+        ? t("drop.pull", { noun, base: otherRemote, head: movedRemote })
+        : t("drop.pushPull", { noun, base: otherRemote, head: moved.name }),
+      op: { kind: "pr", base: otherRemote, head: movedRemote },
     });
   }
   return items;
