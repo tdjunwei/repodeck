@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.10 — 2026-12-17
 
 ### Added
 - **What's new** next to **Install & restart** shows what a new version changes.
