@@ -98,6 +98,8 @@ Hover a commit to read its full message.
 
 ![A file's diff next to the commit's details](docs/media/diff.webp)
 
+- Above the diff, **History** lists the commits that changed the file, also from before it was renamed, and
+  **Blame** shows who last changed each line. Click a name there to go to its commit.
 - Press `⌘F` / `Ctrl+F` to search by message, author, SHA or date.
 - Right-click a commit to cherry-pick, revert, reset, tag, create a worktree or save it as a patch.
 

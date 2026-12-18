@@ -166,6 +166,40 @@ export interface ChangedFile {
   orig: string | null;
 }
 
+/** A commit that changed one file, and what the file was called there. */
+export interface FileCommit {
+  sha: string;
+  author: string;
+  email: string;
+  time: number;
+  subject: string;
+  status: string;
+  path: string;
+  orig: string | null;
+}
+
+export interface FileHistory {
+  commits: FileCommit[];
+  truncated: boolean;
+}
+
+/** Lines next to each other that came with the same commit. */
+export interface BlameBlock {
+  sha: string;
+  author: string;
+  email: string;
+  time: number;
+  subject: string;
+  start: number;
+  lines: string[];
+}
+
+export interface Blame {
+  blocks: BlameBlock[];
+  binary: boolean;
+  truncated: boolean;
+}
+
 export interface CommitDetail {
   sha: string;
   parents: string[];
@@ -484,6 +518,8 @@ export const api = {
   commitDetail: (path: string, sha: string) => invoke<CommitDetail>("commit_detail", { path, sha }),
   commitFileDiff: (path: string, sha: string, file: string, orig: string | null) =>
     invoke<string>("commit_file_diff", { path, sha, file, orig }),
+  fileHistory: (path: string, rev: string, file: string, limit: number) => invoke<FileHistory>("file_history", { path, rev, file, limit }),
+  fileBlame: (path: string, rev: string, file: string) => invoke<Blame>("file_blame", { path, rev, file }),
   worktreeFileDiff: (path: string, file: string, untracked: boolean) =>
     invoke<string>("worktree_file_diff", { path, file, untracked }),
   action: (path: string, action: string, args: string[] = []) =>

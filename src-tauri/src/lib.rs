@@ -4,6 +4,7 @@ pub mod platform;
 pub mod git;
 pub mod graph;
 mod repo;
+pub mod file_history;
 pub mod status;
 mod sync;
 pub mod profiles;
@@ -156,6 +157,16 @@ async fn commit_detail(path: String, sha: String) -> GitResult<repo::CommitDetai
 #[tauri::command]
 async fn commit_file_diff(path: String, sha: String, file: String, orig: Option<String>) -> GitResult<String> {
     blocking(move || repo::commit_file_diff(&path, &sha, &file, orig.as_deref())).await
+}
+
+#[tauri::command]
+async fn file_history(path: String, rev: String, file: String, limit: usize) -> GitResult<file_history::FileHistory> {
+    blocking(move || file_history::history(&path, &rev, &file, limit)).await
+}
+
+#[tauri::command]
+async fn file_blame(path: String, rev: String, file: String) -> GitResult<file_history::Blame> {
+    blocking(move || file_history::blame(&path, &rev, &file).map_err(|e| file_history::plain(e, &file))).await
 }
 
 #[tauri::command]
@@ -802,6 +813,8 @@ pub fn run() {
                     }
                 });
             }
+            #[cfg(windows)]
+            std::thread::spawn(|| platform::sweep_installers(&std::env::temp_dir(), std::time::Duration::from_secs(3600)));
             app.manage(AppState { settings: Mutex::new(settings) });
             app.manage(watch::RepoWatch::default());
             // REPODECK_LAYOUT_CHECK=1: every 15 s the page reports overflowing and
@@ -840,6 +853,8 @@ pub fn run() {
             list_branches,
             commit_detail,
             commit_file_diff,
+            file_history,
+            file_blame,
             worktree_file_diff,
             git_action,
             pull_request_url,

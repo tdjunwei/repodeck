@@ -298,6 +298,44 @@ pub fn run_in_terminal(dir: &str, line: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The updater leaves the folder of each installer it ran on Windows in the
+/// temporary folder ("RepoDeck-0.4.11-updater-x1Y2z3"). Delete the ones at rest.
+#[cfg(any(windows, test))]
+pub fn sweep_installers(temp: &Path, rested: std::time::Duration) {
+    for e in std::fs::read_dir(temp).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let ours = name.strip_prefix("RepoDeck-").and_then(|n| n.split_once("-updater-")).is_some_and(|(version, rest)| {
+            version.starts_with(|c: char| c.is_ascii_digit()) && !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric())
+        });
+        // the entry itself, so a link to a folder elsewhere is none of ours
+        let Ok(meta) = e.metadata() else { continue };
+        if ours && meta.is_dir() && meta.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|a| a >= rested) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod sweep_tests {
+    #[test]
+    fn only_old_installer_folders_of_repodeck_are_deleted() {
+        let t = crate::profiles::testutil::home();
+        let make = |n: &str| {
+            std::fs::create_dir_all(t.join(n)).unwrap();
+            std::fs::write(t.join(n).join("setup.exe"), "x").unwrap();
+        };
+        let ours = "RepoDeck-0.4.11-updater-lsJaeo";
+        let others = ["RepoDeck-0.4.11-updater-", "RepoDeck-notes-updater-abc", "RepoDeck-0.4.11", "Other-1.0-updater-abc", "repodeck-ai-1-2"];
+        make(ours);
+        others.iter().for_each(|n| make(n));
+        super::sweep_installers(&t, std::time::Duration::from_secs(3600));
+        assert!(t.join(ours).exists(), "an installer may still be running");
+        super::sweep_installers(&t, std::time::Duration::ZERO);
+        assert!(!t.join(ours).exists());
+        assert!(others.iter().all(|n| t.join(n).join("setup.exe").exists()));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

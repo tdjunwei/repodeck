@@ -2,7 +2,12 @@
 
 ## Unreleased
 
+### Added
+- **History** and **Blame** above a file's diff: the commits that changed the file, also under its earlier names,
+  each with its diff; and who last changed each line. Both lead to the commit.
+
 ### Fixed
+- Windows: the installers of earlier updates no longer pile up in the temporary folder.
 - When a remote branch is dragged onto a local one, the pull request in the menu goes from the dragged branch
   into the one it is dropped on, like the merge; it went the other way.
 

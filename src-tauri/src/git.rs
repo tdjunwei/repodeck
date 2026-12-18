@@ -151,7 +151,7 @@ pub(crate) fn untrusted_in(own: &[(String, String)]) -> Untrusted {
     out
 }
 
-/// `status`, `diff` or `show` without starting any program the repo's own config names.
+/// `status`, `diff`, `show`, `log` or `blame` without starting any program the repo's own config names.
 /// Nested repos are not looked into: each has a config of its own.
 pub fn run_looking(repo: &str, verb: &str, args: &[&str]) -> GitResult<String> {
     run_looking_up_to(repo, verb, args, usize::MAX)
@@ -160,7 +160,10 @@ pub fn run_looking(repo: &str, verb: &str, args: &[&str]) -> GitResult<String> {
 /// The same, giving up on output past `max` bytes (a whole log file as a diff).
 pub fn run_looking_up_to(repo: &str, verb: &str, args: &[&str], max: usize) -> GitResult<String> {
     let found = crate::trust::known(repo)?.untrusted;
-    let mut all = vec!["-c", "core.quotePath=false", "--literal-pathspecs", verb, "--ignore-submodules=dirty"];
+    let mut all = vec!["-c", "core.quotePath=false", "--literal-pathspecs", verb];
+    if verb != "blame" {
+        all.push("--ignore-submodules=dirty");
+    }
     if verb != "status" {
         all.push("--no-ext-diff");
         if found.textconv {

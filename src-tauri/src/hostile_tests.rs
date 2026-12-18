@@ -59,6 +59,7 @@ impl Bait {
             let sha = &row.commit.sha;
             for f in crate::repo::commit_detail(r, sha).map(|d| d.files).unwrap_or_default() {
                 let _ = crate::repo::commit_file_diff(r, sha, &f.path, f.orig.as_deref());
+                let _ = (crate::file_history::history(r, sha, &f.path, 50), crate::file_history::blame(r, sha, &f.path));
             }
             let _ = (crate::commit::is_pushed(r, sha), crate::commit::reword_info(r, sha));
         }

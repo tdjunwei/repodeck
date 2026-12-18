@@ -24,6 +24,8 @@
     type Identity,
   } from "./api";
   import { app } from "./store.svelte";
+  import BlameView from "./BlameView.svelte";
+  import FileHistory from "./FileHistory.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import DiffView from "./DiffView.svelte";
   import InputDialog from "./InputDialog.svelte";
@@ -886,6 +888,31 @@
     diff = null;
   }
 
+  // ------------------------------------------------------------ one file: its diff, history or blame
+
+  type FileTab = "diff" | "history" | "blame";
+  let fileTab = $state<FileTab>("diff");
+  $effect(() => {
+    if (!selectedFile) fileTab = "diff";
+  });
+  /** Where the open file's past is read: the commit shown, or the last one for uncommitted changes. */
+  const filePast = $derived.by(() => {
+    const f = selectedFile;
+    if (!f || !selected) return null;
+    if (selected !== "WIP") return { rev: selected, file: f.path, gone: currentStatus === "D" };
+    const now = wipFiles.find((w) => w.path === f.path);
+    // a new file has no past yet
+    if (f.untracked || (now?.index === "A" && !f.orig)) return null;
+    return { rev: "HEAD", file: f.orig ?? f.path, gone: false };
+  });
+  const tabShown = $derived<FileTab>(!filePast || (fileTab === "blame" && filePast.gone) ? "diff" : fileTab);
+
+  async function showCommit(sha: string) {
+    closeDiff();
+    if (graph?.rows.some((r) => r.commit.sha === sha)) await scrollToSha(sha);
+    else selected = sha; // older than what the graph has loaded: the details alone
+  }
+
   function onWindowKey(e: KeyboardEvent) {
     if (menu || input) return;
     if (pullOpen && !selectedFile) {
@@ -895,6 +922,7 @@
     }
     if (!selectedFile) return;
     if (e.key === "Escape") closeDiff();
+    else if (tabShown === "history") return; // the arrows go through its commits
     else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       stepFile(e.key === "ArrowDown" ? 1 : -1);
@@ -1171,12 +1199,37 @@
           <span class="diff-path" title={selectedFile.path}>{selectedFile.path}</span>
           <span class="muted small">{fileIndex + 1} / {fileList.length}</span>
           <span class="spacer"></span>
+          <div class="file-tabs" role="group" aria-label={t("file.view")}>
+            <button class:on={tabShown === "diff"} aria-pressed={tabShown === "diff"} onclick={() => (fileTab = "diff")}>{t("file.diff")}</button>
+            <button
+              class:on={tabShown === "history"}
+              aria-pressed={tabShown === "history"}
+              disabled={!filePast}
+              title={filePast ? t("file.historyTip") : t("file.noPast")}
+              onclick={() => (fileTab = "history")}>{t("file.history")}</button
+            >
+            <button
+              class:on={tabShown === "blame"}
+              aria-pressed={tabShown === "blame"}
+              disabled={!filePast || filePast.gone}
+              title={!filePast ? t("file.noPast") : filePast.gone ? t("file.gone") : t("file.blameTip")}
+              onclick={() => (fileTab = "blame")}>{t("file.blame")}</button
+            >
+          </div>
           <button onclick={() => stepFile(-1)} disabled={fileIndex <= 0} title={t("repo.previousFile")}>‹</button>
           <button onclick={() => stepFile(1)} disabled={fileIndex >= fileList.length - 1} title={t("repo.nextFile")}>›</button>
           <button onclick={() => api.openIn("vscode", path + "/" + selectedFile!.path)} title={t("repo.openFileVscode")}>VS Code</button>
           <button onclick={closeDiff} title={t("repo.backToGraph")}>✕</button>
         </div>
-        <div class="diff-body"><DiffView {diff} loading={diffLoading} /></div>
+        <div class="diff-body">
+          {#if filePast && tabShown === "history"}
+            <FileHistory {path} rev={filePast.rev} file={filePast.file} {pictureOf} onjump={showCommit} />
+          {:else if filePast && tabShown === "blame"}
+            <BlameView {path} rev={filePast.rev} file={filePast.file} note={selected === "WIP" ? t("file.blameHead") : undefined} onjump={showCommit} />
+          {:else}
+            <DiffView {diff} loading={diffLoading} />
+          {/if}
+        </div>
       </div>
     {/if}
 
@@ -2355,6 +2408,27 @@
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
+  }
+  .diff-head > :not(.diff-path) {
+    flex-shrink: 0;
+  }
+  .file-tabs {
+    display: inline-flex;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .file-tabs button {
+    border: 0;
+    border-radius: 0;
+    padding: 3px 9px;
+    font-size: 12px;
+    white-space: nowrap;
+    background: transparent;
+  }
+  .file-tabs button.on {
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
+    color: var(--fg);
   }
   .diff-body {
     flex: 1;
