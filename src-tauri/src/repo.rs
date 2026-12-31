@@ -217,7 +217,7 @@ pub fn commit_file_diff(repo: &str, sha: &str, path: &str, orig: Option<&str>) -
 }
 
 /// Diff of an uncommitted file against HEAD (staged + unstaged together).
-pub fn worktree_file_diff(repo: &str, path: &str, untracked: bool) -> GitResult<String> {
+pub fn worktree_file_diff(repo: &str, path: &str, orig: Option<&str>, untracked: bool) -> GitResult<String> {
     if untracked {
         // git reads the whole file into memory first
         let size = std::fs::symlink_metadata(PathBuf::from(repo).join(path)).map(|m| m.len()).unwrap_or(0);
@@ -237,6 +237,13 @@ pub fn worktree_file_diff(repo: &str, path: &str, untracked: bool) -> GitResult<
     }
     let has_head = git::succeeds(repo, &["rev-parse", "--verify", "--quiet", "HEAD"]);
     let base = if has_head { "HEAD" } else { EMPTY_TREE };
+    if let Some(o) = orig {
+        let both = git::run_looking_up_to(repo, "diff", &["-M", base, "--", o, path], MAX_DIFF_BYTES)?;
+        // two files when the old name is in use again, or when too little is left of the old file
+        if both.lines().filter(|l| l.starts_with("diff --git ")).count() == 1 {
+            return Ok(cap(both));
+        }
+    }
     git::run_looking_up_to(repo, "diff", &[base, "--", path], MAX_DIFF_BYTES).map(cap)
 }
 
@@ -664,6 +671,37 @@ mod tests {
         g(&["config", "core.autocrlf", "false"]);
         g(&["commit", "-q", "--allow-empty", "-m", "first"]);
         (d.to_string_lossy().to_string(), g)
+    }
+
+    #[test]
+    fn an_uncommitted_rename_is_shown_as_one() {
+        let (r, g) = git_repo();
+        let d = PathBuf::from(&r);
+        let old = "旧 name.txt";
+        std::fs::write(d.join(old), "1\n2\n3\n4\n5\n").unwrap();
+        g(&["add", "."]);
+        g(&["commit", "-qm", "one"]);
+        g(&["mv", old, "new.txt"]);
+        let listed = crate::status::repo_status(&r).files;
+        assert_eq!((listed[0].path.as_str(), listed[0].orig.as_deref()), ("new.txt", Some(old)));
+        let diff = || worktree_file_diff(&r, "new.txt", Some(old), false).unwrap();
+        let same = diff();
+        assert!(same.contains(&format!("rename from {old}\n")) && !same.contains("@@"), "{same}");
+        // changed as well: only what changed
+        std::fs::write(d.join("new.txt"), "1\n2\n3\n4\nfive\n").unwrap();
+        let edited = diff();
+        assert!(edited.contains("rename from") && edited.contains("-5\n+five") && !edited.contains("+1\n"), "{edited}");
+        // a new file under the old name is not part of it
+        std::fs::write(d.join(old), "another\n").unwrap();
+        assert_eq!(diff(), edited);
+        g(&["add", "."]);
+        assert!(!diff().contains("another"));
+        std::fs::remove_file(d.join(old)).unwrap();
+        g(&["add", "-A"]);
+        // so different by now that git sees a new file: that file alone
+        std::fs::write(d.join("new.txt"), "a\nb\nc\nd\ne\nf\ng\n").unwrap();
+        let other = diff();
+        assert!(other.contains("+a\n") && !other.contains(old), "{other}");
     }
 
     #[test]

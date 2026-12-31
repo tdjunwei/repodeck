@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t, backendText } from "./i18n/index.svelte";
+  import { renamedFrom } from "./renamed";
   let { diff, loading = false }: { diff: string | null; loading?: boolean } = $props();
 
   interface Line {
@@ -40,6 +41,7 @@
     }
     return out;
   });
+  const was = $derived(diff && !lines.length ? renamedFrom(diff) : null);
 </script>
 
 <div class="diff">
@@ -48,7 +50,7 @@
   {:else if diff === null}
     <div class="note">{t("diff.select")}</div>
   {:else if !lines.length}
-    <div class="note">{t("diff.none")}</div>
+    <div class="note">{was ? t("diff.renamed", { was }) : t("diff.none")}</div>
   {:else}
     <table>
       <tbody>

@@ -311,11 +311,11 @@ mod tests {
         let st = repo_status(&repo);
         assert!(st.error.is_none(), "{:?}", st.error);
         assert_eq!(st.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["a.txt"]);
-        assert!(crate::repo::worktree_file_diff(&repo, "a.txt", false).unwrap().contains("+2"));
+        assert!(crate::repo::worktree_file_diff(&repo, "a.txt", None, false).unwrap().contains("+2"));
         let head = git::run(&repo, &["rev-parse", "HEAD"]).unwrap();
         crate::repo::commit_detail(&repo, head.trim()).unwrap();
         assert!(crate::repo::commit_file_diff(&repo, head.trim(), "a.txt", None).unwrap().contains("+1"));
-        crate::repo::worktree_file_diff(&repo, "a.txt", true).unwrap();
+        crate::repo::worktree_file_diff(&repo, "a.txt", None, true).unwrap();
         crate::graph::load(&repo, 10).unwrap();
         assert!(!dir.join("PWNED").exists(), "a program from the repo's config ran");
     }

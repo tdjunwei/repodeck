@@ -64,10 +64,10 @@ impl Bait {
             let _ = (crate::commit::is_pushed(r, sha), crate::commit::reword_info(r, sha));
         }
         for f in &st.files {
-            let _ = crate::repo::worktree_file_diff(r, &f.path, f.untracked);
+            let _ = crate::repo::worktree_file_diff(r, &f.path, f.orig.as_deref(), f.untracked);
         }
         for f in ["a.txt", "b.txt"] {
-            let _ = (crate::repo::worktree_file_diff(r, f, false), crate::repo::worktree_file_diff(r, f, true));
+            let _ = (crate::repo::worktree_file_diff(r, f, None, false), crate::repo::worktree_file_diff(r, f, None, true));
         }
     }
     /// And what it does when buttons are pressed, checked like the commands in lib.rs.
@@ -372,7 +372,7 @@ fn a_huge_new_file_is_not_read() {
     let f = std::fs::File::create(b.dir.join("log.txt")).unwrap();
     f.set_len(21 << 20).unwrap(); // just over the limit: Windows really takes the space
     let t = std::time::Instant::now();
-    assert!(crate::repo::worktree_file_diff(&b.path(), "log.txt", true).unwrap().contains("too large"));
+    assert!(crate::repo::worktree_file_diff(&b.path(), "log.txt", None, true).unwrap().contains("too large"));
     assert!(t.elapsed().as_secs() < 20);
 }
 

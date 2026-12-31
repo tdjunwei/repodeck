@@ -170,8 +170,8 @@ async fn file_blame(path: String, rev: String, file: String) -> GitResult<file_h
 }
 
 #[tauri::command]
-async fn worktree_file_diff(path: String, file: String, untracked: bool) -> GitResult<String> {
-    blocking(move || repo::worktree_file_diff(&path, &file, untracked)).await
+async fn worktree_file_diff(path: String, file: String, orig: Option<String>, untracked: bool) -> GitResult<String> {
+    blocking(move || repo::worktree_file_diff(&path, &file, orig.as_deref(), untracked)).await
 }
 
 // ---------------------------------------------------------------- operations

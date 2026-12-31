@@ -318,6 +318,7 @@ export const en = {
   "diff.loading": "Loading diff…",
   "diff.select": "Select a file to see its changes.",
   "diff.none": "No textual changes (binary file or mode change only).",
+  "diff.renamed": "Renamed from {was}; the content is the same.",
   "file.view": "File view",
   "file.diff": "Diff",
   "file.history": "History",

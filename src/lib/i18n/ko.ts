@@ -320,6 +320,7 @@ export const ko: Messages = {
   "diff.loading": "diff를 불러오는 중…",
   "diff.select": "파일을 선택하면 변경 내용이 표시됩니다.",
   "diff.none": "텍스트 변경 없음(바이너리 파일이거나 모드만 변경됨).",
+  "diff.renamed": "{was}에서 이름이 변경되었습니다. 내용은 같습니다.",
   "file.view": "파일 보기",
   "file.diff": "변경 내용",
   "file.history": "기록",

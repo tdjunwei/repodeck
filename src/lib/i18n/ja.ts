@@ -320,6 +320,7 @@ export const ja: Messages = {
   "diff.loading": "差分を読み込み中…",
   "diff.select": "ファイルを選ぶと変更内容が表示されます。",
   "diff.none": "テキストの変更はありません（バイナリファイル、またはモードの変更のみ）。",
+  "diff.renamed": "{was} から名前が変更されました。内容は同じです。",
   "file.view": "ファイルの表示",
   "file.diff": "差分",
   "file.history": "履歴",

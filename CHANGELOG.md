@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- The diff of a file that was only renamed says so, with its earlier name; it spoke of a binary file or a mode change.
+- A file renamed but not committed yet is shown as renamed, with only what changed in it; it looked like a new file.
+
 ## 0.4.12 — 2026-12-31
 
 ### Added

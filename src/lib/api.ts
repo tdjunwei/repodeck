@@ -520,8 +520,8 @@ export const api = {
     invoke<string>("commit_file_diff", { path, sha, file, orig }),
   fileHistory: (path: string, rev: string, file: string, limit: number) => invoke<FileHistory>("file_history", { path, rev, file, limit }),
   fileBlame: (path: string, rev: string, file: string) => invoke<Blame>("file_blame", { path, rev, file }),
-  worktreeFileDiff: (path: string, file: string, untracked: boolean) =>
-    invoke<string>("worktree_file_diff", { path, file, untracked }),
+  worktreeFileDiff: (path: string, file: string, orig: string | null, untracked: boolean) =>
+    invoke<string>("worktree_file_diff", { path, file, orig, untracked }),
   action: (path: string, action: string, args: string[] = []) =>
     invoke<string>("git_action", { path, action, args }),
   /** Fetch without asking anything: for many repos at once. */

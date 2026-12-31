@@ -320,6 +320,7 @@ export const zhHans: Messages = {
   "diff.loading": "正在加载 diff…",
   "diff.select": "选择一个文件以查看改动。",
   "diff.none": "没有文本改动（二进制文件，或只改了文件模式）。",
+  "diff.renamed": "只改了名，原名是 {was}，内容没有变。",
   "file.view": "文件视图",
   "file.diff": "改动",
   "file.history": "历史",

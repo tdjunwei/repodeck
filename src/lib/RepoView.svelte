@@ -302,7 +302,7 @@
     try {
       const got =
         selected === "WIP"
-          ? await api.worktreeFileDiff(path, file.path, !!file.untracked)
+          ? await api.worktreeFileDiff(path, file.path, file.orig, !!file.untracked)
           : await api.commitFileDiff(path, selected!, file.path, file.orig);
       if (mine === shows) diff = got;
     } catch (e) {
@@ -318,7 +318,7 @@
     untrack(() => {
       const f = selectedFile;
       if (selected !== "WIP" || !f) return;
-      api.worktreeFileDiff(path, f.path, !!f.untracked).then(
+      api.worktreeFileDiff(path, f.path, f.orig, !!f.untracked).then(
         (d) => selectedFile === f && d !== diff && (diff = d),
         () => {},
       );

@@ -320,6 +320,7 @@ export const zhHant: Messages = {
   "diff.loading": "正在載入 diff…",
   "diff.select": "選取一個檔案以查看變更。",
   "diff.none": "沒有文字變更（二進位檔案，或只變更了檔案模式）。",
+  "diff.renamed": "只改了名稱，原名是 {was}，內容沒有變。",
   "file.view": "檔案檢視",
   "file.diff": "變更",
   "file.history": "歷史",
