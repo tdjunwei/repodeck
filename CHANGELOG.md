@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.12 — 2026-12-31
 
 ### Added
 - **History** and **Blame** above a file's diff: the commits that changed the file, also under its earlier names,
