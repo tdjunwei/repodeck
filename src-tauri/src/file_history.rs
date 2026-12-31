@@ -99,7 +99,10 @@ pub struct Blame {
 
 pub fn blame(repo: &str, rev: &str, path: &str) -> GitResult<Blame> {
     git::check_name(rev)?;
-    let raw = git::run_looking_up_to(repo, "blame", &["--porcelain", rev, "--", path], MAX_BLAME_BYTES)?;
+    // blame.ignoreRevsFile names a file that many repos don't have, and git then refuses;
+    // one that never ends would hold it up. Only this option keeps git from opening it.
+    let args = ["--no-ignore-revs-file", "--porcelain", rev, "--", path];
+    let raw = git::run_looking_up_to(repo, "blame", &args, MAX_BLAME_BYTES)?;
     if raw.contains('\0') {
         return Ok(Blame { blocks: vec![], binary: true, truncated: false });
     }
@@ -235,6 +238,16 @@ mod tests {
 
         let e = blame(&r, "HEAD", "gone.txt").map_err(|e| plain(e, "gone.txt")).unwrap_err();
         assert!(e.to_string().starts_with("gone.txt isn't in this commit."), "{e}");
+    }
+
+    #[test]
+    fn blame_works_when_the_list_of_commits_to_skip_is_missing() {
+        let (r, g) = repo();
+        std::fs::write(std::path::PathBuf::from(&r).join("a.txt"), "one\n").unwrap();
+        g(&["add", "."]);
+        g(&["commit", "-qm", "first"]);
+        g(&["config", "blame.ignoreRevsFile", ".git-blame-ignore-revs"]);
+        assert_eq!(blame(&r, "HEAD", "a.txt").unwrap().blocks[0].lines, ["one"]);
     }
 
     #[test]
