@@ -903,14 +903,17 @@
     const now = wipFiles.find((w) => w.path === f.path);
     // a new file has no past yet
     if (f.untracked || (now?.index === "A" && !f.orig)) return null;
-    return { rev: "HEAD", file: f.orig ?? f.path, gone: false };
+    return { rev: status?.branch.oid ?? "HEAD", file: f.orig ?? f.path, gone: false };
   });
+  // as plain text, so that a status read again with nothing new doesn't load the page again
+  const pastRev = $derived(filePast?.rev ?? "");
+  const pastFile = $derived(filePast?.file ?? "");
   const tabShown = $derived<FileTab>(!filePast || (fileTab === "blame" && filePast.gone) ? "diff" : fileTab);
 
   async function showCommit(sha: string) {
     closeDiff();
-    if (graph?.rows.some((r) => r.commit.sha === sha)) await scrollToSha(sha);
-    else selected = sha; // older than what the graph has loaded: the details alone
+    if (shownRows.some((r) => r.commit.sha === sha)) await scrollToSha(sha);
+    else selected = sha; // older than what the graph has loaded, or left out by the search: the details alone
   }
 
   function onWindowKey(e: KeyboardEvent) {
@@ -1223,9 +1226,9 @@
         </div>
         <div class="diff-body">
           {#if filePast && tabShown === "history"}
-            <FileHistory {path} rev={filePast.rev} file={filePast.file} {pictureOf} onjump={showCommit} />
+            <FileHistory {path} rev={pastRev} file={pastFile} {pictureOf} onjump={showCommit} />
           {:else if filePast && tabShown === "blame"}
-            <BlameView {path} rev={filePast.rev} file={filePast.file} note={selected === "WIP" ? t("file.blameHead") : undefined} onjump={showCommit} />
+            <BlameView {path} rev={pastRev} file={pastFile} note={selected === "WIP" ? t("file.blameHead") : undefined} onjump={showCommit} />
           {:else}
             <DiffView {diff} loading={diffLoading} />
           {/if}

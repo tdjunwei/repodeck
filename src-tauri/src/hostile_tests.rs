@@ -298,6 +298,25 @@ fn a_config_that_never_ends_doesnt_hold_up_the_list() {
     assert_eq!(crate::status::repo_status(&b.path()).error, None);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_list_of_names_that_never_ends_holds_nothing_up() {
+    let b = Bait::new();
+    let pipe = b.dir.join(".git/pipe");
+    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    g(&b.dir, &["config", "mailmap.file", &pipe.to_string_lossy()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let r = b.path();
+    std::thread::spawn(move || {
+        let file = crate::repo::commit_detail(&r, "HEAD").unwrap().files[0].path.clone();
+        let _ = tx.send(crate::file_history::blame(&r, "HEAD", &file).map(|_| ()));
+    });
+    let done = rx.recv_timeout(std::time::Duration::from_secs(15));
+    // let a git that waits for the pipe go, whatever happened
+    let _ = std::fs::OpenOptions::new().read(true).write(true).open(&pipe);
+    done.expect("still waiting for the list").unwrap();
+}
+
 #[test]
 fn an_author_name_cant_pass_for_other_fields() {
     let b = Bait::new();

@@ -98,6 +98,8 @@ fn base_command() -> Command {
     // RepoDeck looks into every repo it finds, and these two let a repo's own
     // config start a program just by being looked at
     cmd.args(["-c", "core.fsmonitor=false", "-c", "log.showSignature=false"]);
+    // a list of names (mailmap) that never ends, as a pipe, would hold up every log
+    cmd.args(["-c", "mailmap.file="]);
     // nor is a repo inside another one looked into: its filters would start
     cmd.args(["-c", "diff.ignoreSubmodules=dirty"]);
     cmd

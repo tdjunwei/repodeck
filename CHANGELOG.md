@@ -10,6 +10,7 @@
 - Windows: the installers of earlier updates no longer pile up in the temporary folder.
 - When a remote branch is dragged onto a local one, the pull request in the menu goes from the dragged branch
   into the one it is dropped on, like the merge; it went the other way.
+- A repo whose own settings name a list of authors that never ends (`mailmap.file`) no longer keeps RepoDeck waiting.
 
 ## 0.4.11 — 2026-12-17
 
